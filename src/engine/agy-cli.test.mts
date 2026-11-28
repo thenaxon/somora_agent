@@ -15,6 +15,10 @@ process.env.HOME = fakeUserHome;
 
 const {
   agyCliEngine,
+  agyOneShot,
+  compactAgySession,
+  sweepAgyHome,
+  AGY_SWEEP_MAX_AGE_MS,
   agyContextHash,
   agySessionKey,
   agyToolGuidance,
@@ -367,4 +371,87 @@ test('Stop: SIGINT ends agy, the turn ends as stopped, not as an engine failure'
   const final = events.find((e) => e.kind === 'assistant_message') as Extract<NormalizedEvent, { kind: 'assistant_message' }>;
   assert.equal(final.text, 'Once upon');
   assert.equal(events.at(-1)!.kind, 'turn_end');
+});
+
+test('agy compacting by itself shows as a context_compacted row with the size it summarised', async () => {
+  setupFake([
+    ev({ event: 'init', conversation_id: CID, init: {} }),
+    step(0, { state: 'DONE', step_type: 'user_input' }),
+    step(1, { state: 'DONE', step_type: 'checkpoint', usage: { input_tokens: 3167, output_tokens: 400, cache_read_tokens: 15432 } }),
+    step(2, { state: 'DONE', step_type: 'agent_response', text_delta: 'Done.', usage: { input_tokens: 6056, output_tokens: 5 } }),
+    ev({ event: 'result', result: { conversation_id: CID, status: 'SUCCESS', response: 'Done.' } }),
+  ].join('\n'));
+  const events = await collect(agyCliEngine.runTurn(turnInput(memoryMetaStore())));
+  const meta = events.find((e) => e.kind === 'engine_meta') as Extract<NormalizedEvent, { kind: 'engine_meta' }>;
+  assert.equal(meta.itemType, 'context_compacted');
+  assert.equal((meta.payload as { tokensBefore?: number }).tokensBefore, 3167 + 15432);
+  assert.equal((events.find((e) => e.kind === 'assistant_message') as { text: string }).text, 'Done.');
+});
+
+test('/compact by hand: the focus goes along, sizes come from the checkpoint and the next step', async () => {
+  const fake = setupFake([
+    ev({ event: 'init', conversation_id: CID, init: {} }),
+    step(0, { state: 'DONE', step_type: 'user_input' }),
+    step(1, { state: 'DONE', step_type: 'checkpoint', usage: { input_tokens: 3167, cache_read_tokens: 15432 } }),
+    step(2, { state: 'DONE', step_type: 'agent_response', text_delta: 'Context compacted.', usage: { input_tokens: 6056, cache_read_tokens: 0 } }),
+    ev({ event: 'result', result: { conversation_id: CID, status: 'SUCCESS', response: 'Context compacted.' } }),
+  ].join('\n'));
+  const store = memoryMetaStore();
+  const model = turnInput(store).resolvedModel;
+  assert.equal((await compactAgySession({ agent: 'ada', session: 's1', resolvedModel: model, metaStore: store })).status, 'nothing_to_compact', 'no conversation yet');
+  store.metas.set('ada/s1', { agyConversationId: CID });
+  mkdirSync(join(somoraAgyHome(), '.gemini', 'antigravity-cli', 'conversations'), { recursive: true });
+  writeFileSync(join(somoraAgyHome(), '.gemini', 'antigravity-cli', 'conversations', `${CID}.db`), '');
+  const r = await compactAgySession({ agent: 'ada', session: 's1', resolvedModel: model, metaStore: store, focus: 'keep the open questions' });
+  assert.deepEqual(r, { status: 'compacted', tokensBefore: 3167 + 15432, tokensAfter: 6056 });
+  const call = fake.calls().at(-1);
+  assert.equal(JSON.parse(call.stdin).message.content, '/compact keep the open questions');
+  assert.equal(call.argv[call.argv.indexOf('--conversation') + 1], CID);
+  assert.ok(!call.argv.includes('--agent'), 'the conversation keeps the prompt it started with');
+  assert.ok(!String(call.argv[call.argv.indexOf('--settings') + 1]).includes('disableSlashCommands'), 'or /compact would reach the model as text');
+});
+
+test('a one-shot worker call: no tools, no servers, the conversation is deleted after', async () => {
+  const fake = setupFake([
+    ev({ event: 'init', conversation_id: CID, init: {} }),
+    step(1, { state: 'ACTIVE', step_type: 'agent_response', text_delta: 'SUM' }),
+    step(1, { state: 'DONE', step_type: 'agent_response', text_delta: 'MARY', usage: { input_tokens: 100, output_tokens: 3, cache_read_tokens: 20 } }),
+    ev({ event: 'result', result: { conversation_id: CID, status: 'SUCCESS', response: 'SUMMARY' } }),
+  ].join('\n'));
+  const conv = join(somoraAgyHome(), '.gemini', 'antigravity-cli', 'conversations', `${CID}.db`);
+  mkdirSync(join(somoraAgyHome(), '.gemini', 'antigravity-cli', 'conversations'), { recursive: true });
+  writeFileSync(conv, '');
+  const model = turnInput(memoryMetaStore()).resolvedModel;
+  const r = await agyOneShot({ model, systemPrompt: 'Summarise.', userMessage: 'long text', timeoutMs: 20_000 });
+  assert.deepEqual(r, { text: 'SUMMARY', tokensIn: 120, tokensOut: 3 });
+  const call = fake.calls().at(-1);
+  assert.match(call.agentFile, /^tools: \[\]$/m);
+  assert.doesNotMatch(call.agentFile, /mcpServers/);
+  assert.match(call.agentFile, /Summarise\./);
+  assert.equal(existsSync(conv), false, 'a REM run of hundreds of pieces leaves nothing behind');
+});
+
+test('the daily sweep removes what was unused for 30 days, at most once a day', () => {
+  const home = mkdtempSync(join(tmpdir(), 'somora-agy-sweep-'));
+  const conv = join(home, '.gemini', 'antigravity-cli', 'conversations');
+  const brain = join(home, '.gemini', 'antigravity-cli', 'brain');
+  const agents = join(home, '.gemini', 'config', 'agents');
+  const specs = join(home, 'sessions');
+  for (const d of [conv, brain, agents, specs]) mkdirSync(d, { recursive: true });
+  const oldId = '11111111-1111-1111-1111-111111111111';
+  const newId = '22222222-2222-2222-2222-222222222222';
+  writeFileSync(join(conv, `${oldId}.db`), '');
+  mkdirSync(join(brain, oldId));
+  writeFileSync(join(conv, `${newId}.db`), '');
+  writeFileSync(join(specs, 'old.json'), '{}');
+  writeFileSync(join(agents, 'somora-crashed.md'), '');
+  writeFileSync(join(agents, 'mine.md'), '');
+  const longAgo = new Date(Date.now() - AGY_SWEEP_MAX_AGE_MS - 60_000);
+  for (const f of [join(conv, `${oldId}.db`), join(specs, 'old.json'), join(agents, 'somora-crashed.md'), join(agents, 'mine.md')]) utimesSync(f, longAgo, longAgo);
+  assert.deepEqual(sweepAgyHome(Date.now(), home), { conversations: 1, specs: 1, agentFiles: 1 });
+  assert.equal(existsSync(join(conv, `${oldId}.db`)), false);
+  assert.equal(existsSync(join(brain, oldId)), false);
+  assert.equal(existsSync(join(conv, `${newId}.db`)), true);
+  assert.equal(existsSync(join(agents, 'mine.md')), true, 'only somora\'s own agent files');
+  assert.equal(sweepAgyHome(Date.now(), home), null, 'once a day');
 });

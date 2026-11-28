@@ -24,6 +24,9 @@ export const ENGINE_META_LABELS: Record<string, Record<string, string>> = {
   'grok-cli': {
     context_compacted: 'context compacted',
   },
+  'agy-cli': {
+    context_compacted: 'context compacted',
+  },
   somora: {
     session_model: 'model switched',
     context_compacted: 'context compacted',

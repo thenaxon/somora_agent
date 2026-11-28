@@ -50,6 +50,10 @@ export const ENGINE_META_LABELS: Record<string, Record<string, string>> = {
     // somora-emitted: grok compacted its own conversation.
     context_compacted: 'context compacted',
   },
+  'agy-cli': {
+    // somora-emitted: agy compacted its own conversation (checkpoint step).
+    context_compacted: 'context compacted',
+  },
   'openai-compatible': {
     // somora-emitted: the history was compacted before a turn, or the
     // backend rejected the prompt as too long and the engine forced a

@@ -11,7 +11,7 @@ const model = (engine: string): ResolvedModel =>
 
 function deps(over: Partial<ManualCompactionDeps['engines']> = {}) {
   const meta: Record<string, unknown> = {};
-  const calls: Record<string, unknown[]> = { run: [], claude: [], codex: [], grok: [] };
+  const calls: Record<string, unknown[]> = { run: [], claude: [], codex: [], grok: [], agy: [] };
   const d: ManualCompactionDeps = {
     config: { providers: {}, compaction: {} } as unknown as Config,
     metaStore: {
@@ -41,6 +41,10 @@ function deps(over: Partial<ManualCompactionDeps['engines']> = {}) {
       },
       grok: async (input) => {
         calls.grok!.push(input);
+        return { status: 'compacted', tokensBefore: 5498, tokensAfter: 4521 };
+      },
+      agy: async (input) => {
+        calls.agy!.push(input);
         return { status: 'compacted', tokensBefore: 5498, tokensAfter: 4521 };
       },
       ...over,
@@ -95,6 +99,18 @@ test('grok-cli: compacts with sizes, and says that a focus was not used', async 
   const o = await compactSessionByHand(d, args('grok-cli', 'keep X'));
   assert.deepEqual(o, { status: 'compacted', engine: 'grok-cli', tokensBefore: 5498, tokensAfter: 4521, note: 'Grok compacts by its own rules and takes no instructions: the focus was not used.' });
   assert.equal(calls.grok!.length, 1);
+});
+
+test('agy-cli: compacts with sizes and takes the focus as its instructions', async () => {
+  const { d, calls } = deps();
+  const o = await compactSessionByHand(d, args('agy-cli', 'keep X'));
+  assert.equal(o.status, 'compacted');
+  assert.equal((o as { note?: string }).note, undefined, 'no "focus not used" note');
+  assert.equal((calls.agy![0] as { focus?: string }).focus, 'keep X');
+  assert.equal(
+    manualCompactionText({ status: 'compacted', engine: 'agy-cli', tokensBefore: 18599, tokensAfter: 6056 }, 'keep X'),
+    'Compacted by hand: Antigravity compacted its session (18.6k → 6.1k tokens). Focus: keep X',
+  );
 });
 
 test('unknown engines are refused with a reason', async () => {

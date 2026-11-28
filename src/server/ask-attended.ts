@@ -6,7 +6,7 @@
 // until the question times out.
 //
 // run-turn writes `turnAttended` into the session meta before the engine
-// starts, so the MCP child (claude-cli, codex-cli, grok-cli) reads the
+// starts, so the MCP child (claude-cli, codex-cli, grok-cli, agy-cli) reads the
 // same answer the openai-compatible path uses.
 
 import type { TurnOrigin } from '../types/turn-origin.ts';

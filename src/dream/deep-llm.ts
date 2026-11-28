@@ -32,6 +32,7 @@ import { userTagParam } from '../engine/user-tag.ts';
 import { isAvailabilityError } from '../engine/availability.ts';
 import { markModelAvailable, markModelUnavailable, modelRef, modelUnavailable } from '../engine/model-availability.ts';
 import { grokOneShot } from '../engine/grok-cli.ts';
+import { agyOneShot } from '../engine/agy-cli.ts';
 import { resolveCodexLaunch } from '../engine/codex-bin.ts';
 import { buildCodexThreadConfig, codexConfigArgs } from '../engine/codex-thread-config.ts';
 import { codexChildEnv, syncCodexAuth } from '../engine/codex-home.ts';
@@ -137,7 +138,7 @@ export async function callOneShotLLM(args: OneShotArgs): Promise<string> {
 
 /** Which engines can answer a one-shot call at all. */
 export function hasOneShotPath(engine: string): boolean {
-  return engine === 'openai-compatible' || engine === 'claude-cli' || engine === 'codex-cli' || engine === 'grok-cli';
+  return engine === 'openai-compatible' || engine === 'claude-cli' || engine === 'codex-cli' || engine === 'grok-cli' || engine === 'agy-cli';
 }
 
 /** Dispatch to the engine adapter of ONE model — no backups, no outage
@@ -154,11 +155,13 @@ export async function callOneShotOn(args: OneShotArgs): Promise<string> {
       return callCodexCli(args);
     case 'grok-cli':
       return callGrokCli(args);
+    case 'agy-cli':
+      return callAgyCli(args);
     default:
       // The dream/REM worker refs are explicit config, so a clear message
       // beats a silent fallback.
       throw new Error(
-        `dream worker engine '${engine}' has no one-shot LLM path — configure the worker on claude-cli, codex-cli, grok-cli or openai-compatible`,
+        `dream worker engine '${engine}' has no one-shot LLM path — configure the worker on claude-cli, codex-cli, grok-cli, agy-cli or openai-compatible`,
       );
   }
 }
@@ -500,6 +503,36 @@ async function callGrokCli(args: OneShotArgs): Promise<string> {
     msg: 'dream.deep.llm_response',
     ...args.logCtx,
     engine: 'grok-cli',
+    durationMs: Date.now() - reqStart,
+    chars: r.text.length,
+    preview: previewSafe(r.text),
+    usage: { tokensIn: r.tokensIn, tokensOut: r.tokensOut },
+  });
+  return r.text;
+}
+
+// ─── agy-cli ────────────────────────────────────────────────────────
+//
+// A new agy conversation without tools, deleted afterwards; the helper
+// lives with the engine (src/engine/agy-cli.ts) so login, binary and home
+// are the chat engine's.
+
+async function callAgyCli(args: OneShotArgs): Promise<string> {
+  logger.info({ msg: 'dream.deep.llm_request', ...args.logCtx, engine: 'agy-cli', model: args.workerModel.modelId });
+  const reqStart = Date.now();
+  const r = await agyOneShot({
+    model: args.workerModel,
+    systemPrompt: args.systemPrompt,
+    userMessage: args.userMessage,
+    timeoutMs: args.timeoutMs,
+    ...(args.signal ? { signal: args.signal } : {}),
+    ...(args.thinking ? { thinking: args.thinking } : {}),
+    logCtx: args.logCtx,
+  });
+  logger.info({
+    msg: 'dream.deep.llm_response',
+    ...args.logCtx,
+    engine: 'agy-cli',
     durationMs: Date.now() - reqStart,
     chars: r.text.length,
     preview: previewSafe(r.text),

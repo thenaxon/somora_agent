@@ -38,6 +38,7 @@ import { buildSummaryPrompt } from './template.ts';
 import { pickLatest, type Compaction, type CompactionConfig } from './types.ts';
 import { estimateTokens } from './policy.ts';
 import { grokOneShot } from '../engine/grok-cli.ts';
+import { agyOneShot } from '../engine/agy-cli.ts';
 
 const HEADROOM_FACTOR = 1.3;
 
@@ -513,12 +514,24 @@ async function summarizeViaGrokCli(input: SummarizeViaInput): Promise<SummarizeV
   return r;
 }
 
+/** agy-cli: a new agy conversation without tools (src/engine/agy-cli.ts). */
+async function summarizeViaAgyCli(input: SummarizeViaInput): Promise<SummarizeViaResult> {
+  return agyOneShot({
+    model: input.resolvedModel,
+    systemPrompt: input.systemPrompt,
+    userMessage: input.userPrompt,
+    timeoutMs: 15 * 60_000,
+    logCtx: { role: 'compaction-worker', ...(input.agent ? { agent: input.agent } : {}) },
+  });
+}
+
 /** Engines with a one-shot summarization path. */
 export const SUMMARIZE_ENGINES: ReadonlySet<string> = new Set([
   'openai-compatible',
   'claude-cli',
   'codex-cli',
   'grok-cli',
+  'agy-cli',
 ]);
 
 export async function summarizeViaEngine(
@@ -534,6 +547,8 @@ export async function summarizeViaEngine(
       return summarizeViaCodexCli(input);
     case 'grok-cli':
       return summarizeViaGrokCli(input);
+    case 'agy-cli':
+      return summarizeViaAgyCli(input);
     default:
       throw new Error(
         `engine '${engineName}' has no one-shot summarization path yet — pick a compaction worker on another engine`,

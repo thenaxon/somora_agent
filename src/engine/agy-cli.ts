@@ -40,7 +40,7 @@
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -311,6 +311,68 @@ export function deleteAgyConversation(conversationId: string, home = somoraAgyHo
   }
 }
 
+/** Conversations and per-session files unused this long are removed. A
+ *  session that comes back after that starts a new agy conversation with
+ *  its history replayed (as after a persona change), so nothing is lost
+ *  but the cache. */
+export const AGY_SWEEP_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+/** An agent file older than this is left over from a crash (each turn
+ *  removes its own once agy has read it). */
+const AGY_STALE_AGENT_FILE_MS = 24 * 60 * 60 * 1000;
+const AGY_SWEEP_EVERY_MS = 24 * 60 * 60 * 1000;
+
+/** Remove what nobody used for AGY_SWEEP_MAX_AGE_MS: agy conversations
+ *  (≈450 KB each), session spec files, and agent files a crashed turn
+ *  left behind. Runs at most once a day (marker file). */
+export function sweepAgyHome(now = Date.now(), home = somoraAgyHome()): { conversations: number; specs: number; agentFiles: number } | null {
+  const marker = join(home, 'last-sweep');
+  try {
+    if (existsSync(marker) && now - statSync(marker).mtimeMs < AGY_SWEEP_EVERY_MS) return null;
+    writeFileSync(marker, new Date(now).toISOString());
+  } catch {
+    return null;
+  }
+  const done = { conversations: 0, specs: 0, agentFiles: 0 };
+  const old = (path: string, maxAge: number) => {
+    try {
+      return now - statSync(path).mtimeMs > maxAge;
+    } catch {
+      return false;
+    }
+  };
+  const list = (dir: string) => {
+    try {
+      return readdirSync(dir);
+    } catch {
+      return [];
+    }
+  };
+  const convDir = join(agyDataDir(home), 'conversations');
+  for (const f of list(convDir)) {
+    const m = /^([0-9a-f-]{36})\.db$/i.exec(f);
+    if (m && old(join(convDir, f), AGY_SWEEP_MAX_AGE_MS)) {
+      deleteAgyConversation(m[1]!, home);
+      done.conversations++;
+    }
+  }
+  const specDir = join(home, 'sessions');
+  for (const f of list(specDir)) {
+    if (f.endsWith('.json') && old(join(specDir, f), AGY_SWEEP_MAX_AGE_MS)) {
+      rmSync(join(specDir, f), { force: true });
+      done.specs++;
+    }
+  }
+  const agentDir = join(agyConfigDir(home), 'agents');
+  for (const f of list(agentDir)) {
+    if (f.startsWith('somora-') && f.endsWith('.md') && old(join(agentDir, f), AGY_STALE_AGENT_FILE_MS)) {
+      rmSync(join(agentDir, f), { force: true });
+      done.agentFiles++;
+    }
+  }
+  if (done.conversations + done.specs + done.agentFiles > 0) logger.info({ msg: 'engine.agy_sweep', ...done });
+  return done;
+}
+
 export function agyConversationExists(conversationId: string, home = somoraAgyHome()): boolean {
   return existsSync(join(agyDataDir(home), 'conversations', `${conversationId}.db`));
 }
@@ -478,6 +540,7 @@ export const agyCliEngine: AgentEngine = {
       return;
     }
     const launch = await resolveAgyLaunch();
+    sweepAgyHome();
 
     // --- what the conversation is made of ---------------------------
     const workdir = input.workdir ?? process.env.SOMORA_WORKSPACE ?? homedir();
@@ -660,7 +723,26 @@ export const agyCliEngine: AgentEngine = {
             }
             continue;
           }
-          // user_input, checkpoint and agy's hidden steps ("unknown": a
+          // agy compacts its own conversation near the window's end: a
+          // checkpoint step whose usage is the context it summarised
+          // (measured with /compact: 18.6k summarised → 6.3k after).
+          if (s.step_type === 'checkpoint' && s.state === 'DONE') {
+            const before = s.usage ? (s.usage.input_tokens ?? 0) + (s.usage.cache_read_tokens ?? 0) : undefined;
+            logger.info({ msg: 'engine.agy_compacted', engine: ENGINE, agent: input.agent, session: input.session, tokensBefore: before });
+            yield {
+              kind: 'engine_meta',
+              ts: Date.now(),
+              engine: ENGINE,
+              itemType: 'context_compacted',
+              payload: {
+                text: 'agy compacted this conversation itself — the context percentage drops accordingly',
+                reason: 'engine_side',
+                ...(before ? { tokensBefore: before } : {}),
+              },
+            };
+            continue;
+          }
+          // user_input, system_message and agy's hidden steps ("unknown": a
           // schema lookup for a lazy MCP tool, an @-mention) carry nothing
           // somora shows.
           continue;
@@ -746,6 +828,77 @@ export const agyCliEngine: AgentEngine = {
     }
   },
 };
+
+// ---------------------------------------------------------------------
+// Compacting by hand (/compact)
+// ---------------------------------------------------------------------
+
+/**
+ * Compact the session's agy conversation by hand: `/compact [focus]` in
+ * a short-lived agy process (measured: agy summarises and takes the text
+ * after /compact as its instructions — unlike codex and grok, the focus
+ * is used). Without `--agent`: the conversation keeps the prompt and
+ * servers it started with; without disableSlashCommands, which turns
+ * /compact into a chat message. Runs outside a turn; the caller holds
+ * the session lock.
+ */
+export async function compactAgySession(args: {
+  agent: string;
+  session: string;
+  resolvedModel: TurnInput['resolvedModel'];
+  metaStore: TurnInput['metaStore'];
+  focus?: string;
+  timeoutMs?: number;
+}): Promise<{ status: 'compacted' | 'nothing_to_compact'; tokensBefore?: number; tokensAfter?: number; note?: string }> {
+  const meta = await args.metaStore.get(args.agent, args.session);
+  const id = typeof meta.agyConversationId === 'string' ? meta.agyConversationId : null;
+  if (!id || !agyConversationExists(id)) return { status: 'nothing_to_compact', note: 'agy has no conversation for this session yet.' };
+  syncAgyHome();
+  if (loginMissing()) throw new Error(NOT_LOGGED_IN);
+  const launch = await resolveAgyLaunch();
+  const argv = [
+    '--conversation', id,
+    '--input-format', 'stream-json',
+    '--output-format', 'stream-json',
+    '--settings', JSON.stringify({ toolPermission: 'always-proceed' }),
+    ...(args.resolvedModel.modelId ? ['--model', args.resolvedModel.modelId] : []),
+  ];
+  const proc = new AgyProcess(launch.bin, argv, agyWorkspaceDir(), agyChildEnv());
+  const logCtx = { engine: ENGINE, agent: args.agent, session: args.session };
+  try {
+    proc.send(args.focus?.trim() ? `/compact ${args.focus.trim()}` : '/compact');
+    const deadline = Date.now() + (args.timeoutMs ?? 300_000);
+    let before: number | undefined;
+    let after: number | undefined;
+    let compacted = false;
+    let result: AgyFrame['result'] | null = null;
+    while (Date.now() < deadline) {
+      const frame = await proc.next(Math.min(1_000, deadline - Date.now()));
+      if (frame === null) {
+        if (proc.isClosed) break;
+        continue;
+      }
+      const s = frame.step_update;
+      if (frame.event === 'step_update' && s?.step_type === 'checkpoint' && s.state === 'DONE') {
+        compacted = true;
+        if (s.usage) before = (s.usage.input_tokens ?? 0) + (s.usage.cache_read_tokens ?? 0);
+      } else if (frame.event === 'step_update' && compacted && s?.step_type === 'agent_response' && s.usage) {
+        after = (s.usage.input_tokens ?? 0) + (s.usage.cache_read_tokens ?? 0);
+      } else if (frame.event === 'result' && frame.result) {
+        result = frame.result;
+      }
+    }
+    if (result?.status === 'ERROR') {
+      logger.warn({ msg: 'engine.manual_compaction_failed', ...logCtx, err: result.error });
+      throw new Error(`agy did not finish the compaction: ${result.error ?? 'error'}`);
+    }
+    if (!compacted) return { status: 'nothing_to_compact', note: 'agy did not compact (nothing to summarise yet).' };
+    logger.info({ msg: 'engine.manual_compaction_done', ...logCtx, tokensBefore: before, tokensAfter: after });
+    return { status: 'compacted', ...(before !== undefined ? { tokensBefore: before } : {}), ...(after !== undefined ? { tokensAfter: after } : {}) };
+  } finally {
+    proc.kill();
+  }
+}
 
 // ---------------------------------------------------------------------
 // One-shot worker (dream phases, compaction)

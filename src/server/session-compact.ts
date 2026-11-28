@@ -9,6 +9,9 @@
 //                      goes along as its instructions
 //   codex-cli          Codex compacts its own thread; it takes no
 //                      instructions, so a focus is reported as unused
+//   grok-cli           the same, Grok compacts by its own rules
+//   agy-cli            agy compacts its own conversation, the focus
+//                      goes along as its instructions (`/compact <focus>`)
 //   anything else      not available
 //
 // The session file is never shortened; REM keeps reading all of it.
@@ -21,6 +24,7 @@ import type { SessionMetaStore } from '../engine/types.ts';
 import { compactClaudeSession } from '../engine/claude-cli.ts';
 import { compactCodexThread } from '../engine/codex-cli.ts';
 import { compactGrokSession } from '../engine/grok-cli.ts';
+import { compactAgySession } from '../engine/agy-cli.ts';
 import type { NormalizedEvent } from '../types/events.ts';
 
 export type ManualCompactionOutcome =
@@ -40,6 +44,7 @@ export interface ManualCompactionDeps {
     claude?: typeof compactClaudeSession;
     codex?: typeof compactCodexThread;
     grok?: typeof compactGrokSession;
+    agy?: typeof compactAgySession;
   };
 }
 
@@ -131,6 +136,20 @@ export async function compactSessionByHand(
     };
   }
 
+  if (engine === 'agy-cli') {
+    const r = await (deps.engines?.agy ?? compactAgySession)({
+      agent,
+      session,
+      resolvedModel,
+      metaStore: deps.metaStore,
+      ...(focus ? { focus } : {}),
+    });
+    if (r.status !== 'compacted') {
+      return { status: 'nothing_to_compact', engine, note: r.note ?? 'agy did not compact.' };
+    }
+    return { status: 'compacted', engine, ...pickTokens(r) };
+  }
+
   return { status: 'unsupported', engine, note: `Compacting by hand is not available on the ${engine} engine.` };
 }
 
@@ -149,7 +168,7 @@ export function manualCompactionText(o: Extract<ManualCompactionOutcome, { statu
       : o.tokensBefore !== undefined
         ? ` (was ${formatTokens(o.tokensBefore)} tokens)`
         : '';
-  const cli: Record<string, string> = { 'claude-cli': 'Claude', 'codex-cli': 'Codex', 'grok-cli': 'Grok' };
+  const cli: Record<string, string> = { 'claude-cli': 'Claude', 'codex-cli': 'Codex', 'grok-cli': 'Grok', 'agy-cli': 'Antigravity' };
   const by = o.engine === 'openai-compatible' ? 'somora summarised the earlier conversation' : `${cli[o.engine] ?? o.engine} compacted its session`;
   return `Compacted by hand: ${by}${size}.${focus && !o.note ? ` Focus: ${focus}` : ''}${o.note ? ` ${o.note}` : ''}`;
 }

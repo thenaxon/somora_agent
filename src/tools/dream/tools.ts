@@ -918,7 +918,7 @@ export const dreamReview: ToolDefinition<z.infer<typeof ReviewInput>> = {
           'every turn; wiki_edit/wiki_create/wiki_delete are exposed; file_write/file_patch/' +
           "exec_*/agents_*/skill_*/tmux_* are refused until you call dream_review action='end'. " +
           `Hard limit: ${cap} wiki_* calls per user turn — plan batches accordingly. ` +
-          'NOTE for MCP-served engines (claude-cli, codex-cli, grok-cli): the tool list is fixed ' +
+          'NOTE for MCP-served engines (claude-cli, codex-cli, grok-cli, agy-cli): the tool list is fixed ' +
           'per turn, so wiki_* become callable from your NEXT turn — finish this reply, then continue ' +
           'after the user speaks. Until then, dream_dismiss with resolved_manually=true is available.',
       };

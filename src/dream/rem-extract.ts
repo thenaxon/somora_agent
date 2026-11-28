@@ -229,7 +229,7 @@ function buildClient(model: ResolvedModel): OpenAI | null {
   if (hasOneShotPath(model.provider.engine)) return null;
   throw new Error(
     `dream worker model '${model.providerName}/${model.modelId}' is on engine '${model.provider.engine}', ` +
-      `which cannot run REM — use a model on claude-cli, codex-cli, grok-cli or an openai-compatible provider.`,
+      `which cannot run REM — use a model on claude-cli, codex-cli, grok-cli, agy-cli or an openai-compatible provider.`,
   );
 }
 
