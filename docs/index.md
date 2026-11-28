@@ -10,7 +10,7 @@ each page is for.
 - **Agents with memory.** Each agent has its own character, model and
   notes. Background phases turn finished conversations into notes and
   into a shared wiki.
-- **Your models.** A Claude, ChatGPT or Grok subscription, a local model
+- **Your models.** A Claude, ChatGPT, Grok or Google AI subscription, a local model
   server or an API key. somora brings no model of its own.
 - **Three clients.** A desktop in the browser, an app for the phone and
   a terminal client. All talk to the same server.
@@ -58,7 +58,7 @@ takes about ten minutes. [Setup](setup.md) explains each step.
 |---|---|
 | **agent** | A persona with its own instructions, model, notes and conversations. Lives in `~/.somora/agents/<name>/`. A chat agent talks and coordinates. A builder plans and writes software. |
 | **session** | One conversation with one agent. Stored as a file, can be resumed and switched. |
-| **engine** | The way somora reaches a model: `claude-cli` (Claude subscription), `codex-cli` (ChatGPT subscription), `grok-cli` (SuperGrok or Premium subscription) or `openai-compatible` (any server or API that speaks the OpenAI chat format). |
+| **engine** | The way somora reaches a model: `claude-cli` (Claude subscription), `codex-cli` (ChatGPT subscription), `grok-cli` (SuperGrok or Premium subscription), `agy-cli` (Google AI subscription, through the Antigravity CLI) or `openai-compatible` (any server or API that speaks the OpenAI chat format). |
 | **provider, model, alias** | `config.yaml` lists providers and the models on each. An alias is a short name for a model that works everywhere. |
 | **memory** | An agent's own short-term notes. Recalled automatically for every message, together with the wiki and your vault. |
 | **wiki** | The long-term knowledge base shared by all agents. Lives in a folder, usually inside your Obsidian vault. |

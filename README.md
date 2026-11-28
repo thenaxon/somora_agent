@@ -7,7 +7,7 @@
 > **Your AI team. Shared memory. Your choice of models.**
 >
 > Run personal AI agents on your own machine, switch between Claude, ChatGPT,
-> Grok and local models in the middle of a conversation, and let the agents
+> Grok, Gemini and local models in the middle of a conversation, and let the agents
 > turn what they learn into a shared long-term wiki while they sleep.
 > Run. Rest. Dream.
 
@@ -75,10 +75,11 @@ same local server, the same agents, the same memory.
   into a shared Obsidian wiki — with your approval where it matters. What
   one agent learns today, another can use next week.
 - **Any model, one conversation.** Flip between Claude (your Claude
-  subscription), ChatGPT (your ChatGPT subscription), Grok, or any
+  subscription), ChatGPT (your ChatGPT subscription), Grok, Gemini (your
+  Google AI subscription), or any
   OpenAI-compatible endpoint (Ollama, LM Studio, vLLM, OpenRouter) with a
   slash command. History and tools carry over; the same tool registry
-  feeds all four engines.
+  feeds all five engines.
 - **Yours.** Config, agent memory, sessions and attachments live in
   `~/.somora/`; the shared wiki lives in your Obsidian vault; workspace
   files and generated media in your configured workspace. Which models and
@@ -181,7 +182,8 @@ Hard:
 - **At least one LLM backend:** a Claude subscription (engine
   `claude-cli` — Claude Code is bundled, `somora claude login`); a ChatGPT
   subscription (engine `codex-cli` — Codex is bundled, `somora codex login`); a SuperGrok or
-  Premium subscription (engine `grok-cli` — the Grok CLI is bundled, `somora grok login`); or any OpenAI-compatible HTTP
+  Premium subscription (engine `grok-cli` — the Grok CLI is bundled, `somora grok login`); a Google AI Pro or Ultra
+  subscription (engine `agy-cli` — install Google's Antigravity CLI, then `somora agy login`); or any OpenAI-compatible HTTP
   server (Ollama, LM Studio, vLLM, oMLX, OpenRouter, …).
 
 Optional: an **Obsidian vault** for the shared wiki and read-only vault
@@ -214,7 +216,7 @@ then starts the **setup assistant**:
 
 ```text
 somora setup
-  1  Models        connect a Claude, ChatGPT or Grok subscription, or your own model server
+  1  Models        connect a Claude, ChatGPT, Grok or Google AI subscription, or your own model server
   2  Web search    a Brave Search API key or your own SearXNG, so agents can search
   3  Browser       optional: a browser the agents can use (checks Chromium or Chrome)
   4  First agent   name, language, model and a backup model, then optionally a builder
@@ -291,6 +293,8 @@ ONNXRUNTIME_NODE_INSTALL=skip npm install -g somora \
 somora claude login                         # Claude subscription; Claude Code is bundled
 somora codex login                        # ChatGPT subscription; Codex is bundled
 somora grok login                         # SuperGrok or Premium subscription; the Grok CLI is bundled
+somora agy login                          # Google AI subscription; install the Antigravity CLI first:
+                                          #   curl -fsSL https://antigravity.google/cli/install.sh | bash
 # local models: run Ollama / LM Studio / oMLX and add the endpoint to
 # ~/.somora/config.yaml after step 4
 
@@ -310,21 +314,24 @@ its [contributor section](docs/setup.md#develop-from-a-checkout).
 
 ## What works where
 
-Every engine gets the same feature set:
+Every engine gets the same core feature set; the last three rows differ:
 
-| Capability | claude-cli | codex-cli | grok-cli | openai-compatible |
-|---|:-:|:-:|:-:|:-:|
-| Chat (streaming) | ✓ | ✓ | ✓ | ✓ |
-| Memory auto-injection | ✓ | ✓ | ✓ | ✓ |
-| Memory tools (read + write) | ✓ via MCP | ✓ dynamic tools | ✓ via MCP | ✓ in-process |
-| Wiki layer (shared) | ✓ | ✓ | ✓ | ✓ |
-| Three-phase dreams | ✓ | ✓ | ✓ | ✓ |
-| Tool surface | ✓ via MCP | ✓ dynamic tools | ✓ via MCP | ✓ in-process |
-| Skills (markdown how-tos) | ✓ | ✓ | ✓ | ✓ |
-| Multimodal attachments (image, PDF) | ✓ native | ✓ image native, PDF rasterized | ✓ image native, PDF rasterized | ✓ image; PDF native or rasterized per provider |
-| Image + video generation¹ | ✓ via MCP | ✓ dynamic tools | ✓ via MCP | ✓ in-process |
-| Sub-agents, agent-to-agent questions, follow-ups | ✓ | ✓ | ✓ | ✓ |
-| SSH-resource exec | ✓ | ✓ | ✓ | ✓ |
+| Capability | claude-cli | codex-cli | grok-cli | agy-cli | openai-compatible |
+|---|:-:|:-:|:-:|:-:|:-:|
+| Chat (streaming) | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Memory auto-injection | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Memory tools (read + write) | ✓ via MCP | ✓ dynamic tools | ✓ via MCP | ✓ via MCP | ✓ in-process |
+| Wiki layer (shared) | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Three-phase dreams | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Tool surface | ✓ via MCP | ✓ dynamic tools | ✓ via MCP | ✓ via MCP | ✓ in-process |
+| Skills (markdown how-tos) | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Multimodal attachments (image, PDF) | ✓ native | ✓ image native, PDF rasterized | ✓ image native, PDF rasterized | ✓ read through `file_read`, PDF as page images | ✓ image; PDF native or rasterized per provider |
+| Image + video generation¹ | ✓ via MCP | ✓ dynamic tools | ✓ via MCP | ✓ via MCP | ✓ in-process |
+| Sub-agents, agent-to-agent questions, follow-ups | ✓ | ✓ | ✓ | ✓ | ✓ |
+| SSH-resource exec | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Steering a running turn | ✓ | ✓ | ✓ | — queued as the next turn | ✓ |
+| `/compact` uses your focus | ✓ | — | — | ✓ | ✓ |
+| Thinking text | placeholder | summary | short notes | — count only | full text |
 
 ¹ Off until an `imageGen` / `videoGen` block exists in `config.yaml`.
 
@@ -344,8 +351,8 @@ Every engine gets the same feature set:
    │    work ledger: what runs, what waits, what is arriving · wakes when
    │    late results land · follow-ups to whoever asked · visible in every client
    │
-   ├─ Engines           claude-cli · codex-cli · grok-cli · openai-compatible
-   │    one tool registry for all four (in-process · MCP child · Codex dynamic tools)
+   ├─ Engines           claude-cli · codex-cli · grok-cli · agy-cli · openai-compatible
+   │    one tool registry for all five (in-process · MCP child · Codex dynamic tools)
    │
    ├─ Tools             memory · dream · wiki · file · exec + tmux · web · agents
    │                    skills · sentinel · browser · image · video · media · projects

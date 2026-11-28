@@ -17,8 +17,8 @@ and per session.
   you.
 
 > **Note:** Only the `openai-compatible` engine sends sampling
-> parameters. `claude-cli`, `codex-cli` and `grok-cli` have no such
-> knobs. On those engines the setting is stored but dormant, and
+> parameters. `claude-cli`, `codex-cli`, `grok-cli` and `agy-cli` have no
+> such knobs. On those engines the setting is stored but dormant, and
 > `/sampling` answers with a `dormant` warning.
 
 ## Try it

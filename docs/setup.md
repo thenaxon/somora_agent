@@ -15,8 +15,8 @@ reference at the end lists every command, file and server setting.
   again at any time.
 - **A service that stays up.** somora starts at boot on Linux and at
   login on macOS, and comes back after a crash.
-- **Your subscriptions or your own server.** A Claude, ChatGPT or Grok
-  subscription, a local model server or an API key. No model ships with
+- **Your subscriptions or your own server.** A Claude, ChatGPT, Grok or
+  Google AI subscription, a local model server or an API key. No model ships with
   somora.
 - **Updates in one command.** `somora update` installs the new version
   and restarts the service.
@@ -82,7 +82,7 @@ somora setup access     # one step only
 
 | Step | What it does |
 |---|---|
-| `models` | Connects a Claude subscription (runs the login of the Claude Code bundled with somora), a ChatGPT subscription (the bundled Codex login, in the browser or with a device code), a Grok subscription (the bundled Grok login, in the browser or with a device code), or your own server. For a server it asks the address and key, lists the models and asks each one's context window. |
+| `models` | Connects a Claude subscription (runs the login of the Claude Code bundled with somora), a ChatGPT subscription (the bundled Codex login, in the browser or with a device code), a Grok subscription (the bundled Grok login, in the browser or with a device code), a Google AI subscription (offers Google's installer for the Antigravity CLI when it is missing, then its login), or your own server. For a server it asks the address and key, lists the models and asks each one's context window. |
 | `search` | Asks for a Brave Search API key and, if you run one, the address of your SearXNG instance. Checks each with one real search and stores them as `web.brave.apiKey` and `web.searxng.baseUrl`. Either gives the agents the `web_search` tool. |
 | `browser` | Asks whether agents may use a browser. Looks for Chromium or Chrome, offers to install it where one command does it, and starts it once to check it works. Then asks whether it should run with a window, which fewer sites block: on a machine without a screen that needs Xvfb, which it offers to install, and it checks the window once on it. Sets `browser.enabled` and `browser.headed`, writes `browser.executablePath` when the browser that works is not the first one found, and removes a path there that no longer exists. Off by default. |
 | `agent` | Creates an agent: name, what it calls you, answer language, model and backup model. On an existing install it lists the agents and offers to repair one whose model is gone. Then offers a [builder](builder.md) in addition, when there is none yet: name, model, working folder, and the language servers. |
@@ -95,8 +95,8 @@ Good to know:
 
 - A single step runs alone. When it changed something, the `start` step
   follows to apply it.
-- REM, Deep and Lucid accept any connected model, a Claude, ChatGPT or
-  Grok subscription included.
+- REM, Deep and Lucid accept any connected model, a Claude, ChatGPT,
+  Grok or Google AI subscription included.
 - The assistant never rewrites a file wholesale. Comments and your own
   settings in `config.yaml` and `agent.yaml` stay.
 - The previous version of a changed file is kept next to it as
@@ -214,6 +214,7 @@ form, and **Test** beside a model asks it one short question.
 | Claude subscription | `claude-cli` | `somora claude login`. Claude Code is bundled with somora. A Claude Code you installed yourself, and its login, is used instead when present. No API key. |
 | ChatGPT subscription | `codex-cli` | `somora codex login`. Codex is bundled with somora. A login made with a global Codex is picked up too. |
 | Grok subscription | `grok-cli` | `somora grok login`, or `somora grok login --device-auth` on a machine without a browser. The Grok CLI is bundled with somora. A login made with a global Grok is picked up too. |
+| Google AI subscription (Gemini) | `agy-cli` | `somora agy login`: it prints a link, you sign in in any browser and paste the code back. The Antigravity CLI is not bundled: install it with `curl -fsSL https://antigravity.google/cli/install.sh \| bash`. A login made with your own `agy` is picked up too. |
 | Own server or API key | `openai-compatible` | Ollama, LM Studio, vLLM, oMLX, OpenRouter or any other server with a `/v1/chat/completions` endpoint. |
 
 ```yaml
@@ -254,8 +255,14 @@ stays untouched. A login you make with your own Grok is picked up, and
 somora's refreshed login is copied back to it. See the
 [security guide](security.md#grok).
 
-The models guide has a tested block for every model family, the Codex
-and Grok details and all model fields.
+somora runs `agy` with `~/.somora/agy-home` as its home, so your own
+`~/.gemini` (rules, skills, MCP servers, conversations) stays out of
+somora. Only the login is shared: the copy that expires later wins, and
+it is copied back to `~/.gemini` only when you have an agy login there.
+See the [security guide](security.md#antigravity).
+
+The models guide has a tested block for every model family, the Codex,
+Grok and Gemini details and all model fields.
 
 ## HTTPS via Tailscale
 
@@ -629,6 +636,7 @@ engineWatchdog:
   claudeCliIdleMs: 300000
   codexCliIdleMs: 300000
   grokCliIdleMs: 300000
+  agyCliIdleMs: 300000
   openaiCompatibleIdleMs: 1200000
 
 sse:
@@ -697,6 +705,7 @@ limit (see [Builder](builder.md)).
 | `engineWatchdog.claudeCliIdleMs` | `300000` | A turn is ended with a clear error when the engine sends nothing for this long. |
 | `engineWatchdog.codexCliIdleMs` | `300000` | The same for Codex. |
 | `engineWatchdog.grokCliIdleMs` | `300000` | The same for Grok. |
+| `engineWatchdog.agyCliIdleMs` | `300000` | The same for the Antigravity CLI. |
 | `engineWatchdog.openaiCompatibleIdleMs` | `1200000` | The same for your own servers. Raise it when your server is silent for longer inside a turn. |
 | `sse.publishTimeoutMs` | `10000` | Time one event may take to reach one client. A client over it is dropped, so it cannot block a session. |
 | `sse.publishParallel` | `true` | Send to all clients at once. `false` sends one after the other. |
@@ -781,6 +790,7 @@ in the agents guide.
 | `somora auth …` | The old name of `somora claude`. It still works and says so. |
 | `somora codex <args>` | Runs the bundled Codex: `login`, `logout`, `debug models`, `features list`, `--version`. Without arguments it shows where Codex and its login are and how long the login is valid. |
 | `somora grok <args>` | Runs the bundled Grok CLI: `login`, `login --device-auth`, `logout`, `models`, `--version`. Without arguments it shows where the Grok CLI and its login are and how long the login is valid. |
+| `somora agy <args>` | Runs Google's Antigravity CLI with somora's home: `login` (prints a link, then asks for the code), `models`, `--version`. Other arguments go to `agy` unchanged. Without arguments it shows the binary and its version, both login paths and how long the login is valid. |
 | `somora skill list`, `check`, `add`, `update`, `remove` | Manages skills. Run `somora skill` for the details. |
 | `somora acp [--agent <name>] [--session <name>]` | Connects an editor or another ACP client to one of your agents over stdin and stdout ([ACP](acp.md)). |
 | `somora agent rename <old> <new> [--dry-run]` | Renames an agent, somora's own or external, everywhere its name lives ([Agents](agents.md#renaming-an-agent)). |
@@ -822,7 +832,7 @@ Everything somora keeps lives under `~/.somora/`, or under
 | `logs/launchd.log` | Output of the service on macOS. |
 | `locks/server.lock` | Process, port and version of the running server. |
 | `certs/` | TLS certificate and key. |
-| `claude-home/`, `codex-home/`, `grok-home/` | somora's own folders for Claude Code, Codex and Grok, with a copy of each login. `grok-home/bin` holds the unpacked Grok CLI. |
+| `claude-home/`, `codex-home/`, `grok-home/`, `agy-home/` | somora's own folders for Claude Code, Codex, Grok and the Antigravity CLI, with a copy of each login. `grok-home/bin` holds the unpacked Grok CLI. `agy-home/workspace` is the empty folder `agy` starts in, `agy-home/sessions` holds how each session starts somora's tool servers. Once a day somora removes agy conversations and session files nobody used for 30 days; a session that comes back starts a new conversation with its history. |
 | `dream-state/deep.json`, `lucid.json` | When Deep and Lucid last ran. |
 | `update-check.json` | The last answer of the update check. |
 | `restart-intent.json`, `restart-resume.json` | A restart an agent asked for, and who was woken after one. |
@@ -871,6 +881,7 @@ service's environment.
 | `CLAUDE_CONFIG_DIR` | `~/.somora/claude-home` | Config folder of the Claude engine. |
 | `SOMORA_CODEX_BIN` | unset | Uses another Codex binary instead of the bundled one. For debugging. |
 | `SOMORA_GROK_BIN` | unset | Uses another Grok binary instead of the bundled one. Read on every turn. Without a bundled build for the platform, `~/.local/bin/grok` and then `grok` on `PATH` are used. |
+| `SOMORA_AGY_BIN` | unset | Uses this Antigravity CLI binary. Read on every turn. Unset: `~/.local/bin/agy`, then `agy` on `PATH`. |
 | `SOMORA_COMPACTION_TRIGGER_RATIO` | from config | Overrides `compaction.triggerRatio`. |
 | `SOMORA_COMPACTION_SAFETY_PAIRS` | from config | Overrides `compaction.safetyCushionPairs`. |
 | `SOMORA_COMPACTION_MODEL` | from config | Overrides `compaction.modelOverride`. |
@@ -896,6 +907,13 @@ or run `source ~/.profile`. The installer added npm's folder to your
 ships for this platform, or `SOMORA_GROK_BIN` points to a missing file.
 Install `grok` on your `PATH` or fix the variable. Without a login, run
 `somora grok login`.
+
+**A Gemini turn fails with `agy binary not found` or `agy is not logged
+in`.** The Antigravity CLI is not installed, or `SOMORA_AGY_BIN` points
+to a missing file. Install it with
+`curl -fsSL https://antigravity.google/cli/install.sh | bash` or fix the
+variable. Without a login, run `somora agy login` on the server. The
+inbox then shows "Antigravity wants a new login".
 
 **A command says Node.js is too old.** Install Node 22.22.2 or newer, or
 run the installer again. `somora update` checks this before it installs

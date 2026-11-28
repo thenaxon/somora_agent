@@ -279,6 +279,96 @@ model can also be the worker for REM, Deep, Lucid and compaction: each
 request runs in a fresh Grok session without tools, which is removed
 afterwards.
 
+## Google AI subscription (Gemini)
+
+Engine `agy-cli`, for a Google AI Pro or Ultra subscription on a
+private Google account. somora runs Google's Antigravity CLI (`agy`)
+once per turn. A Workspace account gets only a small starter quota
+unless it runs on a Google Cloud project, where you pay per token.
+
+somora does not bundle `agy`. Install it with Google's installer, which
+puts it in `~/.local/bin`, then log in:
+
+```sh
+curl -fsSL https://antigravity.google/cli/install.sh | bash
+somora agy login
+```
+
+The login prints a link. Open it in any browser, sign in with the
+Google account that has the subscription, and paste the code back. A
+login you made with your own `agy` is picked up. `somora agy models`
+lists the models your account offers. The setup assistant does all of
+this under "Google AI subscription".
+
+```yaml
+providers:
+  google:
+    engine: agy-cli
+    models:
+      - id: gemini-4-neon
+        alias: neon
+        contextWindow: 512000
+        capabilities: [text, image, pdf, reasoning]
+      - id: gemini-4-carbon
+        alias: carbon
+        contextWindow: 512000
+        capabilities: [text, image, pdf, reasoning]
+      - id: gemini-4-hydrogen
+        alias: hydrogen
+        contextWindow: 512000
+        capabilities: [text, image, pdf, reasoning]
+```
+
+| Model | contextWindow | Notes | Checked |
+|---|---|---|---|
+| `gemini-4-neon` | 512000 | Frontier model, fast. The recommended choice for chat. Knows `low`, `medium`, `high`, `xhigh`. | partial: chat, tools, files, images, continuity, a changed persona, `/compact`, worker |
+| `gemini-4-carbon` | 512000 | Strongest reasoning, slower. Knows `low` to `high`. | partial: chat, tools, files, images, continuity, a changed persona, `/compact`, worker |
+| `gemini-4-hydrogen` | 512000 | Fast everyday model, good for background work. Knows `low`, `medium`, `high`, `xhigh`. | partial: chat, tools, files, images, continuity, a changed persona, `/compact`, worker |
+
+Antigravity states "up to 512K" for Neon and nothing for the others, so
+all three use 512000. agy also lists Claude and GPT-OSS models. Claude
+belongs on `claude-cli`. Other ids from `somora agy models` can be added
+by hand.
+
+### Thinking levels on Gemini
+
+somora's thinking level goes to agy as `--effort`. `off` is sent as
+`low`, because the models always think. `reasoning.levels` is applied,
+and a `null` mapping leaves the flag out.
+
+| You want | Mapping |
+|---|---|
+| `/thinking high` to use `xhigh` on Neon or Hydrogen | `levels: { high: xhigh }` |
+| No effort sent for a level | `levels: { medium: null }` |
+
+agy shows no thinking text. The chat shows only the count of reasoning
+tokens.
+
+### How a Gemini turn runs
+
+| Topic | How it works |
+|---|---|
+| Tools | agy's own tools (shell, files, browser, web search, its subagents) are off. The model reaches somora's tools over MCP through agy's `call_mcp_tool`. The prompt names the tools, and agy fetches a tool's schema when it is first used. |
+| Prompt | agy keeps a conversation's system prompt and MCP servers from its start. When the prompt, the set of servers or the stored conversation changes, a new agy conversation starts and the history is replayed into it. |
+| Working folder | agy starts in an empty folder of somora's. The system prompt names the session's real working folder. An `AGENTS.md` or `GEMINI.md` there is not read. |
+| Images and PDFs | An attachment is named by its path, and the model reads it with `file_read`: images as images, PDFs as page images. Text files go into the message. |
+| Steering | Not possible. A message sent while a turn runs waits and becomes the next turn. |
+| Stop | agy gets an interrupt and is ended after 3 seconds if it is still running. |
+
+agy compacts its own conversation near its limit, and a row in the
+chat says so. `/compact` asks agy to compact now, and a focus you give
+is used. A Gemini model can also be the worker for REM, Deep, Lucid and
+compaction: each request runs in a new agy conversation without tools
+or servers, which is deleted afterwards.
+
+> **Warning:** Google's Antigravity terms say your interactions may be
+> used to improve Google's products and may be reviewed by people. You
+> can opt out in agy's own settings: run `agy` once and open `/config`.
+> Business accounts have it off. The terms also count third party
+> software used to access the service as a breach. somora only starts
+> Google's own program and never handles the token, but whether that is
+> covered is for the account owner to judge.
+
 ## Self hosted models
 
 Engine `openai-compatible`, for vLLM, SGLang, oMLX, Ollama, LM Studio
@@ -496,7 +586,7 @@ come first. The [thinking guide](thinking.md) lists the order.
 | Worker | Engines |
 |---|---|
 | Vision worker for `analyze_file` | `openai-compatible` only |
-| REM, Deep, Lucid, compaction | `openai-compatible`, `claude-cli`, `codex-cli`, `grok-cli` |
+| REM, Deep, Lucid, compaction | `openai-compatible`, `claude-cli`, `codex-cli`, `grok-cli`, `agy-cli` |
 
 
 ## Hosted models through OpenRouter
@@ -588,7 +678,7 @@ required.
 ```yaml
 providers:
   <name>:
-    engine: openai-compatible   # claude-cli | codex-cli | grok-cli | openai-compatible
+    engine: openai-compatible   # claude-cli | codex-cli | grok-cli | agy-cli | openai-compatible
     baseUrl: http://<your-host>:8000/v1
     apiKey: "<key>"
     pdfMode: rasterize
@@ -609,19 +699,19 @@ providers:
 
 ### Model fields
 
-| Field | Default | openai-compatible | claude-cli | codex-cli | grok-cli |
-|---|---|---|---|---|---|
-| `contextWindow` | required | compaction trigger, worker choice, display. Use the server's limit. | worker choice, display. The native window is right. | worker choice, display. Use the window Codex reports for the model: 258400, or 475000 for `gpt-6.1-terra`. | display. Grok reports the window itself, and that number is shown. |
-| `capabilities` | `[text]` | `image` and `pdf` gate attachments, `reasoning` decides whether a thinking level is sent | same | same | same |
-| `alias` | none | short name for `model:` in `agent.yaml`, letters, digits, `-` and `_` | same | same | same |
-| `reasoning.default` | unset | the thinking level used when session and agent set none, in somora's words; sent explicitly and shown as the model's default | same | same | same |
-| `reasoning.levels` | unset | somora level to the word the model gets, for `off`, `low`, `medium`, `high`. `null` leaves the parameter out. | not used | applied, for example `xhigh` and `max` | applied |
-| `reasoning.param` | `reasoning_effort` | where the word goes: `reasoning_effort`, nested `reasoning` for OpenRouter, or `chat_template_kwargs` | not used | not used | not used |
-| `sampling` | unset | sent on every call, dropped once when the server rejects a key | not used | not used | not used |
-| `maxTokens` | unset, nothing sent | output cap on every call, dream and compaction workers included | not used | not used | not used |
-| `builder.maxTokens` | unset | replaces `maxTokens` when a [builder](builder.md) runs on this model | not used | not used | not used |
-| `builder.thinking` | unset | replaces `reasoning.default` for builders; an agent's or session's own level still wins | same | same | same |
-| `parallelToolCalls` | unset | unset or `false`: the model is asked for one tool call per round. `true` lets a model you trust call several tools at once; calls of tools that only read then run at the same time ([Tools](tools.md#results-limits-and-timeouts)). | not used | not used | not used |
+| Field | Default | openai-compatible | claude-cli | codex-cli | grok-cli | agy-cli |
+|---|---|---|---|---|---|---|
+| `contextWindow` | required | compaction trigger, worker choice, display. Use the server's limit. | worker choice, display. The native window is right. | worker choice, display. Use the window Codex reports for the model: 258400, or 475000 for `gpt-6.1-terra`. | display. Grok reports the window itself, and that number is shown. | worker choice, display. agy reports no window: use 512000. |
+| `capabilities` | `[text]` | `image` and `pdf` gate attachments, `reasoning` decides whether a thinking level is sent | same | same | same | same |
+| `alias` | none | short name for `model:` in `agent.yaml`, letters, digits, `-` and `_` | same | same | same | same |
+| `reasoning.default` | unset | the thinking level used when session and agent set none, in somora's words; sent explicitly and shown as the model's default | same | same | same | same |
+| `reasoning.levels` | unset | somora level to the word the model gets, for `off`, `low`, `medium`, `high`. `null` leaves the parameter out. | not used | applied, for example `xhigh` and `max` | applied | applied, for example `xhigh` on Neon |
+| `reasoning.param` | `reasoning_effort` | where the word goes: `reasoning_effort`, nested `reasoning` for OpenRouter, or `chat_template_kwargs` | not used | not used | not used | not used |
+| `sampling` | unset | sent on every call, dropped once when the server rejects a key | not used | not used | not used | not used |
+| `maxTokens` | unset, nothing sent | output cap on every call, dream and compaction workers included | not used | not used | not used | not used |
+| `builder.maxTokens` | unset | replaces `maxTokens` when a [builder](builder.md) runs on this model | not used | not used | not used | not used |
+| `builder.thinking` | unset | replaces `reasoning.default` for builders; an agent's or session's own level still wins | same | same | same | same |
+| `parallelToolCalls` | unset | unset or `false`: the model is asked for one tool call per round. `true` lets a model you trust call several tools at once; calls of tools that only read then run at the same time ([Tools](tools.md#results-limits-and-timeouts)). | not used | not used | not used | not used |
 
 Keys allowed in `sampling`: `temperature`, `top_p`, `top_k`, `min_p`,
 `frequency_penalty`, `presence_penalty`, `repetition_penalty`, `seed`,
@@ -629,7 +719,7 @@ Keys allowed in `sampling`: `temperature`, `top_p`, `top_k`, `min_p`,
 
 ### Provider fields
 
-These exist only on an `openai-compatible` provider. The three CLI
+These exist only on an `openai-compatible` provider. The four CLI
 engines take `engine` and `models` and nothing else.
 
 | Field | Default | Meaning |
@@ -670,6 +760,9 @@ not in `user`.
 - Claude Code, Codex and the Grok CLI need no separate install. somora
   bundles the exact versions pinned in its `package.json`. A Claude
   Code you installed yourself is used instead when present.
+- The Antigravity CLI for `agy-cli` is not bundled. Install it with
+  Google's installer, as shown under
+  [Google AI subscription](#google-ai-subscription-gemini).
 
 A CLI engine's tools and lock-down are checked again after every CLI
 update.
@@ -689,7 +782,7 @@ update.
 
 ## See also
 
-- [Setup](setup.md): logging in to Claude Code, Codex and Grok, and
+- [Setup](setup.md): logging in to Claude Code, Codex, Grok and agy, and
   connecting a local server
 - [Thinking](thinking.md): thinking levels, vocabularies per model,
   which engines show thinking text

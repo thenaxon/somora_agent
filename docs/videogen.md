@@ -118,7 +118,7 @@ Good to know:
 - A render started from the web client has no agent to wake. It lands
   in the Media window.
 
-> **Note:** With the CLI engines (claude-cli, codex-cli, grok-cli) a
+> **Note:** With the CLI engines (claude-cli, codex-cli, grok-cli, agy-cli) a
 > look with `video_status` does not cancel the wake. The agent is woken
 > in any case.
 

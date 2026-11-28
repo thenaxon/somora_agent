@@ -7,7 +7,7 @@ engine, and somora translates it into the word each model expects.
 ## What you get
 
 - **One setting for all engines.** The same four levels on Claude,
-  Codex, Grok and local models.
+  Codex, Grok, Gemini and local models.
 - **A default per agent, a choice per session.** Set the level in
   `agent.yaml` and change it for one session with `/thinking`.
 - **Words that fit the model.** A mapping per model turns `high` into
@@ -100,24 +100,25 @@ SGLang (GPT-OSS, Qwen thinking models, DeepSeek) do: mark them with
 
 ## What each engine receives
 
-| somora level | `claude-cli` | `codex-cli` | `grok-cli` | `openai-compatible` |
-|---|---|---|---|---|
-| `off` | `thinking: { type: 'disabled' }` | `turn/start.effort: minimal` | `--reasoning-effort low` | parameter omitted |
-| `low` | `effort: 'low'` | `turn/start.effort: low` | `--reasoning-effort low` | `reasoning_effort: 'low'` |
-| `medium` | `effort: 'medium'` | `turn/start.effort: medium` | `--reasoning-effort medium` | `reasoning_effort: 'medium'` |
-| `high` | `effort: 'high'` | `turn/start.effort: high` | `--reasoning-effort high` | `reasoning_effort: 'high'` |
+| somora level | `claude-cli` | `codex-cli` | `grok-cli` | `agy-cli` | `openai-compatible` |
+|---|---|---|---|---|---|
+| `off` | `thinking: { type: 'disabled' }` | `turn/start.effort: minimal` | `--reasoning-effort low` | `--effort low` | parameter omitted |
+| `low` | `effort: 'low'` | `turn/start.effort: low` | `--reasoning-effort low` | `--effort low` | `reasoning_effort: 'low'` |
+| `medium` | `effort: 'medium'` | `turn/start.effort: medium` | `--reasoning-effort medium` | `--effort medium` | `reasoning_effort: 'medium'` |
+| `high` | `effort: 'high'` | `turn/start.effort: high` | `--reasoning-effort high` | `--effort high` | `reasoning_effort: 'high'` |
 
 What `off` means differs per engine:
 
 - **Claude** really switches thinking off.
 - **Codex** has no off. It gets `minimal`, its lowest word.
 - **Grok** always reasons. It gets `low`.
+- **Gemini** on `agy-cli` always thinks. It gets `low`.
 - **OpenAI-compatible** models get no parameter, which is the model's
   own default. For Qwen 3.x that default is thinking on. For
   DeepSeek V4 on SGLang it is no reasoning at all.
 
 The table is the default. A `reasoning.levels` block on the model
-replaces single cells for `codex-cli`, `grok-cli` and
+replaces single cells for `codex-cli`, `grok-cli`, `agy-cli` and
 `openai-compatible`. It has no effect on `claude-cli`.
 
 ## Mapping levels per model
@@ -291,6 +292,7 @@ work and have no badge.
 | `codex-cli` | yes | `reasoningOutputTokens` in the app-server's `thread/tokenUsage/updated` notification |
 | `openai-compatible` | yes | `completion_tokens_details.reasoning_tokens` in the usage chunk |
 | `grok-cli` | yes | `reasoningTokens` in the usage Grok reports at the end of the turn |
+| `agy-cli` | yes | `thinking_tokens` in the usage of each model step, summed over the turn |
 | `claude-cli` | no | Anthropic counts thinking inside `output_tokens`. There is no separate number. |
 
 Some OpenAI-compatible backends stream the reasoning text but report no
@@ -322,10 +324,12 @@ captured, stored and exported.
 | `claude-cli` | Whatever the Claude Agent SDK delivers. With the current SDK the thinking blocks arrive empty, and somora shows one placeholder line saying that the model thought. A redacted block gets its own placeholder. | yes |
 | `codex-cli` | A summary per thinking phase: heading-like sentences. Codex never streams the raw reasoning. somora asks for `summary: auto` on `turn/start` while capture is on and reads `item/reasoning/summaryTextDelta`. | yes |
 | `grok-cli` | What Grok streams as ACP `agent_thought_chunk`: short notes on its plan, live while it works, each model round in its own paragraph. | yes |
+| `agy-cli` | No thinking text. Only the count of reasoning tokens is shown. | yes |
 
 In practice the full text comes from local and routed models. Claude,
-Codex and Grok give a placeholder, a summary or short notes, because
-their providers do not disclose the trace.
+Codex and Grok give a placeholder, a summary or short notes, and Gemini
+on `agy-cli` gives none, because their providers do not disclose the
+trace.
 
 ### Models that think inline
 

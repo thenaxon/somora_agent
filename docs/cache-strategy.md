@@ -114,15 +114,16 @@ How that block reaches the model depends on the engine.
 | `claude-cli` | the Claude session, resumed | every turn, unchanged | catch-up, per-turn block, your text |
 | `codex-cli` | the Codex thread, resumed | as developer instructions on every thread start and resume | attachment notes, per-turn block, project block on a resumed thread, catch-up, your text |
 | `grok-cli` | the Grok session, resumed | in the session's agent profile, replaced on every resume | per-turn block, project block on a resumed session, attachments, your text |
+| `agy-cli` | the agy conversation, resumed | in the agent file at the start of a conversation. A changed prompt starts a new conversation with the history replayed. | per-turn block, project block on a resumed conversation, attachments, catch-up, your text |
 | `openai-compatible` | somora, rebuilt from the session file on every request | every request, as the one system message | per-turn block, your text |
 
 "Catch-up" is the summary of turns another engine answered, sent when
 you switch engines within a session.
 
-`claude-cli`, `codex-cli` and `grok-cli` keep the conversation themselves. somora only
+`claude-cli`, `codex-cli`, `grok-cli` and `agy-cli` keep the conversation themselves. somora only
 sends the new turn, and the provider's cache covers the rest.
 
-On `codex-cli` and `grok-cli` a resumed conversation also gets the
+On `codex-cli`, `grok-cli` and `agy-cli` a resumed conversation also gets the
 project block in front of the user message, so the model sees a new pin
 at once.
 
@@ -273,8 +274,8 @@ wiki:
 | `wiki.search.overviewTopNSlugs` | `30` | Most sections listed when the overview falls back to section names and counts. |
 
 Set `memoryInjectMode: system` only for a model server that mishandles
-a memory block inside user messages. `claude-cli`, `codex-cli` and
-`grok-cli` have no such setting: the placement is fixed.
+a memory block inside user messages. `claude-cli`, `codex-cli`,
+`grok-cli` and `agy-cli` have no such setting: the placement is fixed.
 
 ## Where the numbers come from
 
@@ -283,6 +284,7 @@ a memory block inside user messages. `claude-cli`, `codex-cli` and
 | `claude-cli` | `cache_read_input_tokens` |
 | `codex-cli` | `cachedInputTokens` |
 | `grok-cli` | `cachedReadTokens` |
+| `agy-cli` | `cache_read_tokens`, summed over the turn's model steps |
 | `openai-compatible` | `prompt_tokens_details.cached_tokens` |
 
 somora passes the value on as `tokens_in_cached` in the usage of a turn.

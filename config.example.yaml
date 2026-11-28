@@ -2,7 +2,7 @@
 # (created with sane defaults on first server start).
 #
 # Secrets:
-# - Subscription engines (claude-cli, codex-cli, grok-cli) do not need any keys
+# - Subscription engines (claude-cli, codex-cli, grok-cli, agy-cli) do not need any keys
 #   here — they authenticate via their CLI's own `login` flow.
 # - OpenAI-compatible providers (custom endpoints, OpenRouter, oMLX,
 #   Ollama, …) read `apiKey` directly from this file. The recommended
@@ -111,6 +111,19 @@ providers:
   #       alias: grok
   #       contextWindow: 256000
   #       capabilities: [text, image, reasoning]
+
+  # Gemini via Google's Antigravity CLI (`agy`, installed with
+  # `curl -fsSL https://antigravity.google/cli/install.sh | bash`). A Google
+  # AI Pro or Ultra subscription signs it in with `somora agy login`; no API
+  # key. Images and PDFs reach the model through file_read. See
+  # docs/models.md, section "Google AI subscription (Gemini)".
+  # google:
+  #   engine: agy-cli
+  #   models:
+  #     - id: gemini-4-neon
+  #       alias: neon
+  #       contextWindow: 512000
+  #       capabilities: [text, image, pdf, reasoning]
 
   # Local OpenAI-compatible server (Ollama, LM Studio, oMLX, vLLM, ...).
   # Multiple providers of the same engine are fine — just give each a unique key.
@@ -664,6 +677,7 @@ providers:
 #   claudeCliIdleMs: 300000        # 5 min — subscription, fast first event
 #   codexCliIdleMs: 300000         # 5 min — subscription, fast first event
 #   grokCliIdleMs: 300000          # 5 min — same class as the other CLIs
+#   agyCliIdleMs: 300000           # 5 min — same class as the other CLIs
 #   openaiCompatibleIdleMs: 1200000 # 20 min — local LLMs (oMLX, ollama, vLLM)
 #                                  # can legitimately stream slowly on
 #                                  # consumer hardware. Raise if your

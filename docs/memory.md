@@ -375,12 +375,13 @@ A section that lies completely inside another hit of the same file is
 folded into it, so the same text never appears twice in the results.
 
 The tools reach the model differently per engine: through a local MCP
-server for `claude-cli` and `grok-cli`, as dynamic tools for
+server for `claude-cli`, `grok-cli` and `agy-cli`, as dynamic tools for
 `codex-cli`, and as function definitions for `openai-compatible`
 engines. `memory_search`, `memory_get` and `memory_write` are in every
 engine's direct tool list; `memory_list`, `memory_edit` and
 `memory_delete` are found through the engine's tool search (see
-[Tools](tools.md)).
+[Tools](tools.md)). `agy-cli` has no direct list: its prompt names all
+six.
 
 ## When recall feels off
 

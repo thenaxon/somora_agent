@@ -42,7 +42,7 @@ Who compacts depends on the engine of the model that answers.
 | Engine | Who compacts | When | What you see |
 |---|---|---|---|
 | `openai-compatible` | somora | Before a turn, when the prompt reaches `triggerRatio` times the input budget | A `context compacted` row with the context before and after, and the usage display drops |
-| `claude-cli`, `codex-cli`, `grok-cli` | The CLI itself, inside its own session | At the CLI's own threshold | A `context compacted` row, and the usage display drops |
+| `claude-cli`, `codex-cli`, `grok-cli`, `agy-cli` | The CLI itself, inside its own session | At the CLI's own threshold | A `context compacted` row, and the usage display drops |
 
 Every `context compacted` row shows in every client, also with the
 tool rows hidden. On the phone it is a divider line in the chat.
@@ -80,6 +80,7 @@ What happens depends on the engine of the session's model:
 | `claude-cli` | Claude Code compacts its own session, as `/compact` does in Claude Code. | Passed to Claude as its instructions. |
 | `codex-cli` | Codex compacts its own thread. | Not used: Codex takes no instructions for it. The reply says so. |
 | `grok-cli` | Grok compacts its own conversation. | Not used: Grok takes no instructions for it. The reply says so. |
+| `agy-cli` | The Antigravity CLI compacts its own conversation. | Passed to agy with its `/compact`, and used. |
 
 Good to know:
 
@@ -173,7 +174,7 @@ The summary is saved in the session's meta data together with the time
 it covers. Later turns send the summary plus the exchanges after that
 time.
 
-`claude-cli`, `codex-cli` and `grok-cli` use the same record when they have to
+`claude-cli`, `codex-cli`, `grok-cli` and `agy-cli` use the same record when they have to
 rebuild a session, for example after a Codex thread is gone. That replay
 is limited to the 40 most recent exchanges and 60,000 characters.
 
@@ -273,9 +274,9 @@ affected.
 
 ## Which model summarises
 
-A summary is a separate, single model call without tools. All four
-engines can do it: `openai-compatible`, `claude-cli`, `codex-cli` and
-`grok-cli`.
+A summary is a separate, single model call without tools. All five
+engines can do it: `openai-compatible`, `claude-cli`, `codex-cli`,
+`grok-cli` and `agy-cli`.
 
 ### With a workers list
 
@@ -290,14 +291,14 @@ all, the compaction fails.
 
 ### Without a list
 
-somora picks from every configured model on the four engines above:
+somora picks from every configured model on the five engines above:
 each model whose `contextWindow` is at least 1.3 times the estimated
 size of the summary request, smallest window first.
 
 Three things follow from this:
 
 - **A subscription model may be picked.** If the smallest fitting window
-  belongs to a Claude, Codex or Grok model, the summary runs through that CLI
+  belongs to a Claude, Codex, Grok or Gemini model, the summary runs through that CLI
   and counts against that subscription. Nothing in the UI says so. Set
   `workers` to keep summaries on local models.
 - **A wrong `contextWindow` misleads the pick.** Too high makes a model
@@ -348,7 +349,7 @@ once. The memory is not kept across a restart.
 
 The same per-model field does three jobs:
 
-| Job | `openai-compatible` | `claude-cli`, `codex-cli`, `grok-cli` |
+| Job | `openai-compatible` | `claude-cli`, `codex-cli`, `grok-cli`, `agy-cli` |
 |---|---|---|
 | Compaction trigger and in-turn limit | yes | no, the CLI compacts on its own threshold |
 | Choice of summariser | yes | yes |
@@ -363,6 +364,7 @@ enforces:
 |---|---|---|
 | `codex-cli` | 258400 (475000 for `gpt-6.1-terra`) | Codex runs every session against its own window, which is smaller than the model's API window. |
 | `claude-cli` | the model's real window | Claude Code sessions run against it: 1M for the Claude 5 family, 200k for Haiku 4.5. |
+| `agy-cli` | 512000 | Antigravity states up to 512K. agy reports no window, so the header uses this value. |
 | `openai-compatible` | the server's limit | Use vLLM `--max-model-len`, SGLang `--context-length` or oMLX's configured length, not the number on the model card. |
 
 > **Warning:** A value that is too high on `openai-compatible` means

@@ -15,7 +15,7 @@ export interface ModelPreset {
 export interface ProviderPreset {
   /** Key under `providers:`. */
   key: string;
-  engine: 'claude-cli' | 'codex-cli' | 'grok-cli' | 'openai-compatible';
+  engine: 'claude-cli' | 'codex-cli' | 'grok-cli' | 'agy-cli' | 'openai-compatible';
   baseUrl?: string;
   models: ModelPreset[];
 }
@@ -53,13 +53,29 @@ export const GROK_PRESET: ProviderPreset = {
   ],
 };
 
+/** Gemini through the Antigravity CLI. Google retires Gemini 4 Argon and
+ *  Gemini 3.8 Flash on 2026-11-30 (antigravity.google/docs/models), so
+ *  they are not offered. The window is what Antigravity states for Neon
+ *  ("up to 512K"); for Carbon and Hydrogen it states none, and the Gemini
+ *  API's 1M is not promised through Antigravity — 512K for all three, agy
+ *  compacts on its own near its limit anyway. */
+export const AGY_PRESET: ProviderPreset = {
+  key: 'google',
+  engine: 'agy-cli',
+  models: [
+    { id: 'gemini-4-neon', alias: 'neon', contextWindow: 512000, capabilities: FULL, note: 'frontier model, fast — recommended' },
+    { id: 'gemini-4-carbon', alias: 'carbon', contextWindow: 512000, capabilities: FULL, note: 'strongest reasoning, slower' },
+    { id: 'gemini-4-hydrogen', alias: 'hydrogen', contextWindow: 512000, capabilities: FULL, note: 'fast everyday model — good for background work' },
+  ],
+};
+
 /** Default picks per job, in order of preference — the first alias that
  *  is configured wins. Chat wants the best model, the dream workers a
  *  cheap one (REM) or a careful one (Deep, Lucid). */
 export const PREFERRED = {
-  chat: ['opus', 'fable', 'sol', 'astra', 'sonnet', 'terra', 'grok'],
-  rem: ['haiku', 'luna', 'sonnet', 'terra'],
-  deep: ['opus', 'sol', 'sonnet', 'terra', 'fable', 'astra'],
+  chat: ['opus', 'fable', 'sol', 'astra', 'sonnet', 'terra', 'grok', 'neon'],
+  rem: ['haiku', 'luna', 'sonnet', 'terra', 'hydrogen'],
+  deep: ['opus', 'sol', 'sonnet', 'terra', 'fable', 'astra', 'neon', 'carbon'],
 } as const;
 
 export function pickPreferred(job: keyof typeof PREFERRED, aliases: string[]): string | undefined {

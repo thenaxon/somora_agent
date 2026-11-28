@@ -8,7 +8,7 @@ engine it runs on.
 ## What you get
 
 - **One catalog for every engine.** A tool works the same on
-  `claude-cli`, `grok-cli`, `codex-cli` and `openai-compatible` models.
+  `claude-cli`, `grok-cli`, `codex-cli`, `agy-cli` and `openai-compatible` models.
 - **Only tools that can run.** A tool whose configuration is missing is
   not shown to the model at all, so it cannot pick it by mistake.
 - **A switch per agent.** Hide single tools, whole families or an
@@ -533,14 +533,14 @@ own `ask_user` still waits.
 
 | Engine | How it gets the tools |
 |---|---|
-| `claude-cli`, `grok-cli` | through a local MCP server that somora starts for each turn |
+| `claude-cli`, `grok-cli`, `agy-cli` | through a local MCP server that somora starts for each turn |
 | `codex-cli` | as Codex dynamic tools. Codex asks somora, and the tool runs in the server |
 | `openai-compatible` | as function definitions, run inside the server |
 
 All paths are filled from the same catalog and pass the same per-agent
 filter, so the set is identical on every engine. Every engine also
-reads the same input description of each tool. The `claude-cli` and
-`grok-cli` engines see the names with a prefix, `mcp__somora__<tool>`.
+reads the same input description of each tool. The `claude-cli`,
+`grok-cli` and `agy-cli` engines see the names with a prefix, `mcp__somora__<tool>`.
 
 ### Always in the list, or found on demand
 
@@ -563,7 +563,9 @@ During a dream review the review tools join it: `dream_list`, `dream_get`, `drea
 `dream_dismiss`, `dream_review` and `wiki_edit`. A builder's whole
 tool set is in the list, because it is small.
 
-`grok-cli` always finds tools through its own search. The list is
+`grok-cli` always finds tools through its own search. `agy-cli` has no
+such list either: the prompt names every tool, and agy fetches a tool's
+input description when the model first uses it. The list is
 `toolCatalog` in `config.yaml`, see [Per engine and per
 model](#per-engine-and-per-model).
 
@@ -621,7 +623,7 @@ toolCatalog:
 To replace the whole list for every engine, set
 `toolCatalog.alwaysVisible`. A tool the agent may not use stays out
 whatever the list says, a builder keeps all its tools, and `grok-cli`
-cannot be changed. A change applies from the agent's next turn.
+and `agy-cli` cannot be changed. A change applies from the agent's next turn.
 
 ## Results, limits and timeouts
 

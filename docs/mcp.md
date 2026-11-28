@@ -9,7 +9,7 @@ sees.
 ## What you get
 
 - **One entry, every engine.** Agents on `claude-cli`, `codex-cli`,
-  `grok-cli` and `openai-compatible` all get the server's tools.
+  `grok-cli`, `agy-cli` and `openai-compatible` all get the server's tools.
 - **One connection, in one place.** somora holds the connection and the
   credentials. The engines never talk to the external server
   themselves.
@@ -94,6 +94,7 @@ runs every call, whichever engine asked.
 | `openai-compatible` | Added to somora's own tool list. | `mcp__<server>__<tool>` |
 | `claude-cli` | One small proxy per server and turn. It serves the tool list and forwards calls to the hub. | `mcp__somora-<server>__<tool>` |
 | `grok-cli` | The same proxy as `claude-cli`. | `somora-<server>__<tool>` |
+| `agy-cli` | The same proxy as `claude-cli`, called through agy's `call_mcp_tool`. | server `somora-<server>`, tool under its own name |
 | `codex-cli` | Codex dynamic tools, one namespace per server. | `somora_mcp_<server>` namespace, tool under its own name |
 
 In `agent.yaml`, in the abilities window and in the session history the
@@ -143,7 +144,7 @@ name ending in `*`. A name under `deny` beats everything; a match under
 an exception. An agent without a `tools:`
 block sees everything. A change applies from the agent's next turn.
 
-A hidden tool is absent from the model's tool list on all four engines,
+A hidden tool is absent from the model's tool list on all five engines,
 so it also costs no context. In a sub-agent session and in a task from
 another agent system, `subagents.tools.deny` and `a2a.tools.deny` hide
 external tools too, on every engine, with the same patterns

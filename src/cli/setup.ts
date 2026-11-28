@@ -24,7 +24,9 @@ import { initialTeamFile, writeTeamFile } from '../team/write.ts';
 import {
   BASE_CONFIG, commit, configuredAliases, deleteIn, getIn, openYaml, setIn, upsertProvider, type YamlFile,
 } from '../setup/config-edit.ts';
-import { aliasFor, CLAUDE_PRESET, CODEX_PRESET, GROK_PRESET, pickPreferred, type ModelPreset } from '../setup/presets.ts';
+import { AGY_PRESET, aliasFor, CLAUDE_PRESET, CODEX_PRESET, GROK_PRESET, pickPreferred, type ModelPreset } from '../setup/presets.ts';
+import { somoraAgyTokenPath, userAgyTokenPath } from '../engine/agy-home.ts';
+import { resolveAgyLaunch } from '../engine/agy-bin.ts';
 import { grokAuthExpiry, somoraGrokHome, userGrokHome } from '../engine/grok-home.ts';
 import {
   bold, capture, cyan, dim, explain, fail, heading, ok, onPath, Prompter, say, warn, type Choice,
@@ -226,6 +228,14 @@ function grokLoggedIn(): boolean {
   return grokAuthExpiry(join(somoraGrokHome(), 'auth.json')) > now || grokAuthExpiry(join(userGrokHome(), 'auth.json')) > now;
 }
 
+// An agy login: the token file, here or in ~/.gemini. agy renews the
+// short-lived access token from it, so its expiry says nothing.
+function agyLoggedIn(): boolean {
+  return existsSync(somoraAgyTokenPath()) || existsSync(userAgyTokenPath());
+}
+
+const AGY_INSTALL = 'curl -fsSL https://antigravity.google/cli/install.sh | bash';
+
 function codexLoggedIn(): boolean {
   return existsSync(join(SOMORA_HOME, 'codex-home', 'auth.json'))
     || existsSync(join(process.env.CODEX_HOME ?? join(HOME, '.codex'), 'auth.json'));
@@ -340,6 +350,42 @@ async function setupGrok(ctx: Ctx, config: YamlFile): Promise<void> {
   if (models.length) upsertProvider(config, { ...GROK_PRESET, key: providerKeyFor(config, 'grok-cli', 'xai'), models: dedupeAliases(config, models) });
 }
 
+async function setupAntigravity(ctx: Ctx, config: YamlFile): Promise<void> {
+  const { p } = ctx;
+  let launch = await resolveAgyLaunch();
+  if (launch.version) {
+    ok(`Antigravity CLI found: ${tildify(launch.bin)} (${launch.version})`);
+  } else {
+    explain(`Gemini models run through Google's Antigravity CLI (agy). somora does not bundle it;
+      Google's installer puts it in ~/.local/bin.`);
+    if (process.platform !== 'win32' && (await p.confirm('Install the Antigravity CLI now? (official installer from antigravity.google)'))) {
+      p.handOver('sh', ['-c', AGY_INSTALL]);
+      launch = await resolveAgyLaunch();
+    }
+    if (!launch.version) {
+      warn(`the Antigravity CLI is not installed — skipping Gemini. Later: ${AGY_INSTALL}, then \`somora setup models\`.`);
+      return;
+    }
+    ok(`Antigravity CLI installed at ${tildify(launch.bin)}`);
+  }
+  if (agyLoggedIn()) {
+    ok('Antigravity login found');
+  } else {
+    explain(`The login prints a link: open it in any browser, sign in with the Google account
+      that has your Google AI subscription, and paste the code it shows back here.
+      A Workspace account gets only a small starter quota unless it runs on a Google Cloud project.`);
+    if (await p.confirm('Log in now?')) {
+      const self = somoraSelf(['agy', 'login']);
+      p.handOver(self.cmd, self.args);
+    }
+    if (agyLoggedIn()) ok('logged in');
+    else warn('no login yet — the models are added anyway; log in later with:  somora agy login');
+  }
+  const have = configuredAliases(config).filter((a) => a.engine === 'agy-cli').map((a) => a.id);
+  const models = await pickModels(p, 'Which Gemini models?', AGY_PRESET.models, have);
+  if (models.length) upsertProvider(config, { ...AGY_PRESET, key: providerKeyFor(config, 'agy-cli', 'google'), models: dedupeAliases(config, models) });
+}
+
 /** Reuse the provider that already runs this engine, else `preferred`
  *  (or `preferred-2` when that key is taken by something else). */
 function providerKeyFor(config: YamlFile, engine: string, preferred: string): string {
@@ -443,16 +489,18 @@ async function stepModels(ctx: Ctx): Promise<void> {
       Connect at least one; more than one gives your agents a backup when one is down.`);
   }
   const engines = new Set(before.map((a) => a.engine));
-  const choices: Array<Choice<'claude' | 'codex' | 'grok' | 'own'>> = [
+  const choices: Array<Choice<'claude' | 'codex' | 'grok' | 'agy' | 'own'>> = [
     { label: 'Claude subscription (Pro / Max)', value: 'claude', hint: claudeLoggedIn() ? 'login found on this machine' : 'log in with your subscription' },
     { label: 'ChatGPT subscription (Plus / Pro / Business)', value: 'codex', hint: codexLoggedIn() ? 'login found on this machine' : 'Codex is bundled' },
     { label: 'Grok subscription (SuperGrok / Premium)', value: 'grok', hint: grokLoggedIn() ? 'login found on this machine' : 'Grok CLI is bundled' },
+    { label: 'Google AI subscription (Gemini, Pro / Ultra)', value: 'agy', hint: agyLoggedIn() ? 'login found on this machine' : 'through the Antigravity CLI' },
     { label: 'My own model server or an API key', value: 'own', hint: 'Ollama, LM Studio, vLLM, OpenRouter, …' },
   ];
   const def: number[] = [];
   if (!engines.has('claude-cli') && claudeLoggedIn()) def.push(0);
   if (!engines.has('codex-cli') && codexLoggedIn()) def.push(1);
   if (!engines.has('grok-cli') && grokLoggedIn()) def.push(2);
+  if (!engines.has('agy-cli') && agyLoggedIn()) def.push(3);
   if (def.length === 0 && before.length === 0) def.push(0);
   const wanted = await p.chooseMany('What do you want to connect?', choices, def);
   for (const w of wanted) {
@@ -461,6 +509,7 @@ async function stepModels(ctx: Ctx): Promise<void> {
     if (w === 'claude') await setupClaude(ctx, config);
     else if (w === 'codex') await setupCodex(ctx, config);
     else if (w === 'grok') await setupGrok(ctx, config);
+    else if (w === 'agy') await setupAntigravity(ctx, config);
     else {
       do { await setupOwnServer(ctx, config); } while (await p.confirm('Add another server?', false));
     }

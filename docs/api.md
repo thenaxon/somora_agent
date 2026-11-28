@@ -662,7 +662,7 @@ What a client sees, in order:
 | Case | Result |
 |---|---|
 | Engine `openai-compatible`, `claude-cli`, `codex-cli` or `grok-cli` | The message is steered. |
-| Any other engine, or no turn running | It is queued as a turn of its own (`steered: false`). |
+| Engine `agy-cli`, or no turn running | It is queued as a turn of its own (`steered: false`). agy cannot take a message into a running turn. |
 | The turn is already finishing | It becomes an ordinary queued turn. Nothing is lost. |
 | The message carries `agent_ask_call_id` | Never steered: such a question needs a turn of its own. |
 
@@ -731,7 +731,7 @@ Response `200`, the turn result:
 | `tool_calls`, `rounds`, `ms` | How much work the turn was. For a builder sent back to open work, `tool_calls`, `files_written` and `tools_used` cover the follow-up turns too, and `finalText` is the last turn's report ([Builder](builder.md#when-the-builder-wants-to-stop)). |
 | `files_written`, `media` | Files and generated media of the turn, when there are any. |
 | `tools_used` | The tools the turn called, each once, by their registry name. |
-| `engine`, `agentKind` | The engine that ran the turn (`claude-cli`, `codex-cli`, `grok-cli`, `openai-compatible`) and the agent's kind (`chat` or `builder`). |
+| `engine`, `agentKind` | The engine that ran the turn (`claude-cli`, `codex-cli`, `grok-cli`, `agy-cli`, `openai-compatible`) and the agent's kind (`chat` or `builder`). |
 | `follow_ups` | Texts that reached the caller after the report. See `GET /spawn-result`. |
 | `usage`, `contextWindow`, `provider`, `model` | Tokens and the model that answered. `fallback` is added when a backup model answered. |
 | `thinkingActive`, `thinkingLevel` | Whether a thinking level was applied. |
@@ -1277,11 +1277,11 @@ Compacts the session now, on the engine of its model. See
 
 | Body field | Required | Meaning |
 |---|---|---|
-| `instructions` | no | What the summary should keep. Used on `openai-compatible` and `claude-cli`, at most 2000 characters. |
+| `instructions` | no | What the summary should keep. Used on `openai-compatible`, `claude-cli` and `agy-cli`, at most 2000 characters. |
 
 | Status | Body |
 |---|---|
-| `200` | `{agent, session, status: "compacted", engine, tokensBefore?, tokensAfter?, note?}`. `note` says when the engine ignored the instructions (`codex-cli`, `grok-cli`). |
+| `200` | `{agent, session, status: "compacted", engine, tokensBefore?, tokensAfter?, note?}`. `note` says when the engine ignored the instructions (`codex-cli`, `grok-cli`). `agy-cli` uses them. |
 | `200` | `{agent, session, status: "nothing_to_compact", engine, note}`. The session is too short, or the engine has no conversation for it yet. |
 | `400` | `{status: "unsupported", engine, note}`. The engine cannot compact by hand. |
 | `409` | `{error, busy: true}`. A turn or another compaction is running. |

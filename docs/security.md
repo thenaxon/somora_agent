@@ -12,10 +12,10 @@ and agents are trusted helpers with guard rails, not sandboxed programs.
   once. `server.auth: off` switches it off.
 - **Private by default.** The server listens on `127.0.0.1` only.
   Opening it to your network is one explicit setting.
-- **Only somora's tools.** The Claude, Codex and Grok engines run with
+- **Only somora's tools.** The Claude, Codex, Grok and Antigravity engines run with
   their own built-in tools and your personal CLI setup switched off.
-- **Separate engine homes.** Your interactive Claude Code, Codex and
-  Grok state never reaches an agent. Only the login is shared.
+- **Separate engine homes.** Your interactive Claude Code, Codex, Grok
+  and Antigravity state never reaches an agent. Only the login is shared.
 - **Guard rails against accidents.** Destructive shell commands and
   reads of private keys are refused.
 - **One documented request home.** A daily version check with no
@@ -43,6 +43,7 @@ cat ~/.somora/agents/<name>/agent.yaml
    you ──► CLI/HTTP ──► somora-server ──┬─► claude-cli engine ──► Claude Code binary ──► Anthropic API
                                         ├─► codex-cli engine   ──► bundled Codex       ──► OpenAI API
                                         ├─► grok-cli engine    ──► Grok Build CLI (ACP) ──► xAI API
+                                        ├─► agy-cli engine     ──► Antigravity CLI      ──► Google
                                         └─► openai-compatible  ──► fetch /v1/chat/...   ──► local LLM or cloud
 ```
 
@@ -402,6 +403,37 @@ settings stay out of somora. Grok's own cross-session memory is off
 (`GROK_MEMORY=0`), its self-update is off, and `--no-leader` keeps
 each turn in a private process instead of a shared one.
 
+### Antigravity
+
+somora starts Google's `agy` in print mode for each turn, with an agent
+file it writes for that turn:
+
+- **Only somora's tools.** The agent file switches agy's own tools off:
+  shell, files, browser, web search and its subagents. The model
+  reaches somora's tools over MCP through agy's `call_mcp_tool`, so
+  everything an agent does passes through somora's gating and rules.
+  Besides it the model keeps three agy helpers: `list_resources`,
+  `read_resource` and `manage_task`.
+- **Session settings on every run.** MCP calls are allowed
+  (`permissions.allow: ["mcp(*)"]`, `toolPermission: always-proceed`).
+  That is safe because agy's own tools are off: it approves only
+  somora's tools. Slash commands are off, so a message that starts
+  with `/` reaches the model as text.
+- **somora's system prompt, no `AGENTS.md` or `GEMINI.md`.** The agent
+  file carries somora's prompt. agy starts in an empty folder,
+  `~/.somora/agy-home/workspace`, because it reads those files from the
+  folder it starts in.
+
+agy runs with `HOME=~/.somora/agy-home`, not with your home, and its
+self-update is off (`AGY_CLI_DISABLE_AUTO_UPDATE=1`). Your own
+`~/.gemini` (rules, skills, MCP servers, conversations) never reaches a
+somora agent. somora never reads the login token itself: it only
+starts agy.
+
+How agy starts somora's tool servers is in
+`~/.somora/agy-home/sessions/<key>.json`, one file per session, mode
+0600. It holds the environment without secrets.
+
 ### OpenAI compatible
 
 There is no CLI in between, so nothing is loaded from the host. somora
@@ -435,6 +467,7 @@ no encrypted store.
 | Claude login | `~/.somora/claude-home/.credentials.json`, kept identical to `~/.claude/.credentials.json` |
 | Codex login | `~/.somora/codex-home/auth.json`, copied from `~/.codex/auth.json` when that one is newer |
 | Grok login | `~/.somora/grok-home/auth.json`, kept in step with `~/.grok/auth.json`: the copy that expires later wins, in both directions |
+| Antigravity login | `~/.somora/agy-home/.gemini/antigravity-cli/antigravity-oauth-token`, kept in step with `~/.gemini/antigravity-cli/antigravity-oauth-token`: the copy that expires later wins. It is copied back only when you have an agy login in `~/.gemini`. |
 | API keys of providers | `apiKey` under `providers` in `~/.somora/config.yaml`, and in the copies the settings window keeps in `~/.somora/config-backups/` |
 | Secrets for skills and tools | `~/.somora/somora.env`, loaded into the server's environment at start |
 | SSH keys for resources | the file named by `resources.<name>.keyPath`. Pinned host keys are in `~/.somora/known_hosts.json`. |
@@ -493,8 +526,8 @@ seconds and does not follow redirects. The last answer is stored in
   ask an agent about it, the model sees the secret.
 - **What the CLI binaries do themselves.** somora does not sandbox the
   spawned binaries or their network traffic. Codex runs with
-  `sandbox: danger-full-access`, and the Claude and Grok binaries get no
-  sandbox option.
+  `sandbox: danger-full-access`, and the Claude, Grok and Antigravity
+  binaries get no sandbox option.
 - **Several users.** somora assumes you are its only user. There are no
   accounts and no permissions between people.
 - **What an external agent does on its own machine.** An

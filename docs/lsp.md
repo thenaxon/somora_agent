@@ -79,7 +79,7 @@ model knows what to expect: `typescript ✓`, `pyright — off`, or
 
 The servers live in the main somora process. The file tools ask it over
 loopback HTTP, so builders on the CLI engines (`claude-cli`,
-`codex-cli`, `grok-cli`) get the same verdicts.
+`codex-cli`, `grok-cli`, `agy-cli`) get the same verdicts.
 
 ## The project root
 

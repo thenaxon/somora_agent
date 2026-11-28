@@ -378,7 +378,7 @@ marks everything in it as read.
 | A newer somora version, with `somora update` and the release notes | The update is installed. |
 | A message from somora.ai (the note of the daily update check) | somora.ai sends another one, or none. |
 | `config.yaml` has a mistake, with the problem | The file validates again. |
-| Claude, Codex or Grok wants a new login; a provider refuses its key; a tool server wants a new login | The next turn on it works. |
+| Claude, Codex, Grok or Antigravity wants a new login; a provider refuses its key; a tool server wants a new login | The next turn on it works. |
 | The HTTPS certificate could not be renewed or runs out soon | A fresh certificate is loaded. |
 | REM failed three runs in a row for an agent; Deep could not place the same note three times; a Lucid run failed or was cut off | The next run succeeds. |
 | A tool server or a model has been unreachable for a day | It answers again. |
@@ -627,7 +627,7 @@ live, archived, dreamed and partial sessions.
 | Agent | The agent's name in its colour. |
 | Slug | The session name. A dot marks unread activity. |
 | Project | The session's project. Only with `projects.enabled`. |
-| Engine | `claude-cli`, `codex-cli`, `grok-cli` or `openai-compatible`: the engine that last ran it. |
+| Engine | `claude-cli`, `codex-cli`, `grok-cli`, `agy-cli` or `openai-compatible`: the engine that last ran it. |
 | Status | `●` a client is connected to it right now. `📦` archived. `★` the `main` session. |
 | Last activity | Relative time. |
 | Msgs | Number of user and assistant messages. |
@@ -775,8 +775,8 @@ message names who uses it.
 
 In **Models & providers**, **Test** beside a model asks it one short
 question and shows the answer and how long it took. It tests the saved
-configuration, so apply first. A model on claude-cli, codex-cli or
-grok-cli is checked by a chat turn instead.
+configuration, so apply first. A model on claude-cli, codex-cli,
+grok-cli or agy-cli is checked by a chat turn instead.
 
 Settings of a single agent stay in its
 [Agent window](#the-agent-window). The phone app has no settings window.

@@ -120,8 +120,9 @@ disk, whoever wrote them.
 ### Which models can do the work
 
 A worker model can sit on an `openai-compatible` provider, on
-`claude-cli`, on `codex-cli` or on `grok-cli`. A Claude, ChatGPT or
-Grok subscription is therefore enough for all three phases. A worker on
+`claude-cli`, on `codex-cli`, on `grok-cli` or on `agy-cli`. A Claude,
+ChatGPT, Grok or Google AI subscription is therefore enough for all
+three phases. A worker on
 a subscription engine runs locked down like a chat turn: no shell, no
 web search, no plugins or MCP servers of its own.
 

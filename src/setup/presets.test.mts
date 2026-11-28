@@ -4,12 +4,12 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { aliasFor, CLAUDE_PRESET, CODEX_PRESET, pickPreferred } from './presets.ts';
+import { AGY_PRESET, aliasFor, CLAUDE_PRESET, CODEX_PRESET, pickPreferred } from './presets.ts';
 
 const docs = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'docs', 'models.md'), 'utf8');
 
 test('every preset model is a documented one, with the documented alias and window', () => {
-  for (const preset of [CLAUDE_PRESET, CODEX_PRESET]) {
+  for (const preset of [CLAUDE_PRESET, CODEX_PRESET, AGY_PRESET]) {
     for (const m of preset.models) {
       const re = new RegExp(`- id: ${m.id.replace(/\./g, '\\.')}\\s*\\n\\s+alias: ${m.alias}\\s*\\n\\s+contextWindow: ${m.contextWindow}\\b`);
       assert.match(docs, re, `${m.id} / ${m.alias} / ${m.contextWindow} not found in docs/models.md`);

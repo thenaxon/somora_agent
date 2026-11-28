@@ -277,7 +277,7 @@ How the builder is sent back depends on the engine:
 | Engine | How |
 |---|---|
 | openai-compatible | Inside the running turn. The chat shows an `open tasks` row. At most twice per turn, and not again when the builder ends right after such a notice. |
-| claude-cli, codex-cli, grok-cli | These engines run their own tool loop, so somora sees the turn only once it ended. It starts a follow-up turn at once, under the same lock: a message from somora itself (`system · open items`) that names what is open and asks for the complete report again. At most two follow-ups, and none after a follow-up without a tool call: that answer stands. The log line is `builder.turn_end_follow_up`. |
+| claude-cli, codex-cli, grok-cli, agy-cli | These engines run their own tool loop, so somora sees the turn only once it ended. It starts a follow-up turn at once, under the same lock: a message from somora itself (`system · open items`) that names what is open and asks for the complete report again. At most two follow-ups, and none after a follow-up without a tool call: that answer stands. The log line is `builder.turn_end_follow_up`. |
 
 Whoever gave the order gets the answer only after the follow-ups: the
 answer of the last turn, with the acceptance list under it. A follow-up
