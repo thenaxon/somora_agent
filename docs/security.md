@@ -467,7 +467,7 @@ no encrypted store.
 | Claude login | `~/.somora/claude-home/.credentials.json`, kept identical to `~/.claude/.credentials.json` |
 | Codex login | `~/.somora/codex-home/auth.json`, copied from `~/.codex/auth.json` when that one is newer |
 | Grok login | `~/.somora/grok-home/auth.json`, kept in step with `~/.grok/auth.json`: the copy that expires later wins, in both directions |
-| Antigravity login | `~/.somora/agy-home/.gemini/antigravity-cli/antigravity-oauth-token`, kept in step with `~/.gemini/antigravity-cli/antigravity-oauth-token`: the copy that expires later wins. It is copied back only when you have an agy login in `~/.gemini`. |
+| Antigravity login | `~/.somora/agy-home/.gemini/antigravity-cli/antigravity-oauth-token`, kept in step with `~/.gemini/antigravity-cli/antigravity-oauth-token`: the copy that expires later wins. It is copied back only when you have an agy login in `~/.gemini`. somora runs agy with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, so the login stays a file there and never goes to the system keychain. |
 | API keys of providers | `apiKey` under `providers` in `~/.somora/config.yaml`, and in the copies the settings window keeps in `~/.somora/config-backups/` |
 | Secrets for skills and tools | `~/.somora/somora.env`, loaded into the server's environment at start |
 | SSH keys for resources | the file named by `resources.<name>.keyPath`. Pinned host keys are in `~/.somora/known_hosts.json`. |

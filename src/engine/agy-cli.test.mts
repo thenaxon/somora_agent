@@ -143,6 +143,7 @@ test("somora's agy home: own HOME for the child, the later login wins both ways,
   const env = agyChildEnv();
   assert.equal(env.HOME, somoraAgyHome());
   assert.equal(env.AGY_CLI_DISABLE_AUTO_UPDATE, '1');
+  assert.equal(env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, '1', 'the login is a file in somora\'s home on macOS too, not the Keychain');
 
   // A login made through somora alone stays there.
   writeFileSync(somoraAgyTokenPath(), token('2026-11-28T16:00:00Z'));

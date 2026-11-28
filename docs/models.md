@@ -296,9 +296,12 @@ somora agy login
 
 The login prints a link. Open it in any browser, sign in with the
 Google account that has the subscription, and paste the code back. A
-login you made with your own `agy` is picked up. `somora agy models`
-lists the models your account offers. The setup assistant does all of
-this under "Google AI subscription".
+login you made with your own `agy` on a server is picked up. On a Mac
+or a desktop, your own `agy` keeps its login in the system keychain,
+which somora does not read: run `somora agy login` once there.
+
+`somora agy models` lists the models your account offers. The setup
+assistant does all of this under "Google AI subscription".
 
 ```yaml
 providers:

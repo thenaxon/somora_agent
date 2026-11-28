@@ -124,5 +124,12 @@ export function agyChildEnv(): NodeJS.ProcessEnv {
     // (a background update between two turns changed tool names before,
     // on other CLIs).
     AGY_CLI_DISABLE_AUTO_UPDATE: '1',
+    // The login as a file in somora's home on every platform. Without it
+    // agy keeps it in the macOS Keychain (or a desktop keyring) unless it
+    // detects an SSH session (measured on macOS 27, agy 1.5.19: "Using
+    // file-based token storage because SSH session detected"), and a
+    // `somora agy login` or a token refresh under a LaunchAgent would land
+    // where somora's login check and the sync with ~/.gemini never look.
+    AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1',
   };
 }
