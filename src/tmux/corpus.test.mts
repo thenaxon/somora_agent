@@ -23,15 +23,15 @@ for (const agent of readdirSync(root, { withFileTypes: true }).filter((d) => d.i
   }
 }
 
-test('the corpus is complete: four agents, every case with text, ANSI and a known expected state', () => {
-  assert.deepEqual([...new Set(cases.map((c) => c.agent))], ['claude', 'codex', 'opencode', 'pi']);
+test('the corpus is complete: five agents, every case with text, ANSI and a known expected state', () => {
+  assert.deepEqual([...new Set(cases.map((c) => c.agent))], ['agy', 'claude', 'codex', 'opencode', 'pi']);
   for (const c of cases) {
     assert.ok(STATES.has(c.expected), `${c.agent}/${c.case}: expected "${c.expected}"`);
     assert.ok(existsSync(join(root, c.agent, `${c.case}.ansi`)), `${c.agent}/${c.case}.ansi missing`);
     assert.ok(c.text.trim().length > 0, `${c.agent}/${c.case}.txt is empty`);
   }
   // Every agent with a permission or question UI has at least one blocked case.
-  for (const a of ['claude', 'codex', 'opencode']) {
+  for (const a of ['agy', 'claude', 'codex', 'opencode']) {
     assert.ok(cases.some((c) => c.agent === a && c.expected === 'blocked'), `${a}: no blocked case`);
   }
 });

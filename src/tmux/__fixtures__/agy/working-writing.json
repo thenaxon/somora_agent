@@ -1,0 +1,10 @@
+{
+ "agent": "agy",
+ "case": "working-writing",
+ "expected": "working",
+ "note": "model writing a long answer",
+ "title": "host1",
+ "command": "agy",
+ "width": 120,
+ "height": 40
+}

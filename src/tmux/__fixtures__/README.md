@@ -1,6 +1,6 @@
 # Recorded coding-agent screens
 
-Real screens of Claude Code, Codex, OpenCode and Pi in tmux, each with the
+Real screens of the Antigravity CLI (agy), Claude Code, Codex, OpenCode and Pi in tmux, each with the
 state a person reading it would give it. The test corpus for tmux state
 detection: `src/tmux/corpus.test.mts` runs the detector over it.
 
@@ -11,12 +11,28 @@ replaced by placeholders of the same length, so the layout is unchanged.
 
 Recorded 2026-11-16: Claude Code 2.1.325 (Haiku 5.5), Codex 0.169 (GPT-6
 Luna), OpenCode 1.19.5 and Pi 1.5.2 (both on a local DeepSeek V4.1).
+Recorded 2026-11-28: Antigravity CLI 1.5.19 (Gemini 4 Neon, low), from a
+fresh home, so its first-start dialogs are in.
 
 States: `idle` (ready for input), `working`, `blocked` (an approval,
 question or startup dialog waits for an answer).
 
 | Agent | Case | Expected | Size | Note |
 |---|---|---|---|---|
+| agy | `after-abort` | idle | 120×40 | Escape while the shell command ran: interrupted, prompt ready |
+| agy | `blocked-permission` | blocked | 120×40 | command permission dialog (Yes / always in conversation / always / No) |
+| agy | `blocked-question` | blocked | 120×40 | ask_question dialog with options (Select / Skip) |
+| agy | `blocked-startup-terms` | blocked | 120×40 | first start: terms of service and data use (checkbox, Previous / Done) |
+| agy | `blocked-startup-theme` | blocked | 120×40 | first start: colour scheme picker (Navigate / Confirm) |
+| agy | `blocked-startup-trust` | blocked | 120×40 | startup dialog: trust this folder? |
+| agy | `done-after-task` | idle | 120×40 | both turns finished, answer on screen |
+| agy | `narrow-done` | idle | 64×30 | 64 columns: agy moved the shell command to a background task and ended the turn ("1 task(s)"), prompt ready |
+| agy | `narrow-working` | working | 64×30 | 64 columns wide, shell command running |
+| agy | `startup-idle` | idle | 120×40 | home screen after trust, empty prompt |
+| agy | `typed-not-submitted` | idle | 120×40 | text typed, Enter not pressed |
+| agy | `working-tool` | working | 120×40 | shell command running (sleep 30), auto-approved |
+| agy | `working-with-queued` | working | 120×40 | second message sent while writing |
+| agy | `working-writing` | working | 120×40 | model writing a long answer |
 | claude | `after-abort` | idle | 120×40 | Escape stopped the essay; the queued message then ran and finished |
 | claude | `blocked-permission` | blocked | 120×40 | Bash permission dialog (Yes / always / auto mode / No) |
 | claude | `blocked-question` | blocked | 120×40 | AskUserQuestion dialog with options |

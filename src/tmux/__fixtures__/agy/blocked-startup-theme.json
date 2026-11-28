@@ -1,0 +1,10 @@
+{
+ "agent": "agy",
+ "case": "blocked-startup-theme",
+ "expected": "blocked",
+ "note": "first start: colour scheme picker (Navigate / Confirm)",
+ "title": "host1",
+ "command": "agy",
+ "width": 120,
+ "height": 40
+}

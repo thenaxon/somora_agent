@@ -1,0 +1,10 @@
+{
+ "agent": "agy",
+ "case": "done-after-task",
+ "expected": "idle",
+ "note": "both turns finished, answer on screen",
+ "title": "host1",
+ "command": "agy",
+ "width": 120,
+ "height": 40
+}

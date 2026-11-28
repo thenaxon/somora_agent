@@ -1,0 +1,40 @@
+
+      ▄▀▀▄        Antigravity CLI 1.5.19
+     ▀▀▀▀▀▀       someone@example.com (Google AI Pro)
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (Low)
+   ▄▀▀    ▀▀▄     /home/someone/agy-rec/work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Write a 400 word story about a koala
+⣻  Generating...
+▸ Also add a title. (alt+m to send immediately)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Press up to edit queued messages                                                            auto · Gemini 4 Neon · low
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

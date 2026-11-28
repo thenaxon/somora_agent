@@ -1,0 +1,10 @@
+{
+ "agent": "agy",
+ "case": "after-abort",
+ "expected": "idle",
+ "note": "Escape while the shell command ran: interrupted, prompt ready",
+ "title": "host1",
+ "command": "agy",
+ "width": 120,
+ "height": 40
+}

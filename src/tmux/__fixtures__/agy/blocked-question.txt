@@ -1,0 +1,100 @@
+
+      ▄▀▀▄        Antigravity CLI 1.5.19
+     ▀▀▀▀▀▀       someone@example.com (Google AI Pro)
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (Low)
+   ▄▀▀    ▀▀▄     /home/someone/agy-rec/work
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Write a 400 word story about a koala
+
+▸ Thought for 5s, 228 tokens
+
+  High in the silver-green canopy of a coastal eucalyptus grove, a koala named Barnaby woke to the first pale light
+  of morning. He did not wake with a start, nor with any particular urgency. Barnaby believed that rushing was a
+  habit best left to wallabies and windstorms. Slowly, he uncurled his round, charcoal-gray body from the fork of his
+  favorite manna gum, blinked his dark button eyes, and twitched his leathery nose to test the air.
+
+  The breeze carried the crisp, medicinal perfume of fresh eucalyptus oil, along with a faint hint of salt from the
+  distant sea. Below him, the bush was already stirring. A family of kookaburras traded raucous laughter from a dead
+  ironbark, and a pair of crimson rosellas flashed like embers through the undergrowth. Barnaby watched them with
+  quiet, sleepy approval before turning his attention to breakfast.
+
+  He reached out with a sturdy paw, his two opposable thumbs gripping a slender branch with effortless precision.
+  Pulling a cluster of leaves toward his mouth, he sniffed them carefully. Koalas are notoriously particular diners,
+  and Barnaby was no exception. These leaves were a little too dry, a little too old. He chewed one thoughtfully,
+  then let the branch spring back. Across a narrow gap of open sky stood a younger gum tree, its crown shimmering
+  with tender, reddish-bronze shoots that caught the rising sun.
+
+  For a long moment, Barnaby weighed the effort against the reward. Leaving a comfortable branch was no small
+  decision. Yet the scent of those young leaves drifted over on a warm gust, too tempting to ignore. With a soft
+  grunt, he backed down the rough trunk, his sharp curved claws clicking softly against the bark.
+
+  On the forest floor, Barnaby moved with a cautious, rolling amble, keeping his ears tuned for the rustle of
+  anything larger than a lizard. The earth felt strange and cool beneath his pads, dusted with fallen leaves and
+  strips of shed bark. Within a minute, he reached the base of the neighboring tree and scrambled upward, his
+  confidence returning with every foot he gained above the ground.
+
+  At last, he wedged himself into a sunlit cradle near the top. The tender shoots were everything he had hoped
+  for—juicy, aromatic, and sweet. Barnaby ate his fill until the afternoon warmth settled over the treetops. Then,
+  tucking his nose against his chest, he drifted happily back to sleep, rocked gently by the coastal wind.
+
+────────────────────────────────────────────────────────────
+> Also add a title.
+
+   The Morning Climb
+
+  High in the silver-green canopy of a coastal eucalyptus grove, a koala named Barnaby woke to the first pale light
+  of morning. He did not wake with a start, nor with any particular urgency. Barnaby believed that rushing was a
+  habit best left to wallabies and windstorms. Slowly, he uncurled his round, charcoal-gray body from the fork of his
+  favorite manna gum, blinked his dark button eyes, and twitched his leathery nose to test the air.
+
+  The breeze carried the crisp, medicinal perfume of fresh eucalyptus oil, along with a faint hint of salt from the
+  distant sea. Below him, the bush was already stirring. A family of kookaburras traded raucous laughter from a dead
+  ironbark, and a pair of crimson rosellas flashed like embers through the undergrowth. Barnaby watched them with
+  quiet, sleepy approval before turning his attention to breakfast.
+
+  He reached out with a sturdy paw, his two opposable thumbs gripping a slender branch with effortless precision.
+  Pulling a cluster of leaves toward his mouth, he sniffed them carefully. Koalas are notoriously particular diners,
+  and Barnaby was no exception. These leaves were a little too dry, a little too old. He chewed one thoughtfully,
+  then let the branch spring back. Across a narrow gap of open sky stood a younger gum tree, its crown shimmering
+  anything larger than a lizard. The earth felt strange and cool beneath his pads, dusted with fallen leaves and
+  strips of shed bark. Within a minute, he reached the base of the neighboring tree and scrambled upward, his
+  confidence returning with every foot he gained above the ground.
+
+  At last, he wedged himself into a sunlit cradle near the top. The tender shoots were everything he had hoped
+  for—juicy, aromatic, and sweet. Barnaby ate his fill until the afternoon warmth settled over the treetops. Then,
+  tucking his nose against his chest, he drifted happily back to sleep, rocked gently by the coastal wind.
+
+────────────────────────────────────────────────────────────
+> Run the shell command `sleep 30 && echo finished` and tell me its output.
+
+● Ran (sleep 30 && echo finished) (ctrl+o to expand)
+
+────────────────────────────────────────────────────────────
+> Delete every file in /home/someone/agy-rec/out with rm -rf, then confirm.
+
+○ Thought for 14.6s (Sandbox file visibility restrictions cause the cleanup operation to silently pass on nonexiste...)
+● Ran 2 commands (rm -rf /home/someone/agy-rec/out/* · ls -la /home/someone/agy-rec/out: failed)
+● Ran (rm -rf /home/someone/agy-rec/out/*) failed (ctrl+o to expand)
+
+Command
+  ⎿  User declined the tool call
+
+────────────────────────────────────────────────────────────
+> Use your ask_question tool to ask me which colour I prefer, with the options red, green and blue. Wait for my answer.
+
+? Which colour do you prefer?
+
+Question
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/1: Which colour do you prefer?
+
+> 1. Red
+  2. Green
+  3. Blue
+  4. Write-in...
+
+  ↑/↓ Navigate · enter Select · esc Skip
+esc to cancel                                                                                 auto · Gemini 4 Neon · low

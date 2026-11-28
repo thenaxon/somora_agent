@@ -1,0 +1,10 @@
+{
+ "agent": "agy",
+ "case": "blocked-permission",
+ "expected": "blocked",
+ "note": "command permission dialog (Yes / always in conversation / always / No)",
+ "title": "host1",
+ "command": "agy",
+ "width": 120,
+ "height": 40
+}

@@ -1,0 +1,10 @@
+{
+ "agent": "agy",
+ "case": "working-with-queued",
+ "expected": "working",
+ "note": "second message sent while writing",
+ "title": "host1",
+ "command": "agy",
+ "width": 120,
+ "height": 40
+}

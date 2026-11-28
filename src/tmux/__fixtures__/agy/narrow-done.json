@@ -1,0 +1,10 @@
+{
+ "agent": "agy",
+ "case": "narrow-done",
+ "expected": "idle",
+ "note": "64 columns: agy moved the shell command to a background task and ended the turn (\"1 task(s)\"), prompt ready",
+ "title": "host1",
+ "command": "agy",
+ "width": 64,
+ "height": 30
+}

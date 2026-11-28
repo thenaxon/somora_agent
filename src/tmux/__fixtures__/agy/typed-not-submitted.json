@@ -1,0 +1,10 @@
+{
+ "agent": "agy",
+ "case": "typed-not-submitted",
+ "expected": "idle",
+ "note": "text typed, Enter not pressed",
+ "title": "host1",
+ "command": "agy",
+ "width": 120,
+ "height": 40
+}

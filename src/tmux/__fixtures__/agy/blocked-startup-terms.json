@@ -1,0 +1,10 @@
+{
+ "agent": "agy",
+ "case": "blocked-startup-terms",
+ "expected": "blocked",
+ "note": "first start: terms of service and data use (checkbox, Previous / Done)",
+ "title": "host1",
+ "command": "agy",
+ "width": 120,
+ "height": 40
+}

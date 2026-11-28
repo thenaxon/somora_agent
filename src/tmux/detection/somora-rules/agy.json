@@ -1,0 +1,39 @@
+{
+ "id": "agy",
+ "note": "somora's additions to herdr's agy rules. Recorded on Antigravity CLI 1.5.19 (src/tmux/__fixtures__/agy): the two dialogs of a first start, the colour scheme picker and the terms and data use page, both waiting for an answer.",
+ "rules": [
+  {
+   "id": "somora_first_start_theme",
+   "state": "blocked",
+   "priority": 950,
+   "region": "bottom_non_empty_lines(40)",
+   "visible_blocker": true,
+   "contains": [
+    "choose your color scheme:",
+    "enter confirm"
+   ]
+  },
+  {
+   "id": "somora_first_start_terms",
+   "state": "blocked",
+   "priority": 950,
+   "region": "bottom_non_empty_lines(30)",
+   "visible_blocker": true,
+   "contains": [
+    "terms of service & data use"
+   ],
+   "any": [
+    {
+     "contains": [
+      "enter toggle"
+     ]
+    },
+    {
+     "contains": [
+      "enter confirm"
+     ]
+    }
+   ]
+  }
+ ]
+}

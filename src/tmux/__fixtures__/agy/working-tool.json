@@ -1,0 +1,10 @@
+{
+ "agent": "agy",
+ "case": "working-tool",
+ "expected": "working",
+ "note": "shell command running (sleep 30), auto-approved",
+ "title": "host1",
+ "command": "agy",
+ "width": 120,
+ "height": 40
+}

@@ -1,0 +1,10 @@
+{
+ "agent": "agy",
+ "case": "narrow-working",
+ "expected": "working",
+ "note": "64 columns wide, shell command running",
+ "title": "host1",
+ "command": "agy",
+ "width": 64,
+ "height": 30
+}
