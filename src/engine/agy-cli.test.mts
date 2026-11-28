@@ -55,15 +55,13 @@ test('the agent file switches agy\'s own tools off and starts every server throu
     servers: [{ name: 'somora' }, { name: 'somora-web' }],
     specPath: '/h/sessions/abc.json',
     nodePath: '/usr/bin/node',
-    eager: new Map([['somora', ['time_now']]]),
   });
   const [, front, body] = file.split('---\n');
   assert.match(front!, /^name: "somora-abc"$/m);
   assert.match(front!, /^tools: \[\]$/m, 'no shell, files, browser or web search of agy');
   const servers = JSON.parse(/^mcpServers: (.*)$/m.exec(front!)![1]!);
-  assert.deepEqual(servers[0], { name: 'somora', command: '/usr/bin/node', args: [AGY_MCP_LAUNCHER, '/h/sessions/abc.json', 'somora'], tools: { time_now: { eager: true } } });
+  assert.deepEqual(servers[0], { name: 'somora', command: '/usr/bin/node', args: [AGY_MCP_LAUNCHER, '/h/sessions/abc.json', 'somora'] }, 'no eager tools: 4x the tokens, same results (Etappe 2)');
   assert.deepEqual(servers[1].args, [AGY_MCP_LAUNCHER, '/h/sessions/abc.json', 'somora-web']);
-  assert.equal(servers[1].tools, undefined);
   assert.ok(body!.startsWith('You are ada.'));
   assert.ok(existsSync(AGY_MCP_LAUNCHER), 'the starter ships next to the adapter');
 });

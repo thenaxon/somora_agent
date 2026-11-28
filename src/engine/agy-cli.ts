@@ -140,17 +140,18 @@ export function buildAgyAgentFile(args: {
   servers: readonly { name: string }[];
   specPath: string;
   nodePath: string;
-  eager?: ReadonlyMap<string, readonly string[]>;
 }): string {
-  const servers = args.servers.map((s) => {
-    const eager = args.eager?.get(s.name) ?? [];
-    return {
-      name: s.name,
-      command: args.nodePath,
-      args: [AGY_MCP_LAUNCHER, args.specPath, s.name],
-      ...(eager.length > 0 ? { tools: Object.fromEntries(eager.map((t) => [t, { eager: true }])) } : {}),
-    };
-  });
+  // Every tool stays behind call_mcp_tool (agy lists the names; the schema
+  // is fetched when first used). Measured 2026-11-28, 72 tasks on Neon,
+  // Carbon and Flash (private/agy-engine/measure-eager.mts): with the
+  // catalog's 21 always-visible tools as agy `eager` tools every task was
+  // solved as before, in the same time, at ~4x the input tokens (~40k vs
+  // ~10k per turn) — agy sends eager schemas with every model step.
+  const servers = args.servers.map((s) => ({
+    name: s.name,
+    command: args.nodePath,
+    args: [AGY_MCP_LAUNCHER, args.specPath, s.name],
+  }));
   return [
     '---',
     `name: ${JSON.stringify(args.name)}`,
@@ -193,10 +194,9 @@ function buildServerEntries(args: {
  * and how its servers are started. A change means a new agy conversation
  * (with the history replayed), or the model keeps the old prompt.
  */
-export function agyContextHash(parts: { body: string; serverNames: readonly string[]; nodePath: string; eager?: ReadonlyMap<string, readonly string[]> }): string {
-  const eager = [...(parts.eager ?? new Map()).entries()].sort(([a], [b]) => a.localeCompare(b));
+export function agyContextHash(parts: { body: string; serverNames: readonly string[]; nodePath: string }): string {
   return createHash('sha256')
-    .update(JSON.stringify([parts.body, [...parts.serverNames].sort(), parts.nodePath, AGY_MCP_LAUNCHER, eager]))
+    .update(JSON.stringify([parts.body, [...parts.serverNames].sort(), parts.nodePath, AGY_MCP_LAUNCHER]))
     .digest('hex')
     .slice(0, 24);
 }
@@ -483,12 +483,15 @@ export const agyCliEngine: AgentEngine = {
     const workdir = input.workdir ?? process.env.SOMORA_WORKSPACE ?? homedir();
     const body = [input.systemPrompt.trim(), agyToolGuidance(workdir)].filter(Boolean).join('\n\n');
     const activeModelRef = `${input.resolvedModel.providerName}/${input.resolvedModel.modelId}`;
+    // The catalog still goes to the MCP child (same list on every engine);
+    // agy itself gets no eager tools (see buildAgyAgentFile).
+    const alwaysVisible = input.alwaysVisibleTools ? input.alwaysVisibleTools(input.resolvedModel) : undefined;
     const servers = buildServerEntries({
       agent: input.agent,
       session: input.session,
       subagentDepth: input.subagentDepth,
       activeModelRef,
-      ...(input.alwaysVisibleTools ? { alwaysVisibleTools: input.alwaysVisibleTools(input.resolvedModel) } : {}),
+      ...(alwaysVisible ? { alwaysVisibleTools: alwaysVisible } : {}),
       externalMcpServers: input.externalMcpServers,
     });
     const serverNames = servers.map((s) => s.name);
