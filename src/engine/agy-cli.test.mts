@@ -74,6 +74,9 @@ test('the guidance names the real working folder and calls agy\'s folders placeh
   const g = agyToolGuidance('/home/demo/project');
   assert.match(g, /Your working folder is \/home\/demo\/project\./);
   assert.match(g, /Active Workspaces/);
+  // agy cuts a tool output over ~10 KB to a preview and saves the full
+  // text under its app data folder: that file may be read.
+  assert.match(g, /full output — read that file with\nfile_read/);
   assert.match(g, /call_mcp_tool/);
   assert.match(g, /file_read/);
 });

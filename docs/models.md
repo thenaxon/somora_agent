@@ -369,6 +369,7 @@ tokens.
 | Prompt | agy keeps a conversation's system prompt and MCP servers from its start. When the prompt, the set of servers or the stored conversation changes, a new agy conversation starts and the history is replayed into it. |
 | Working folder | agy starts in an empty folder of somora's. The system prompt names the session's real working folder. An `AGENTS.md` or `GEMINI.md` there is not read. |
 | Images and PDFs | An attachment is named by its path, and the model reads it with `file_read`: images as images, PDFs as page images. Text files go into the message. |
+| Long tool output | Over about 10 KB agy shows the model the start and the end and saves the whole output in its own folder. The model is told it may read that file with `file_read`. |
 | Steering | Not possible. A message sent while a turn runs waits and becomes the next turn. |
 | Stop | agy gets an interrupt and is ended after 3 seconds if it is still running. |
 
