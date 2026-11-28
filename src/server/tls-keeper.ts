@@ -15,6 +15,7 @@
 import { spawn } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { tailscaleBin, tailscaleCertCommand, writePemPair, type TailscaleBin } from '../setup/tailscale-bin.ts';
 
 const CHECK_EVERY_MS = 12 * 60 * 60 * 1000;
 const FIRST_CHECK_MS = 60 * 1000;
@@ -40,7 +41,9 @@ export interface TlsKeeperOpts {
   /** What the listener was started with. */
   loadedCert: Buffer;
   /** Test seam: run the renewal command. */
-  runRenew?: (args: string[]) => Promise<{ code: number; stderr: string }>;
+  runRenew?: (args: string[]) => Promise<{ code: number; stderr: string; stdout?: string }>;
+  /** Test seam: which tailscale (default: setup/tailscale-bin.ts tailscaleBin()). */
+  tailscale?: TailscaleBin;
 }
 
 /** Whole days until the certificate ends; null when it cannot be read. */
@@ -53,21 +56,20 @@ export function certDaysLeft(pem: Buffer | string, now: number = Date.now()): nu
   }
 }
 
-export function tailscaleCertArgs(certPath: string, keyPath: string, host: string, minValidity: string | null): string[] {
-  return ['cert', ...(minValidity ? ['--min-validity', minValidity] : []), '--cert-file', certPath, '--key-file', keyPath, host];
-}
-
-function runTailscale(args: string[]): Promise<{ code: number; stderr: string }> {
+function runTailscale(bin: string, args: string[]): Promise<{ code: number; stderr: string; stdout: string }> {
   return new Promise((resolve) => {
     let stderr = '';
+    let stdout = '';
     let done = false;
     const finish = (code: number): void => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      resolve({ code, stderr: stderr.trim() });
+      resolve({ code, stderr: stderr.trim(), stdout });
     };
-    const child = spawn('tailscale', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    // The macOS app keeps its command line inside the app (setup/tailscale-bin.ts).
+    const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    child.stdout.on('data', (d: Buffer) => { stdout += d.toString(); });
     const timer = setTimeout(() => { child.kill('SIGKILL'); stderr += ' (timed out after 90 s)'; finish(124); }, 90_000);
     child.stderr.on('data', (d: Buffer) => { stderr += d.toString(); });
     child.on('error', (err) => { stderr += err.message; finish(127); });
@@ -78,11 +80,11 @@ function runTailscale(args: string[]): Promise<{ code: number; stderr: string }>
 export class TlsKeeper {
   private current: Buffer;
   private timer: NodeJS.Timeout | null = null;
-  private readonly run: (args: string[]) => Promise<{ code: number; stderr: string }>;
+  private readonly run: (args: string[]) => Promise<{ code: number; stderr: string; stdout?: string }>;
 
   constructor(private readonly opts: TlsKeeperOpts) {
     this.current = opts.loadedCert;
-    this.run = opts.runRenew ?? runTailscale;
+    this.run = opts.runRenew ?? ((args) => runTailscale((opts.tailscale ?? tailscaleBin()).bin, args));
   }
 
   start(): void {
@@ -102,10 +104,17 @@ export class TlsKeeper {
   async check(): Promise<'reloaded' | 'unchanged' | 'failed'> {
     const { certPath, keyPath, publicHost, log } = this.opts;
     if (this.opts.renew === 'tailscale') {
-      let r = await this.run(tailscaleCertArgs(certPath, keyPath, publicHost, MIN_VALIDITY));
+      // The macOS app prints the files instead (setup/tailscale-bin.ts).
+      const bin = this.opts.tailscale ?? tailscaleBin();
+      let c = tailscaleCertCommand(bin, certPath, keyPath, publicHost, MIN_VALIDITY);
+      let r = await this.run(c.args);
       // Tailscale before 1.62 does not know --min-validity.
       if (r.code !== 0 && /flag provided but not defined|unknown flag/i.test(r.stderr)) {
-        r = await this.run(tailscaleCertArgs(certPath, keyPath, publicHost, null));
+        c = tailscaleCertCommand(bin, certPath, keyPath, publicHost, null);
+        r = await this.run(c.args);
+      }
+      if (r.code === 0 && c.toStdout && !writePemPair(r.stdout ?? '', certPath, keyPath)) {
+        r = { code: 1, stderr: 'tailscale printed no certificate and key' };
       }
       if (r.code !== 0) {
         log.warn({

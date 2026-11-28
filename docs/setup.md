@@ -214,7 +214,7 @@ form, and **Test** beside a model asks it one short question.
 | Claude subscription | `claude-cli` | `somora claude login`. Claude Code is bundled with somora. A Claude Code you installed yourself, and its login, is used instead when present. No API key. |
 | ChatGPT subscription | `codex-cli` | `somora codex login`. Codex is bundled with somora. A login made with a global Codex is picked up too. |
 | Grok subscription | `grok-cli` | `somora grok login`, or `somora grok login --device-auth` on a machine without a browser. The Grok CLI is bundled with somora. A login made with a global Grok is picked up too. |
-| Google AI subscription (Gemini) | `agy-cli` | `somora agy login`: it prints a link, you sign in in any browser and paste the code back. The Antigravity CLI is not bundled: install it with `curl -fsSL https://antigravity.google/cli/install.sh \| bash`. A login made with your own `agy` is picked up too. |
+| Google AI subscription (Gemini) | `agy-cli` | `somora agy login`: it prints a link, you sign in in any browser and paste the code back. The Antigravity CLI is not bundled: install it with `curl -fsSL https://antigravity.google/cli/install.sh \| bash`. A login made with your own `agy` on a server is picked up too; on a Mac or a desktop, where `agy` keeps its login in the keychain, run `somora agy login` once. |
 | Own server or API key | `openai-compatible` | Ollama, LM Studio, vLLM, oMLX, OpenRouter or any other server with a `/v1/chat/completions` endpoint. |
 
 ```yaml
@@ -328,6 +328,12 @@ restart. Running turns are not interrupted.
 
 Without `renew`, the server still watches the two files. Renew them any
 way you like and the new certificate is served at the next check.
+
+> **Note:** On a Mac the Tailscale app is enough. somora and the setup
+> assistant use the command line inside the app when there is no
+> `tailscale` on your `PATH`. The App Store version may not write into
+> somora's folder, so somora asks it for the certificate and writes the
+> two files itself.
 
 ### Without Tailscale
 

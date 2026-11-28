@@ -1,9 +1,14 @@
 // What the setup assistant needs to know about Tailscale on this host.
 
 import { capture } from './prompt.ts';
+import { tailscaleBin } from './tailscale-bin.ts';
 
 export interface TailscaleState {
   installed: boolean;
+  /** What to run (`tailscale`, or the macOS app's binary). */
+  bin: string;
+  /** The macOS app: it connects from the app, not with `tailscale up`. */
+  macApp: boolean;
   /** Logged in and connected. */
   running: boolean;
   /** `host.tailnet.ts.net`, no trailing dot. */
@@ -13,7 +18,7 @@ export interface TailscaleState {
   backendState: string | null;
 }
 
-export function parseTailscaleStatus(json: string): Omit<TailscaleState, 'installed'> {
+export function parseTailscaleStatus(json: string): Omit<TailscaleState, 'installed' | 'bin' | 'macApp'> {
   let j: { BackendState?: string; Self?: { DNSName?: string }; CertDomains?: string[] | null };
   try {
     j = JSON.parse(json);
@@ -32,9 +37,10 @@ export function parseTailscaleStatus(json: string): Omit<TailscaleState, 'instal
 }
 
 export function tailscaleState(): TailscaleState {
-  const r = capture('tailscale', ['status', '--json'], 15_000);
-  if (r.code === 127) return { installed: false, running: false, dnsName: null, certsEnabled: false, backendState: null };
-  return { installed: true, ...parseTailscaleStatus(r.stdout) };
+  const { bin, macApp } = tailscaleBin();
+  const r = capture(bin, ['status', '--json'], 15_000);
+  if (r.code === 127) return { installed: false, bin, macApp, running: false, dnsName: null, certsEnabled: false, backendState: null };
+  return { installed: true, bin, macApp, ...parseTailscaleStatus(r.stdout) };
 }
 
 /** `tailscale cert` refused because this user may not talk to the

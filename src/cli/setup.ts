@@ -32,6 +32,7 @@ import {
   bold, capture, cyan, dim, explain, fail, heading, ok, onPath, Prompter, say, warn, type Choice,
 } from '../setup/prompt.ts';
 import { isOperatorError, tailscaleState } from '../setup/tailscale.ts';
+import { tailscaleCertCommand, writePemPair } from '../setup/tailscale-bin.ts';
 import { SOMORA_VERSION } from '../version.ts';
 import { searxngSearch } from '../tools/web/search-providers.ts';
 import { EXECUTABLE_CANDIDATES } from '../browser/executable.ts';
@@ -1123,6 +1124,14 @@ async function tailscaleHttps(ctx: Ctx, config: YamlFile): Promise<boolean> {
     ts = tailscaleState();
     if (!ts.installed) { fail('Tailscale is still not installed — see https://tailscale.com/download'); return false; }
   }
+  if (!ts.running && ts.macApp) {
+    // The macOS app connects from its own window; `tailscale up` is for the
+    // command-line daemon.
+    explain('The Tailscale app is installed but this Mac is not connected. Open the Tailscale app from the menu bar and sign in.');
+    await p.confirm('Press Enter when the app shows "Connected"', true);
+    ts = tailscaleState();
+    if (!ts.running) { fail(`not connected (state: ${ts.backendState ?? 'unknown'}) — sign in in the Tailscale app, then \`somora setup access\``); return false; }
+  }
   if (!ts.running) {
     explain('Tailscale is installed but this machine is not connected. The next command shows a link — open it and sign in.');
     if (!(await p.confirm('Connect now? (sudo tailscale up)'))) return false;
@@ -1145,7 +1154,12 @@ async function tailscaleHttps(ctx: Ctx, config: YamlFile): Promise<boolean> {
   try { chmodSync(certDir, 0o700); } catch { /* best effort */ }
   const cert = join(certDir, `${host}.crt`);
   const key = join(certDir, `${host}.key`);
-  const issue = (): { code: number; stderr: string } => capture('tailscale', ['cert', '--cert-file', cert, '--key-file', key, host], 120_000);
+  const issue = (): { code: number; stderr: string } => {
+    const c = tailscaleCertCommand(ts, cert, key, host, null);
+    const r = capture(ts.bin, c.args, 120_000);
+    if (r.code === 0 && c.toStdout && !writePemPair(r.stdout, cert, key)) return { code: 1, stderr: 'tailscale printed no certificate and key' };
+    return r;
+  };
   say(`  ${dim('requesting the certificate (can take half a minute)…')}`);
   let r = issue();
   if (r.code !== 0 && isOperatorError(r.stderr)) {
@@ -1159,7 +1173,7 @@ async function tailscaleHttps(ctx: Ctx, config: YamlFile): Promise<boolean> {
   }
   if (r.code !== 0 || !existsSync(cert) || !existsSync(key)) {
     fail(`no certificate: ${r.stderr.trim().split('\n').pop() || 'unknown error'}`);
-    say(`  ${dim(`Try by hand:  tailscale cert --cert-file ${tildify(cert)} --key-file ${tildify(key)} ${host}`)}`);
+    say(`  ${dim(`Try by hand:  ${ts.bin === 'tailscale' ? 'tailscale' : `"${ts.bin}"`} cert --cert-file ${tildify(cert)} --key-file ${tildify(key)} ${host}`)}`);
     return false;
   }
   ok(`certificate for ${host}`);

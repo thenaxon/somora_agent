@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
-import { copyFileSync, mkdtempSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { createSecureServer } from 'node:http2';
 import { tmpdir } from 'node:os';
 import { rmSync } from 'node:fs';
@@ -12,7 +12,8 @@ process.on('exit', () => { for (const d of made) rmSync(d, { recursive: true, fo
 import { join } from 'node:path';
 import { connect } from 'node:tls';
 
-import { certDaysLeft, tailscaleCertArgs, TlsKeeper } from './tls-keeper.ts';
+import { certDaysLeft, TlsKeeper } from './tls-keeper.ts';
+import { tailscaleCertCommand } from '../setup/tailscale-bin.ts';
 
 const hasOpenssl = spawnSync('openssl', ['version']).status === 0;
 
@@ -35,8 +36,12 @@ function servedFingerprint(port: number): Promise<string> {
 }
 
 test('tailscale cert arguments', () => {
-  assert.deepEqual(tailscaleCertArgs('/c', '/k', 'h.ts.net', '720h'), ['cert', '--min-validity', '720h', '--cert-file', '/c', '--key-file', '/k', 'h.ts.net']);
-  assert.deepEqual(tailscaleCertArgs('/c', '/k', 'h.ts.net', null), ['cert', '--cert-file', '/c', '--key-file', '/k', 'h.ts.net']);
+  const cli = { bin: 'tailscale', macApp: false };
+  assert.deepEqual(tailscaleCertCommand(cli, '/c', '/k', 'h.ts.net', '720h'), { args: ['cert', '--min-validity', '720h', '--cert-file', '/c', '--key-file', '/k', 'h.ts.net'], toStdout: false });
+  assert.deepEqual(tailscaleCertCommand(cli, '/c', '/k', 'h.ts.net', null), { args: ['cert', '--cert-file', '/c', '--key-file', '/k', 'h.ts.net'], toStdout: false });
+  // The sandboxed macOS app may not write into somora's folder: it prints both.
+  const app = { bin: '/Applications/Tailscale.app/Contents/MacOS/Tailscale', macApp: true };
+  assert.deepEqual(tailscaleCertCommand(app, '/c', '/k', 'h.ts.net', null), { args: ['cert', '--cert-file', '-', '--key-file', '-', 'h.ts.net'], toStdout: true });
 });
 
 test('certDaysLeft: unreadable input is null, not a throw', () => {
@@ -62,6 +67,7 @@ test('a renewed certificate is served without restarting the listener', { skip: 
   const calls: string[][] = [];
   const keeper = new TlsKeeper({
     server, certPath: live.cert, keyPath: live.key, publicHost: 'first.test', renew: 'tailscale', log, loadedCert: loaded,
+    tailscale: { bin: 'tailscale', macApp: false },
     // First call: an old Tailscale that rejects the flag; the retry "renews".
     runRenew: async (args) => {
       calls.push(args);
@@ -93,6 +99,24 @@ test('a renewed certificate is served without restarting the listener', { skip: 
     });
     assert.equal(await failing.check(), 'unchanged');
     assert.deepEqual(logs.map((l) => l.msg), ['server.tls.renew_failed', 'server.tls.expires_soon']);
+
+    // The sandboxed macOS app prints chain and key; somora writes the files.
+    logs.length = 0;
+    copyFileSync(a.cert, live.cert);
+    copyFileSync(a.key, live.key);
+    const appCalls: string[][] = [];
+    const app = new TlsKeeper({
+      server, certPath: live.cert, keyPath: live.key, publicHost: 'first.test', renew: 'tailscale', log, loadedCert: readFileSync(live.cert),
+      tailscale: { bin: '/Applications/Tailscale.app/Contents/MacOS/Tailscale', macApp: true },
+      runRenew: async (args) => {
+        appCalls.push(args);
+        return { code: 0, stderr: '', stdout: `${readFileSync(b.cert, 'utf8')}${readFileSync(b.key, 'utf8')}` };
+      },
+    });
+    assert.equal(await app.check(), 'reloaded');
+    assert.deepEqual(appCalls[0]!.slice(-5), ['--cert-file', '-', '--key-file', '-', 'first.test']);
+    assert.equal(await servedFingerprint(port), new X509Certificate(readFileSync(b.cert)).fingerprint256);
+    assert.equal(statSync(live.key).mode & 0o777, 0o600, 'the key is private');
   } finally {
     server.close();
   }
