@@ -370,8 +370,19 @@ When a tool result is too long, the full text is saved under
 | `full_output_file` | Any tool result over its size limit. |
 
 The agent can then `file_read` a part of that file or `file_search` in
-it, and need not run the command again. Files older than seven days are
-removed, at server start and once an hour.
+it, and need not run the command again.
+
+These files are the only full copy: the conversation keeps the shortened
+result. somora keeps them for good. To delete older ones, set a number of
+days:
+
+```yaml
+toolOutput:
+  retentionDays: 90   # unset (the default): never deleted
+```
+
+With a value set, files older than that are removed at server start and
+once an hour. A change applies without a restart.
 
 ## Attaching files to a message
 
@@ -462,6 +473,9 @@ attachments:
   maxTextBytes: 1048576     # 1 MB
   maxPerTurn: 10
 
+toolOutput:
+  # retentionDays: 90       # unset by default: full tool outputs are never deleted
+
 providers:
   <name>:
     engine: openai-compatible
@@ -483,6 +497,7 @@ providers:
 | `attachments.maxPdfBytes` | `33554432` | Largest PDF for uploads and `analyze_file`. |
 | `attachments.maxTextBytes` | `1048576` | Largest text attachment. |
 | `attachments.maxPerTurn` | `10` | Attachments per message. |
+| `toolOutput.retentionDays` | unset | Unset: the full copies of shortened tool outputs are kept for good. A whole number of days of at least 1 deletes older ones, checked at start and once an hour. |
 | `providers.<name>.pdfMode` | `rasterize` | How an `openai-compatible` provider gets PDFs. |
 
 The size defaults match the strictest supported provider, so they are

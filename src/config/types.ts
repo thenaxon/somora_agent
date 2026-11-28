@@ -2795,6 +2795,20 @@ export const BrowserConfigSchema = z
   });
 export type BrowserConfig = z.infer<typeof BrowserConfigSchema>;
 
+// Full copies of shortened tool outputs (exec beyond ~60k chars, any
+// result over its size cap) under ~/.somora/agents/<agent>/tool-output/.
+// The session keeps only the shortened result, so these files are the one
+// full copy: kept for good unless a retention is set on purpose
+// (src/tools/tool-output.ts). No value = never deleted.
+export const ToolOutputConfigSchema = z
+  .object({
+    /** Delete full copies older than this many days. Unset: never. */
+    retentionDays: z.number().int().positive().optional(),
+  })
+  .strict()
+  .default({});
+export type ToolOutputConfig = z.infer<typeof ToolOutputConfigSchema>;
+
 export const ConfigSchema = z.object({
   thinkingContent: ThinkingContentSchema,
   server: z
@@ -2870,6 +2884,7 @@ export const ConfigSchema = z.object({
     .default({ tools: { deny: ['agent_ask', 'agent_ask_result', 'agent_ask_cancel', 'builder_review'] } }),
   promptBudgets: PromptBudgetsSchema,
   engineWatchdog: EngineWatchdogConfigSchema,
+  toolOutput: ToolOutputConfigSchema,
   sse: SseConfigSchema,
   tmux: TmuxConfigSchema,
   claudeCli: ClaudeCliConfigSchema,

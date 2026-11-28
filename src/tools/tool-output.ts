@@ -8,9 +8,14 @@
 // `file_search` inside it instead of re-running the command. Same here:
 // ~/.somora/agents/<agent>/tool-output/<tool>-<ts>-<rand>.<ext>
 //
-// Files are swept after TOOL_OUTPUT_RETENTION_MS (7 days): a sweep runs
-// at boot and once an hour. The directory is under the agent's own
-// home, so the read policy allows it and nothing else needs to know.
+// These files are the only full copy (the session keeps the shortened
+// result), so they are kept for good. Only `toolOutput.retentionDays` in
+// config.yaml, set on purpose, deletes older ones; the sweep then runs at
+// boot and once an hour and reads the setting each time, so a change
+// needs no restart. Until 2026-11-28 a fixed 7-day sweep deleted them —
+// against the rule that somora keeps every turn for later training.
+// The directory is under the agent's own home, so the read policy allows
+// it and nothing else needs to know.
 
 import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -18,8 +23,6 @@ import { join } from 'node:path';
 import { logger } from '../server/logger.ts';
 
 const SOMORA_HOME = process.env.SOMORA_HOME ?? join(homedir(), '.somora');
-
-export const TOOL_OUTPUT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function toolOutputDir(agent: string): string {
   return join(SOMORA_HOME, 'agents', agent, 'tool-output');
@@ -51,8 +54,15 @@ export async function saveToolOutput(
   }
 }
 
-/** Remove files older than the retention window for the given agents. */
-export async function sweepToolOutput(agents: string[], now = Date.now()): Promise<number> {
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Remove files older than `retentionDays` for the given agents. Without a
+ *  retention (undefined, or anything but a whole number of days of at least
+ *  1) nothing is removed: never deleting is the default, and a bad value
+ *  must not turn into a deletion. */
+export async function sweepToolOutput(agents: string[], retentionDays: number | undefined, now = Date.now()): Promise<number> {
+  if (retentionDays === undefined || !Number.isInteger(retentionDays) || retentionDays < 1) return 0;
+  const maxAgeMs = retentionDays * DAY_MS;
   let removed = 0;
   for (const agent of agents) {
     const dir = toolOutputDir(agent);
@@ -66,7 +76,7 @@ export async function sweepToolOutput(agents: string[], now = Date.now()): Promi
       const p = join(dir, name);
       try {
         const st = await stat(p);
-        if (now - st.mtimeMs > TOOL_OUTPUT_RETENTION_MS) {
+        if (now - st.mtimeMs > maxAgeMs) {
           await rm(p, { force: true });
           removed++;
         }
@@ -75,18 +85,21 @@ export async function sweepToolOutput(agents: string[], now = Date.now()): Promi
       }
     }
   }
-  if (removed > 0) logger.info({ msg: 'tool.output_swept', removed });
+  if (removed > 0) logger.info({ msg: 'tool.output_swept', removed, retentionDays });
   return removed;
 }
 
 let sweepTimer: ReturnType<typeof setInterval> | undefined;
 
-/** Boot hook: sweep now and every hour. Idempotent. */
-export function startToolOutputSweeper(listAgents: () => Promise<string[]> | string[]): void {
+/** Boot hook: sweep now and every hour, with the retention read fresh
+ *  each time (none = keep everything). Idempotent. */
+export function startToolOutputSweeper(listAgents: () => Promise<string[]> | string[], retentionDays: () => number | undefined): void {
   if (sweepTimer) return;
   const run = async () => {
     try {
-      await sweepToolOutput(await listAgents());
+      const days = retentionDays();
+      if (days === undefined) return;
+      await sweepToolOutput(await listAgents(), days);
     } catch (err) {
       logger.warn({ msg: 'tool.output_sweep_failed', err: (err as Error).message });
     }

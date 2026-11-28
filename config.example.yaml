@@ -665,6 +665,14 @@ providers:
 #                                     # 0..60000.
 
 
+# Full copies of shortened tool outputs (exec beyond ~60k characters, any
+# result over its size cap) live under ~/.somora/agents/<agent>/tool-output/.
+# The conversation keeps only the shortened result, so these files are the
+# only full copy. Unset (the default): kept for good. A number of days
+# deletes older ones, checked at start and once an hour.
+# toolOutput:
+#   retentionDays: 90
+
 # Engine watchdog — idle-event timeout per engine. If an engine produces
 # no events (assistant_delta, tool_call, …) for the configured window
 # mid-turn, we assume the subprocess (claude-cli / codex-cli) died or

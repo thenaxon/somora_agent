@@ -250,6 +250,22 @@ export const AGENTS: Catalog = {
   },
 
   // ── toolCatalog ───────────────────────────────────────────────────
+  'toolOutput': {
+    label: 'Full tool outputs',
+    help: 'When a tool result is too long for the model, somora keeps the full text in a file in the agent\'s folder; the conversation holds the shortened result.',
+    more: 'These files are the only full copy. They are kept for good unless you set a number of days here.',
+    level: 'advanced',
+    docs: 'files.md#shortened-output-is-kept',
+  },
+  'toolOutput.retentionDays': {
+    label: 'Delete full tool outputs after',
+    help: 'Leave empty to keep them for good (the default). A number of days deletes older ones, checked at start and once an hour.',
+    more: 'The files are the only full copy of a shortened result: once deleted, the conversation shows only the shortened part. A change applies within the hour, without a restart.',
+    level: 'advanced',
+    unit: 'days',
+    placeholder: 'never',
+    docs: 'files.md#shortened-output-is-kept',
+  },
   'toolCatalog': {
     label: 'Tool list',
     help: 'Which tools sit in the model\'s list on every turn; the others it finds through a tool search when it needs them.',

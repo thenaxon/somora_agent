@@ -1051,8 +1051,9 @@ try {
 }
 
 // Full copies of shortened tool outputs (exec, capped results) live under
-// each agent's tool-output/ for seven days — sweep at boot and hourly.
-startToolOutputSweeper(async () => (await listAgents()).map((a) => a.name));
+// each agent's tool-output/ and are kept for good; only a retention set in
+// config.yaml (toolOutput.retentionDays) deletes older ones.
+startToolOutputSweeper(async () => (await listAgents()).map((a) => a.name), () => config.toolOutput?.retentionDays);
 
 // Auto-Dream-Worker: per-agent idle-trigger that picks up dream-enabled
 // agents and runs background extractions. Registers each enabled agent

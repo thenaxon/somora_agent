@@ -95,7 +95,7 @@ export interface SettingsGroup {
 export const SETTINGS_GROUPS: SettingsGroup[] = [
   { id: 'general', title: 'General', icon: 'Settings', sections: ['server', 'updateCheck', 'workspace', 'attachments', 'projects'], ready: true },
   { id: 'models', title: 'Models & providers', icon: 'Sparkles', sections: ['providers', 'fallback', 'thinkingContent', 'decisions'], ready: true },
-  { id: 'agents', title: 'Agents & turns', icon: 'Bot', sections: ['agentLoop', 'subagents', 'compaction', 'promptBudgets', 'engineWatchdog', 'toolCatalog'], ready: true },
+  { id: 'agents', title: 'Agents & turns', icon: 'Bot', sections: ['agentLoop', 'subagents', 'compaction', 'promptBudgets', 'engineWatchdog', 'toolCatalog', 'toolOutput'], ready: true },
   { id: 'engines', title: 'Engines & coding', icon: 'Cpu', sections: ['claudeCli', 'codexCli', 'tmux', 'lsp'], ready: true },
   { id: 'memory', title: 'Memory & wiki', icon: 'Brain', sections: ['memory', 'rem', 'wiki', 'obsidian'], ready: true },
   { id: 'voice', title: 'Voice', icon: 'Mic', sections: ['stt', 'tts', 'realtimeVoice'], ready: true },
