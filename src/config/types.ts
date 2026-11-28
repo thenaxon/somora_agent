@@ -171,6 +171,19 @@ export const GrokCliProviderSchema = z.object({
   models: z.array(ModelSchema).min(1),
 });
 
+// agy-cli: Google's Antigravity CLI (`agy`) in print mode with NDJSON
+// on stdio (src/engine/agy-cli.ts). The person installs agy with Google's
+// installer; somora runs it with its own home, ~/.somora/agy-home
+// (src/engine/agy-home.ts). `somora agy login` signs in there, and a login
+// in ~/.gemini is kept in step. That login carries a Google AI Pro/Ultra
+// subscription (or a Workspace account's quota), so no baseUrl / apiKey.
+//
+// Binary path override: SOMORA_AGY_BIN.
+export const AgyCliProviderSchema = z.object({
+  engine: z.literal('agy-cli'),
+  models: z.array(ModelSchema).min(1),
+});
+
 export const OpenAiCompatibleProviderSchema = z.object({
   engine: z.literal('openai-compatible'),
   baseUrl: z.string().url(),
@@ -258,6 +271,7 @@ export const ProviderSchema = z.discriminatedUnion('engine', [
   ClaudeCliProviderSchema,
   CodexCliProviderSchema,
   GrokCliProviderSchema,
+  AgyCliProviderSchema,
   OpenAiCompatibleProviderSchema,
 ]);
 export type Provider = z.infer<typeof ProviderSchema>;
@@ -508,11 +522,13 @@ export const EngineWatchdogConfigSchema = z.object({
   claudeCliIdleMs: z.number().int().positive().default(300_000),
   codexCliIdleMs: z.number().int().positive().default(300_000),
   grokCliIdleMs: z.number().int().positive().default(300_000),
+  agyCliIdleMs: z.number().int().positive().default(300_000),
   openaiCompatibleIdleMs: z.number().int().positive().default(1_200_000),
 }).default({
   claudeCliIdleMs: 300_000,
   codexCliIdleMs: 300_000,
   grokCliIdleMs: 300_000,
+  agyCliIdleMs: 300_000,
   openaiCompatibleIdleMs: 1_200_000,
 });
 export type EngineWatchdogConfig = z.infer<typeof EngineWatchdogConfigSchema>;

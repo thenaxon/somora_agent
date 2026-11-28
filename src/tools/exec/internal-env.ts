@@ -27,6 +27,7 @@ export const SOMORA_INTERNAL_ENV_NAMES: readonly string[] = [
   // sibling engine-binary overrides and launcher plumbing
   'SOMORA_CODEX_BIN',
   'SOMORA_GROK_BIN',
+  'SOMORA_AGY_BIN',
   'SOMORA_BIN_PATH',
   'SOMORA_CODEX_SHELL_ENV_POLICY',
   // tsx exports this so nested tsx calls share ITS tsconfig; a user

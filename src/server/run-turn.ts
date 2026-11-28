@@ -131,6 +131,8 @@ function pickIdleTimeoutForEngine(
       return cfg.codexCliIdleMs;
     case 'grok-cli':
       return cfg.grokCliIdleMs;
+    case 'agy-cli':
+      return cfg.agyCliIdleMs;
     case 'openai-compatible':
       return cfg.openaiCompatibleIdleMs;
   }

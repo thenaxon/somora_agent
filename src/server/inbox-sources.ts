@@ -39,6 +39,7 @@ function loginTitle(engine: string, provider: string): string {
   if (engine === 'claude-cli') return 'Claude wants a new login';
   if (engine === 'codex-cli') return 'Codex wants a new login';
   if (engine === 'grok-cli') return 'Grok wants a new login';
+  if (engine === 'agy-cli') return 'Antigravity wants a new login';
   return `Provider ${provider || engine} refuses its key`;
 }
 
@@ -46,6 +47,7 @@ function loginHint(engine: string, provider: string): string {
   if (engine === 'claude-cli') return 'Run `somora claude login` on the server.';
   if (engine === 'codex-cli') return 'Run `somora codex login` on the server.';
   if (engine === 'grok-cli') return 'Run `somora grok login` on the server.';
+  if (engine === 'agy-cli') return 'Run `somora agy login` on the server.';
   return `Check \`providers.${provider || '<name>'}.apiKey\` in config.yaml.`;
 }
 

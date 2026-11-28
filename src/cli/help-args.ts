@@ -3,7 +3,7 @@
 // stopped the server and `somora lsp install --help` installed language servers.
 
 /** Commands that hand their arguments to another CLI, whose own `--help` must reach it. */
-const PASS_THROUGH = new Set(['claude', 'auth', 'codex', 'grok']);
+const PASS_THROUGH = new Set(['claude', 'auth', 'codex', 'grok', 'agy']);
 
 /** Commands without a usage text of their own: the general usage stands in. */
 const NO_OWN_USAGE = new Set(['init', 'server', 'tui']);

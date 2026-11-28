@@ -87,6 +87,8 @@ Usage:
                                      \`somora codex debug models\`); somora mirrors the login
   somora grok [args...]              run the bundled Grok CLI (e.g. \`somora grok login\`); somora
                                      keeps the login in step with ~/.grok
+  somora agy [args...]               run Google's Antigravity CLI with somora's home (e.g.
+                                     \`somora agy login\`); the login is kept in step with ~/.gemini
   somora agent rename <old> <new>    rename an agent everywhere its name lives (--dry-run
                                      shows what would change); the agent must be idle
   somora team init|check|show <a>    team.yaml: bootstrap from the agents on disk, validate,
@@ -758,6 +760,10 @@ async function main(): Promise<number> {
     case 'grok': {
       const { runGrokCli } = await import('./grok.ts');
       return await runGrokCli(rest);
+    }
+    case 'agy': {
+      const { runAgyCli } = await import('./agy.ts');
+      return await runAgyCli(rest);
     }
     case 'agent': {
       const { runAgentCli } = await import('./agent.ts');

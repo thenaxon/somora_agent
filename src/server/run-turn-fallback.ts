@@ -305,6 +305,8 @@ function pickIdleTimeoutForEngine(
       return cfg.codexCliIdleMs;
     case 'grok-cli':
       return cfg.grokCliIdleMs;
+    case 'agy-cli':
+      return cfg.agyCliIdleMs;
     case 'openai-compatible':
       return cfg.openaiCompatibleIdleMs;
   }
@@ -327,7 +329,8 @@ export function pickToolIdleTimeoutForEngine(
     case 'codex-cli':
       return config.codexCli.toolTimeoutSec * 1000;
     case 'grok-cli':
-      // No grok-specific knob (the MCP-side timeout is grok's own); the
+    case 'agy-cli':
+      // No grok-/agy-specific knob (the MCP-side timeout is grok's own); the
       // question here is only "how long may a tool run before the
       // engine counts as wedged", so borrow the larger sibling budget.
       return Math.max(config.claudeCli.mcpToolTimeoutMs, config.codexCli.toolTimeoutSec * 1000);

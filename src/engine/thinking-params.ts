@@ -268,3 +268,23 @@ export function grokCliReasoningArgs(
   const effort = configured ?? (thinking === 'off' ? 'low' : thinking);
   return ['--reasoning-effort', effort];
 }
+
+/**
+ * Antigravity CLI spawn-args fragment (`agy -p … --effort <level>`).
+ * agy takes low | medium | high | xhigh | max; which of them a model
+ * offers shows in `agy models` (e.g. gemini-4-carbon: low–high,
+ * gemini-4-neon: low–xhigh). There is no "off": the models always
+ * think, so 'off' maps to 'low' unless the model maps it, as for grok.
+ * `reasoning.levels` reaches xhigh/max (`high: xhigh`).
+ */
+export function agyCliReasoningArgs(
+  thinking: ThinkingLevel | undefined,
+  model: ModelLike,
+): string[] {
+  if (!thinking || !modelSupportsReasoning(model)) return [];
+  const levels = model.reasoning?.levels as Record<string, string | null | undefined> | undefined;
+  if (levels && Object.hasOwn(levels, thinking) && levels[thinking] === null) return [];
+  const configured = levels?.[thinking];
+  const effort = configured ?? (thinking === 'off' ? 'low' : thinking);
+  return ['--effort', effort];
+}

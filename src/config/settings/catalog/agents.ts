@@ -235,6 +235,12 @@ export const AGENTS: Catalog = {
     level: 'advanced',
     unit: 'ms',
   },
+  'engineWatchdog.agyCliIdleMs': {
+    label: 'Silence allowed, agy-cli',
+    help: 'How long an agy-cli turn (Gemini models through the Antigravity CLI) may go without any event before it is stopped as hung.',
+    level: 'advanced',
+    unit: 'ms',
+  },
   'engineWatchdog.openaiCompatibleIdleMs': {
     label: 'Silence allowed, openai-compatible',
     help: 'How long a model on the openai-compatible engine may send nothing before the request is stopped as hung.',

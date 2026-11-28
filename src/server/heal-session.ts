@@ -121,6 +121,9 @@ export async function healOrphanToolCalls(args: HealArgs): Promise<HealResult> {
     } else if (deadEngine === 'grok-cli' && 'grokSessionId' in next) {
       delete next.grokSessionId;
       cleared = 'grokSessionId';
+    } else if (deadEngine === 'agy-cli' && 'agyConversationId' in next) {
+      delete next.agyConversationId;
+      cleared = 'agyConversationId';
     }
     if (cleared) {
       await metaStore.set(agent, session, next);
