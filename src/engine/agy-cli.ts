@@ -793,7 +793,11 @@ export const agyCliEngine: AgentEngine = {
       const failure = result?.error || proc.lastError || proc.diagnostics || (result ? `agy ended with status ${result.status}` : 'agy ended without a result');
       if (failed && !emittedAny && !loopErrored) {
         // An error, not a placeholder answer: the fallback model takes over.
-        yield { kind: 'error', ts: Date.now(), engine: ENGINE, message: /logged in|authentication required|sign in/i.test(failure) ? NOT_LOGGED_IN : `agy: ${failure}` };
+        // providerError as on the other CLI engines: agy ended the turn
+        // itself (e.g. "Individual quota reached … Resets in 2h22m").
+        // Like a Claude, ChatGPT or Grok quota it is not an outage mark:
+        // the fallback answers this turn, the next one asks agy again.
+        yield { kind: 'error', ts: Date.now(), engine: ENGINE, message: /logged in|authentication required|sign in/i.test(failure) ? NOT_LOGGED_IN : `agy: ${failure}`, providerError: true };
       } else if (finalText || (!emittedAny && !loopErrored)) {
         const text = failed ? `${finalText}\n\n[somora] agy aborted this turn: ${failure}` : finalText || (result?.response?.trim() ?? '') || '[somora] agy returned no content';
         yield { kind: 'assistant_message', ts: Date.now(), engine: ENGINE, text };
