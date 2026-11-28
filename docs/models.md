@@ -330,6 +330,23 @@ all three use 512000. agy also lists Claude and GPT-OSS models. Claude
 belongs on `claude-cli`. Other ids from `somora agy models` can be added
 by hand.
 
+### Which Gemini model for what
+
+| Job | Model | Why |
+|---|---|---|
+| Chat and everyday agents | `neon` at `medium` or `high` | As reliable as Carbon on tools, files, images and code, and two to five times faster. A higher level adds little time on Neon. |
+| Hard reasoning | `carbon` at `low` or `medium` | The strongest thinker. At `high` a single answer can take minutes, too slow for chat. |
+| REM, Deep, Lucid, compaction | `hydrogen` | Fast and light on the subscription's quota. |
+
+All three run every somora feature on this engine: tools, files, images
+and PDFs through `file_read`, sessions that resume, `/compact`, dream
+workers.
+
+> **Note:** A Google AI subscription has a usage quota. When it is used
+> up, agy says so ("Individual quota reached", with the time until it
+> resets) and the turn ends with that error. Give Gemini agents a
+> `fallback` model on another engine if they must always answer.
+
 ### Thinking levels on Gemini
 
 somora's thinking level goes to agy as `--effort`. `off` is sent as
