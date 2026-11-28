@@ -88,7 +88,7 @@ somora setup access     # one step only
 | `agent` | Creates an agent: name, what it calls you, answer language, model and backup model. On an existing install it lists the agents and offers to repair one whose model is gone. Then offers a [builder](builder.md) in addition, when there is none yet: name, model, working folder, and the language servers. |
 | `memory` | Turns on REM per agent with a model and a backup model, offers the duplicate check for new notes, and sets up the shared wiki with Deep and Lucid, their model and a backup model. The wiki goes into a new folder or your Obsidian vault. |
 | `team` | With two or more agents and no team file yet: writes `team.yaml`. |
-| `access` | This machine only, the local network, or Tailscale HTTPS. For Tailscale it installs and connects it if needed, walks you through the one switch in the Tailscale admin page, fetches the certificate and turns on automatic renewal. |
+| `access` | This machine only, the local network, or Tailscale HTTPS. For Tailscale it installs and connects it if needed (on a Mac with the Tailscale app it uses the app and asks you to connect there), walks you through the one switch in the Tailscale admin page, fetches the certificate and turns on automatic renewal. |
 | `start` | Starts the service, or restarts it after asking. Waits until it answers, sends an agent a real test message and says which model replied. Ends with the link that signs a browser in, then offers a QR code for the phone. When the phone cannot reach the machine yet, it says how to open it up instead. |
 
 Good to know:
@@ -259,7 +259,11 @@ somora runs `agy` with `~/.somora/agy-home` as its home, so your own
 `~/.gemini` (rules, skills, MCP servers, conversations) stays out of
 somora. Only the login is shared: the copy that expires later wins, and
 it is copied back to `~/.gemini` only when you have an agy login there.
-See the [security guide](security.md#antigravity).
+
+somora keeps its own login as a file on every platform. On a Mac or a
+desktop your own `agy` keeps its login in the system keychain instead,
+so run `somora agy login` once there. See the
+[security guide](security.md#antigravity).
 
 The models guide has a tested block for every model family, the Codex,
 Grok and Gemini details and all model fields.
@@ -292,6 +296,10 @@ following for you.
    mkdir -p ~/.somora/certs && cd ~/.somora/certs
    tailscale cert <your-host>.<your-tailnet>.ts.net
    ```
+
+   The Tailscale app from the Mac App Store may not write there. Use
+   `somora setup access` on such a Mac: it fetches the certificate and
+   writes the files itself.
 
 5. Point `~/.somora/config.yaml` at the two files:
 
