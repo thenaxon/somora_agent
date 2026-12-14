@@ -250,6 +250,8 @@ from then on. Two projects cannot share a prefix.
   and the card shows "changed since start"; add a note to tell the
   agent, which sends it into the card session. The next round uses the
   new version.
+- A note on a card that waits (in *Ideas*, *Ready* or *Review*) goes
+  into the order of its next start.
 - A card in progress cannot be archived. Cards are archived, never
   deleted.
 

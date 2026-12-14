@@ -258,6 +258,30 @@ let session = '';
   await req('POST', `${P}/${id}/move`, { column: 'done' });
 }
 
+// ── notes left while the card waited reach the next start ──────────
+{
+  const c = await req('POST', P, { title: 'Notes', column: 'ready', execution: { agent: 'cd-chat' } });
+  const id = c.json.card.id as string;
+  await req('POST', `${P}/${id}/note`, { text: 'Before start: use port 8080.' });
+  const r1 = await req('POST', `${P}/${id}/start`, {});
+  const s1 = r1.json.session as string;
+  assert.match(turns.at(-1)!.text, /Notes on the card \(read them before you plan\):\n\s+- the person: Before start: use port 8080\./);
+  // While it runs: delivered live, so not repeated later; its own note neither.
+  await req('POST', `${P}/${id}/note`, { text: 'live one' });
+  await req('POST', `${P}/${id}/note`, { text: 'my progress', by: { agent: 'cd-chat', session: s1 } });
+  await req('POST', `${P}/${id}/submit`, { by: { agent: 'cd-chat', session: s1 }, summary: 's' });
+  await req('POST', `${P}/${id}/note`, { text: 'Seen in review: logo too big.' });
+  await req('POST', `${P}/${id}/send-back`, { notes: 'Fix the logo.' });
+  await req('POST', `${P}/${id}/note`, { text: 'After send-back: also the favicon.' });
+  const r2 = await req('POST', `${P}/${id}/start`, {});
+  assert.equal(r2.json.session, s1);
+  const brief = turns.at(-1)!.text;
+  assert.match(brief, /Notes on the card since round 1 ended[\s\S]*logo too big[\s\S]*also the favicon/);
+  assert.doesNotMatch(brief, /live one|my progress|port 8080/);
+  await req('POST', `${P}/${id}/submit`, { by: { agent: 'cd-chat', session: s1 }, summary: 'ok' });
+  await req('POST', `${P}/${id}/move`, { column: 'done' });
+}
+
 // ── done, archive; In progress cannot be archived ──────────────────
 {
   assert.equal((await req('POST', `${P}/HC-1/archive`)).status, 409);

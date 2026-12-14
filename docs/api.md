@@ -2639,7 +2639,8 @@ the history and into the order of the next round.
 
 `{text, by?}`. Without `by` the note is yours, and on a card in
 progress it is also sent into the card session as a message to its
-agent (a `wake` with `about: "system"`, `cause: "card"`).
+agent (a `wake` with `about: "system"`, `cause: "card"`). Notes
+written while no round runs go into the order of the next start.
 
 #### `POST /projects/:slug/cards/:id/archive`, `…/unarchive`
 

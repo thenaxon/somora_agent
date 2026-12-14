@@ -519,6 +519,28 @@ export function cardBrief(project: ProjectFrontmatter, card: Card, spec: CardSpe
   return lines.join('\n');
 }
 
+/**
+ * Notes the agent starting now has not had yet: those written since the
+ * card's last start while no round was running (in Ideas, Ready or
+ * Review). A person's note on a running card went into its session
+ * already, and the agent's own notes are its own. Exported for tests.
+ */
+export function unseenNotes(history: CardEvent[], agent: string): Array<{ by: string; text: string }> {
+  let from = 0;
+  history.forEach((ev, i) => {
+    if (ev.type === 'started') from = i;
+  });
+  let running = history[from]?.type === 'started';
+  const out: Array<{ by: string; text: string }> = [];
+  for (const ev of history.slice(from)) {
+    if (ev.type === 'started') running = true;
+    else if (ev.type === 'submitted' || ev.type === 'sent_back' || ev.type === 'done') running = false;
+    else if (ev.type === 'moved') running = ev.to === 'in_progress';
+    else if (ev.type === 'note' && ev.by !== agent && (!running || ev.by !== 'human')) out.push({ by: ev.by, text: ev.text });
+  }
+  return out;
+}
+
 /** A compact history of the rounds after `afterRound`, for an agent that
  *  did not see them in its session. */
 function historyDigest(history: CardEvent[], afterRound = 0): string {
@@ -647,6 +669,15 @@ export async function startCard(slug: string, id: string, by: CardActor, config:
       const lastHere = Math.max(0, ...history.flatMap((ev) => (ev.type === 'started' && ev.agent === agent && ev.session === session ? [ev.round] : [])));
       const digest = lastHere < round - 1 ? historyDigest(history, lastHere) : '';
       if (digest) text += `\n\nWhat happened on the card since your round ${lastHere} (other agents' rounds):\n${indent(digest)}`;
+    }
+    // Notes left on the card while it waited: the history digests above
+    // carry them already; otherwise they go into the order here.
+    if (!text.includes('\n\nCard history so far:') && !text.includes('\n\nWhat happened on the card since')) {
+      const pending = unseenNotes(history, agent);
+      if (pending.length) {
+        const head = round === 1 ? 'Notes on the card' : `Notes on the card since round ${round - 1} ended`;
+        text += `\n\n${head} (read them before you plan):\n${indent(pending.map((n) => `- ${n.by === 'human' ? 'the person' : n.by}: ${n.text}`).join('\n'))}`;
+      }
     }
     const onFailed = (error: string, phase: 'start' | 'turn') => {
       void appendCardEvent(slug, id, { ts: now(), by: 'somora', round, ...(phase === 'start' ? { type: 'start_failed' as const, error } : { type: 'turn_error' as const, error }) })
