@@ -15,6 +15,7 @@
 //   fast local model can answer between two looks).
 
 import { agentStateOf, observePane, shQuote, type AgentStateField, type PaneLook, type Runner } from './observe.ts';
+import { programOfCommand, resetTapCommand } from './program-status.ts';
 import { foregroundIsShell } from './detection/identify.ts';
 
 export interface DriveClock {
@@ -254,6 +255,13 @@ export interface StartOptions {
   clock?: DriveClock;
 }
 
+/** Pi reports its state in tmux only when told to (program-status.ts);
+ *  a session on an SSH resource has no somora shell wrapper that says so. */
+export function withProgramStatus(command: string): string {
+  if (programOfCommand(command) !== 'pi' || /\bPI_PROGRAM_STATUS=/.test(command)) return command;
+  return `PI_PROGRAM_STATUS=1 ${command.trim()}`;
+}
+
 /** Start an agent in a pane that shows a shell, and wait until it is
  *  ready (idle) or stops at a dialog (blocked). */
 export async function startAgent(run: Runner, name: string, opts: StartOptions): Promise<DriveResult> {
@@ -277,7 +285,10 @@ export async function startAgent(run: Runner, name: string, opts: StartOptions):
     return fail('not_a_shell', start, clock, { content: contentOf(before.look, opts.lines) });
   }
   const t = shQuote(`=${name}:`);
-  const typed = await run(`tmux send-keys -t ${t} -l -- ${shQuote(opts.command)} && sleep 0.2 && tmux send-keys -t ${t} Enter`);
+  // What an earlier program in this pane said about itself no longer counts.
+  await run(resetTapCommand(name)).catch(() => undefined);
+  const command = withProgramStatus(opts.command);
+  const typed = await run(`tmux send-keys -t ${t} -l -- ${shQuote(command)} && sleep 0.2 && tmux send-keys -t ${t} Enter`);
   if (!typed.ok) return fail('tmux_error', start, clock, {}, typed.stderr.trim() || 'send failed');
   let settledSince: number | null = null;
   let lastState: string | null = null;

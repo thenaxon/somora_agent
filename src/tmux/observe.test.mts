@@ -6,7 +6,7 @@ import { agentStateOf, observeCommand, parseObserve } from './observe.ts';
 
 const SEP = '\u001fSOMORA-OBSERVE\u001f';
 const out = (ps: string, screen = 'some output\n› Ask Codex to do anything\n', title = 'demo') =>
-  [`30 100 codex\n`, `${title}\n`, ps, `${screen}\n\n\n`, screen, 'scrollback\n' + screen].join(`${SEP}\n`);
+  [`30 100 codex\n`, `${title}\n`, ps, `${screen}\n\n\n`, screen, 'scrollback\n' + screen + '\n', ''].join(`${SEP}\n`);
 
 test('the observe output is parsed; the screen loses its trailing blank rows', () => {
   const look = parseObserve(out(' 1 1 1 codex\n'))!;

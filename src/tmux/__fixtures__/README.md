@@ -36,6 +36,7 @@ question or startup dialog waits for an answer).
 | claude | `after-abort` | idle | 120×40 | Escape stopped the essay; the queued message then ran and finished |
 | claude | `blocked-permission` | blocked | 120×40 | Bash permission dialog (Yes / always / auto mode / No) |
 | claude | `blocked-question` | blocked | 120×40 | AskUserQuestion dialog with options |
+| claude | `blocked-startup-theme` | blocked | 120×40 | first start: text style picker (recorded 2026-12-14, Claude Code 2.1.346) |
 | claude | `blocked-startup-trust` | blocked | 120×40 | startup dialog: trust this folder? |
 | claude | `done-after-task` | idle | 120×40 | question answered, turn finished |
 | claude | `idle-background-shell` | idle | 120×40 | turn ended, the Bash command keeps running in the background ("1 shell still running") |

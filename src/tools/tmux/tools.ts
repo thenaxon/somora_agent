@@ -44,6 +44,7 @@ import {
   type SeenState,
 } from '../../tmux/attention.ts';
 import { agentStateOf, observePane, type AgentStateField, type Runner } from '../../tmux/observe.ts';
+import { programOfCommand, removeTapCommand } from '../../tmux/program-status.ts';
 import { newConversation, promptAgent, startAgent, waitSettled, type DriveResult } from '../../tmux/drive.ts';
 import { explainAgentState, resolveAgent } from '../../tmux/detection/manifests.ts';
 
@@ -537,7 +538,7 @@ async function handle(input: z.infer<typeof TmuxInput>, ctx: { agent: string; se
       input.kind && input.kind !== 'shell'
         ? input.kind
         : input.action === 'start' && input.command
-          ? input.command.trim().split(/\s+/)[0]?.split('/').pop()
+          ? programOfCommand(input.command)
           : undefined;
     const createSession = async (name: string): Promise<{ ok: true } | { ok: false; error: string }> => {
       const r =
@@ -940,6 +941,8 @@ async function handle(input: z.infer<typeof TmuxInput>, ctx: { agent: string; se
           ...(x.version ? { version: x.version } : {}),
           ...(x.path ? { path: x.path } : {}),
           title: o.look.title,
+          // What the agent said about itself (OSC 7501); it decides over the rules unless a rule sees a dialog.
+          program_status: o.look.programStatus,
           matched_rules: x.rules.filter((r) => r.matched).map((r) => ({ id: r.id, state: r.state, priority: r.priority, region: r.region })),
           rules_checked: x.rules.length,
         },
@@ -949,6 +952,8 @@ async function handle(input: z.infer<typeof TmuxInput>, ctx: { agent: string; se
     // kill
     const name = requireName(input, 'kill');
     const r = target === 'local' ? await tmuxLocalKill(name) : await tmuxRemoteKill(ctx.agent, target, name);
+    // The agent's status records go with the session (program-status.ts).
+    await run(removeTapCommand(name)).catch(() => undefined);
     {
       try {
         removeTmuxOrigin(name, target);

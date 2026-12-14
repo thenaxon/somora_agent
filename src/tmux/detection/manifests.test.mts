@@ -83,3 +83,21 @@ test("Codex's worktree question after /new is blocked (somora rule)", () => {
   assert.equal(d?.state, 'blocked');
   assert.equal(d?.rule?.id, 'somora_new_conversation_dialog');
 });
+
+// First-start screens somora's own rules mark as dialogs, built from the
+// CLIs' texts (not recorded: they need a sign-in or a new model).
+test('first-start dialogs from the CLIs texts read as blocked', async () => {
+  const { detectAgentState } = await import('./manifests.ts');
+  const screen = (lines: string[]) => ['', ...lines, ''].join('\n');
+  const cases: Array<[string, string[], string]> = [
+    ['claude', [' Security notes:', '', ' 1. Claude can make mistakes', '    You should always review Claude\'s responses', '', ' Press Enter to continue…'], 'somora_startup_security_notes'],
+    ['claude', [' Use Claude Code\'s terminal setup?', ' ❯ 1. Yes, use recommended settings', '   2. No, maybe later with /terminal-setup'], 'somora_startup_terminal_setup'],
+    ['codex', ['  Hooks need review', '  1 hook is new or changed.', '› 1. Trust all and continue', '  2. Continue without trusting (hooks won\'t run)'], 'somora_hooks_review_dialog'],
+    ['codex', ['  Meet GPT-6 Sol', '  Our latest Sol is more intelligent.', '› 1. Try new model', '  2. Use existing model'], 'somora_model_switch_offer'],
+  ];
+  for (const [agent, lines, rule] of cases) {
+    const d = detectAgentState(agent, { screen: screen(lines), title: '' });
+    assert.equal(d?.state, 'blocked', `${agent}: ${rule}`);
+    assert.equal(d?.rule?.id, rule);
+  }
+});

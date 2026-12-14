@@ -1,0 +1,67 @@
+{
+ "id": "claude",
+ "note": "somora's additions to herdr's claude rules. First-start screens herdr reads as idle (herdr issue #5888): the text style picker (recorded on Claude Code 2.1.346, src/tmux/__fixtures__/claude/blocked-startup-theme, 2026-12-14), the security notes and the terminal-setup question (from the texts in Claude Code 2.1.346; not recorded — they come after a sign-in).",
+ "rules": [
+  {
+   "id": "somora_startup_theme",
+   "state": "blocked",
+   "priority": 950,
+   "region": "bottom_non_empty_lines(30)",
+   "visible_blocker": true,
+   "contains": [
+    "choose the text style that looks best with your terminal"
+   ],
+   "any": [
+    {
+     "contains": [
+      "to change this later, run /theme"
+     ]
+    },
+    {
+     "contains": [
+      "dark mode"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "somora_startup_security_notes",
+   "state": "blocked",
+   "priority": 950,
+   "region": "bottom_non_empty_lines(30)",
+   "visible_blocker": true,
+   "contains": [
+    "security notes:"
+   ],
+   "any": [
+    {
+     "contains": [
+      "press enter to continue"
+     ]
+    },
+    {
+     "contains": [
+      "claude can make mistakes"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "somora_startup_terminal_setup",
+   "state": "blocked",
+   "priority": 950,
+   "region": "bottom_non_empty_lines(20)",
+   "visible_blocker": true,
+   "contains": [
+    "use claude code's terminal setup?"
+   ],
+   "any": [
+    {
+     "contains": [
+      "no, maybe later with /terminal-setup"
+     ]
+    }
+   ]
+  }
+ ]
+}

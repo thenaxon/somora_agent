@@ -1,0 +1,10 @@
+{
+ "agent": "claude",
+ "case": "blocked-startup-theme",
+ "expected": "blocked",
+ "note": "first start (empty config dir): text style picker",
+ "title": "devbx",
+ "command": "claude",
+ "width": 120,
+ "height": 40
+}

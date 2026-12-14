@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { newConversation, promptAgent, startAgent, type DriveClock } from './drive.ts';
+import { newConversation, promptAgent, startAgent, type DriveClock, withProgramStatus } from './drive.ts';
 import type { RunResult, Runner } from './observe.ts';
 
 const fx = (c: string) => readFileSync(new URL(`./__fixtures__/pi/${c}.txt`, import.meta.url), 'utf8');
@@ -22,6 +22,8 @@ interface Pane {
   noPs?: boolean;
   /** The foreground program when it is no agent and no shell (vim, python). */
   other?: string;
+  /** Records the program wrote about itself (OSC 7501 payloads). */
+  status?: string[];
 }
 
 /** A pane whose look changes on the commands the driver sends. */
@@ -29,6 +31,7 @@ function fakeTmux(initial: Pane, on: { paste?: (p: Pane) => Pane; enter?: (p: Pa
   let pane = initial;
   let queue: Pane[] = [];
   const sent: string[] = [];
+  const resets: string[] = [];
   const run: Runner = async (cmd): Promise<RunResult> => {
     const ok = (stdout = ''): RunResult => ({ ok: true, exit_code: 0, stdout, stderr: '' });
     if (cmd.startsWith('tmux display-message')) {
@@ -36,7 +39,12 @@ function fakeTmux(initial: Pane, on: { paste?: (p: Pane) => Pane; enter?: (p: Pa
       if (queue.length > 0) pane = queue.shift()!;
       const fg = pane.proc ?? pane.other;
       const ps = pane.noPs ? '' : fg ? ` 100  100  200 -bash\n 200  200  200 ${fg}\n` : ' 100  100  100 -bash\n';
-      return ok([`40 120 ${pane.proc ?? 'bash'}\n`, `${pane.title ?? ''}\n`, ps, `${pane.screen}\n`, `${pane.screen}\n`, pane.screen].join(`${SEP}\n`));
+      return ok([`40 120 ${pane.proc ?? 'bash'}\n`, `${pane.title ?? ''}\n`, ps, `${pane.screen}\n`, `${pane.screen}\n`, `${pane.screen}\n`, (pane.status ?? []).join('\n')].join(`${SEP}\n`));
+    }
+    // The status tap's bookkeeping (program-status.ts) is no keystroke.
+    if (cmd.includes('somora-tmux')) {
+      resets.push(cmd);
+      return ok();
     }
     sent.push(cmd);
     if (cmd.includes('paste-buffer') && on.paste) pane = on.paste(pane);
@@ -44,7 +52,7 @@ function fakeTmux(initial: Pane, on: { paste?: (p: Pane) => Pane; enter?: (p: Pa
     else if (cmd.includes('send-keys') && cmd.includes(' -l -- ') && on.typeCmd) queue = on.typeCmd(pane);
     return ok();
   };
-  return { run, sent };
+  return { run, sent, resets };
 }
 
 function fakeClock(): DriveClock {
@@ -127,7 +135,33 @@ test('start: the command is typed into the shell; ready once idle holds', async 
   const r = await startAgent(t.run, 'p', { command: 'pi --model x', timeoutMs: 30_000, lines: 20, clock: fakeClock() });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.agent?.name, 'pi');
-  assert.ok(t.sent.some((c) => c.includes("'pi --model x'")));
+  // Pi is told to report its state (program-status.ts); old reports are forgotten first.
+  assert.ok(t.sent.some((c) => c.includes("'PI_PROGRAM_STATUS=1 pi --model x'")), JSON.stringify(t.sent));
+  assert.ok(t.resets.some((c) => c.includes(': > ')), 'status file emptied before the start');
+  assert.equal(withProgramStatus('codex -m x'), 'codex -m x');
+  assert.equal(withProgramStatus('PI_PROGRAM_STATUS=0 pi'), 'PI_PROGRAM_STATUS=0 pi');
+  assert.equal(withProgramStatus('env PI_CODING_AGENT_DIR=/x pi'), 'PI_PROGRAM_STATUS=1 env PI_CODING_AGENT_DIR=/x pi');
+});
+
+test('start: a startup dialog the agent reports is blocked although the screen reads as ready', async () => {
+  // Codex 0.177's update question, reported as its own dialog (seen 2026-12-14).
+  const screen = '\n  >_ OpenAI Codex\n\n  Update available\n  1. Update now\n  2. Skip\n';
+  const asking: Pane = { screen, proc: 'codex', title: 'demo', status: ['state=idle:app=codex', 'state=blocked:app=codex:kind=question:id=startup/update'] };
+  const t = fakeTmux({ screen: 'user@host:~$ ', proc: null }, { typeCmd: () => [asking, asking, asking] });
+  const r = await startAgent(t.run, 'p', { command: 'codex', timeoutMs: 30_000, lines: 20, clock: fakeClock() });
+  assert.equal(r.error, 'agent_not_ready');
+  assert.equal(r.agent?.state, 'blocked');
+  assert.equal(r.agent?.rule, 'program_status:startup/update');
+  // Nothing was typed into the dialog: only the start command.
+  assert.equal(t.sent.filter((c) => c.includes('send-keys') && c.includes(' -l -- ')).length, 1);
+});
+
+test('prompt: an agent that reports working gets nothing typed, whatever its screen shows', async () => {
+  const t = fakeTmux({ ...pi(IDLE), status: ['state=idle:app=pi', 'state=working:app=pi'] }, {});
+  const r = await promptAgent(t.run, 'p', { text: 'x', wait: false, timeoutMs: 10_000, lines: 20, clock: fakeClock() });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, 'agent_busy');
+  assert.equal(r.agent?.rule, 'program_status');
 });
 
 test('start: a dialog at startup is agent_not_ready with state blocked; an agent already there is refused', async () => {

@@ -135,8 +135,40 @@ No match means `idle`.
 
 somora adds rules herdr does not have yet beside them, for example
 Codex's dialog about its shared background server and its worktree
-question after `/new`. New herdr rules
+question after `/new`, and the first-start screens of Claude Code (text
+style, security notes, terminal setup) and Codex (hooks review, the
+offer to switch to a new model). New herdr rules
 arrive with somora releases. Nothing is fetched while somora runs.
+
+#### What the agent says itself
+
+Codex and Pi also tell the terminal their state, in an escape sequence
+the screen does not show (OSC 7501, the program status protocol herdr
+reads too).
+
+somora lets tmux pass a pane's output to a small filter that keeps
+only these reports, one file per pane in `~/.cache/somora-tmux/` on the
+machine the pane runs on, and reads the last of them with every look.
+The filter starts with the first look at a session and needs `perl`
+there; without it the screen alone decides, as before.
+
+| Agent | Reports |
+|---|---|
+| Codex | Always: `working`, `blocked` (an approval, a question), ready. Its startup dialogs (trust this folder, hooks review, update) come as dialogs of their own. |
+| Pi | When `PI_PROGRAM_STATUS=1` is set. somora's local sessions set it, and `start` puts it in front of a `pi` command. |
+| Claude Code, OpenCode | Nothing in tmux; the screen decides. |
+
+A report counts when it comes from the agent that runs in the pane.
+It decides over the screen rules, with one exception: a dialog wins
+from either side, so a dialog only somora's rules know is not taken for
+a ready prompt. `rule` is then `program_status`, with the dialog
+(`program_status:startup/update`) or what a blocked state waits for
+(`program_status:permission`). Before `start` launches an agent the
+earlier reports of that pane are dropped; `kill` removes the file.
+
+somora never answers a dialog by itself, startup dialogs included:
+`start` and `prompt` stop at it and report `blocked`, and the agent
+driving the session, or you, decides.
 
 The other way round, somora's own TUI in a herdr pane tells herdr its
 state, see [TUI display](display.md#inside-herdr).
@@ -165,9 +197,10 @@ the rules came from and their version:
 ```jsonc
 tmux({ action: "explain", name: "review-1" })
 // explain: { state, rule, fallback, rules_from: "bundled" | "override",
-//            version, path, title, matched_rules, rules_checked }
+//            version, path, title, program_status, matched_rules, rules_checked }
 ```
 
+`program_status` is the agent's own last report, or `null`.
 `path` is your rule file when one is in use. When no agent is
 recognised, `explain` is `{ agent: null, processes, note }`: the
 processes in the pane and why none counts.
@@ -418,6 +451,9 @@ The effect: a `claude` or `codex` started in the pane uses your normal
 login in `~/.claude`, and a project's own `tsx` resolves path aliases
 against the project's tsconfig, not somora's.
 
+somora sets one variable: `PI_PROGRAM_STATUS=1`, so Pi reports its
+state (see [What the agent says itself](#what-the-agent-says-itself)).
+
 The agent's identity (`SOMORA_AGENT`, `SOMORA_SESSION`) and the server
 address variables stay, so skill scripts can still call somora. The key
 does not: a script sends `-H "Authorization: Bearer $(somora key)"`.
@@ -532,6 +568,9 @@ wait at a dialog.
 | `tmux-observations.json` | When the creating agent last looked at a session, and what it saw. |
 | `tmux-attention.json` | The watcher's current `attention` block per session. |
 | `tmux-detection/<agent>.json` | Your own detection rules for an agent. |
+
+The agents' own state reports are kept beside the pane, in
+`~/.cache/somora-tmux/<session>.<pane>.status` on the machine it runs on.
 
 ## Troubleshooting
 

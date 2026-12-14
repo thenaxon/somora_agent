@@ -16,6 +16,7 @@
 // tmux, the work ledger, model marks) come in through configureCardAuto;
 // the tests wire fakes.
 
+import { programOfCommand } from '../../tmux/program-status.ts';
 import type { Config } from '../../config/types.ts';
 import { logger } from '../../server/logger.ts';
 import type { NormalizedEvent } from '../../types/events.ts';
@@ -583,7 +584,7 @@ export function usedFromRows(rows: NormalizedEvent[], sinceMs: number): CardUsed
         // `start` launches the coding agent (and creates the session if
         // needed); a create followed by a start is one session.
         const cmd = typeof input.command === 'string' ? input.command : '';
-        const tool = (typeof input.kind === 'string' && input.kind !== 'shell' ? input.kind : undefined) ?? cmd.trim().split(/\s+/)[0]?.split('/').pop();
+        const tool = (typeof input.kind === 'string' && input.kind !== 'shell' ? input.kind : undefined) ?? programOfCommand(cmd);
         const model = modelInCommand(cmd);
         const sessionName = typeof input.name === 'string' ? input.name : '(unnamed)';
         const entry = { name: sessionName, ...(tool ? { tool } : {}), ...(model ? { model } : {}) };

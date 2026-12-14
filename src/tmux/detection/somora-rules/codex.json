@@ -1,6 +1,6 @@
 {
  "id": "codex",
- "note": "somora's additions to herdr's codex rules. Recorded on Codex 0.169: the shared-background-server dialog at start (src/tmux/__fixtures__/codex/blocked-startup-daemon, 2026-11-16) and the worktree choice after /new (acceptance run 2026-11-16).",
+ "note": "somora's additions to herdr's codex rules. Recorded on Codex 0.169: the shared-background-server dialog at start (src/tmux/__fixtures__/codex/blocked-startup-daemon, 2026-11-16) and the worktree choice after /new (acceptance run 2026-11-16). Codex 0.177 (texts from its binary, 2026-12-14; its own state report also marks the hooks review as a dialog): the hooks review and the model switch offer at start.",
  "rules": [
   {
    "id": "somora_daemon_settings_dialog",
@@ -42,6 +42,45 @@
     {
      "contains": [
       "use current git worktree"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "somora_hooks_review_dialog",
+   "state": "blocked",
+   "priority": 950,
+   "region": "bottom_non_empty_lines(20)",
+   "visible_blocker": true,
+   "contains": [
+    "hooks need review"
+   ],
+   "any": [
+    {
+     "contains": [
+      "trust all and continue"
+     ]
+    },
+    {
+     "contains": [
+      "continue without trusting"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "somora_model_switch_offer",
+   "state": "blocked",
+   "priority": 950,
+   "region": "bottom_non_empty_lines(20)",
+   "visible_blocker": true,
+   "contains": [
+    "try new model"
+   ],
+   "any": [
+    {
+     "contains": [
+      "use existing model"
      ]
     }
    ]

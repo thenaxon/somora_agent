@@ -180,7 +180,9 @@ export async function tmuxLocalCreate(opts: TmuxLocalCreateOptions): Promise<Tmu
     for (const [name, value] of somoraInternalEnvPresent()) {
       explicit.push(`-e ${shQuote(`${name}=${value}`)}`);
     }
-    const eFlags = explicit.length > 0 ? ' ' + explicit.join(' ') : '';
+    // Pi reports its state in tmux only when told to (program-status.ts).
+    explicit.push(`-e ${shQuote('PI_PROGRAM_STATUS=1')}`);
+    const eFlags = ' ' + explicit.join(' ');
     cmd = `tmux new-session -d -s ${shQuote(opts.name)} ${AGENT_PANE_SIZE}${cwdFlag}${eFlags}`;
   } else {
     // Default behavior: strip somora-internal claude-isolation env vars
@@ -195,7 +197,8 @@ export async function tmuxLocalCreate(opts: TmuxLocalCreateOptions): Promise<Tmu
     // matched vars this process actually carries right now.
     const unsetNames = new Set<string>(SOMORA_INTERNAL_ENV_NAMES);
     for (const [name] of somoraInternalEnvPresent()) unsetNames.add(name);
-    const wrapper = `unset ${[...unsetNames].join(' ')}; exec "\${SHELL:-/bin/bash}"`;
+    // Pi reports its state in tmux only when told to (program-status.ts).
+    const wrapper = `unset ${[...unsetNames].join(' ')}; export PI_PROGRAM_STATUS=1; exec "\${SHELL:-/bin/bash}"`;
     cmd = `tmux new-session -d -s ${shQuote(opts.name)} ${AGENT_PANE_SIZE}${cwdFlag} ${shQuote(wrapper)}`;
   }
   // Also strip on the spawn-env path in case this call boots a fresh
