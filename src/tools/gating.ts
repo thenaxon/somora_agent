@@ -103,6 +103,12 @@ export const BUILDER_TOOL_ALLOW: readonly string[] = [
   'project_list',
   'project_create',
   'project_focus',
+  // A builder can be a card's own agent (mode Self): it reads the card,
+  // plans, reports and hands it in.
+  'card_get',
+  'card_plan',
+  'card_note',
+  'card_submit',
   'memory_search',
   'memory_get',
   'time_now',
@@ -236,8 +242,9 @@ export function sessionToolDeny(
  *  no sub-agents (they could carry another agent's persona), no builder
  *  orders, no switching another session's model, no Sentinel triggers
  *  (they wake agents, and an outside system should not leave schedules
- *  behind). Found missing in the live tests of 2026.1016.8 and .9. */
-export const DEFAULT_A2A_INBOUND_TOOL_DENY: readonly string[] = ['agent_ask', 'agent_ask_result', 'agent_ask_cancel', 'spawn_subagent', 'spawn_subagents', 'builder_dispatch', 'builder_review', 'session_model', 'sentinel'];
+ *  behind), no starting cards (a start runs turns of its own). Found
+ *  missing in the live tests of 2026.1016.8 and .9. */
+export const DEFAULT_A2A_INBOUND_TOOL_DENY: readonly string[] = ['agent_ask', 'agent_ask_result', 'agent_ask_cancel', 'spawn_subagent', 'spawn_subagents', 'builder_dispatch', 'builder_review', 'session_model', 'sentinel', 'card_start'];
 
 /** The agent's gating with a session's own rules on top. */
 export function withSessionDeny(gating: ToolGating | undefined, deny: readonly string[]): ToolGating | undefined {

@@ -210,6 +210,7 @@ export const SYSTEM_LABELS: Record<FromSystemKind, string> = {
   job: '🎬 video',
   system: '⚙  system',
   peer: '⇄  A2A task',
+  card: '🗂  card',
 };
 
 function fromSystemOfOrigin(origin: TurnOrigin): FromSystemKind | undefined {
@@ -223,6 +224,8 @@ function fromSystemOfOrigin(origin: TurnOrigin): FromSystemKind | undefined {
       return origin.about;
     case 'peer':
       return 'peer';
+    case 'card':
+      return 'card';
     default:
       return undefined;
   }
@@ -271,6 +274,11 @@ export function systemNoticeOf(
       return { label, name: summarizeVideoWakeText(text) };
     case 'peer':
       return { label, name: origin?.kind === 'peer' ? `from ${origin.peer}` : 'from another system' };
+    case 'card':
+      return {
+        label,
+        name: origin?.kind === 'card' ? `${origin.cardId} · round ${origin.round}` : text.match(/^\[card ([^\]]+)\]/)?.[1] ?? '',
+      };
     case 'system':
       // The occasion in a word: from the origin, else from the
       // `[system: restart]` lead-in of the text.

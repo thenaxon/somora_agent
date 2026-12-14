@@ -8,7 +8,7 @@ import { loadPersona } from '../../persona/loader.ts';
 import { focusProject } from '../../projects/focus.ts';
 import { validatePathRef } from '../../projects/scheme.ts';
 import { listProjects, projectExists, readProject, writeProject } from '../../projects/store.ts';
-import { applyProjectOps, ProjectOpSchema, validateCardDefaults } from '../../projects/ops.ts';
+import { applyProjectOps, ProjectOpSchema, validateCardDefaults, validateProjectChange } from '../../projects/ops.ts';
 import { CARD_EXECUTION_MODES, CardDefaultsSchema, PROJECT_SLUG_RE, ProjectFrontmatterSchema, type CardDefaults } from '../../projects/types.ts';
 import { knownAgents } from '../../tmux/detection/manifests.ts';
 import { z } from 'zod';
@@ -193,10 +193,8 @@ export function registerProjectRoutes(app: Hono, routeDeps: ProjectRoutesDeps): 
       const current = await readProject(slug);
       if (!current) return c.json({ error: `project '${slug}' not found` }, 404);
       const next = applyProjectOps(current, parsed.data, config, () => new Date().toISOString());
-      if (parsed.data.some((o) => o.op === 'set_card_defaults')) {
-        const bad = await validateCardDefaults(next.cardDefaults, config);
-        if (bad) return c.json({ error: bad }, 400);
-      }
+      const bad = await validateProjectChange(current, next, config);
+      if (bad) return c.json({ error: bad }, 400);
       next.updated = new Date().toISOString();
       await writeProject(next);
       logger.info({

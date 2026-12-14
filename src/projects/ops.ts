@@ -13,8 +13,10 @@ import type { Config } from '../config/types.ts';
 import { resolveAnyRef } from '../config/types.ts';
 import { loadPersona } from '../persona/loader.ts';
 import { resolveAgent } from '../tmux/detection/manifests.ts';
+import { listCardIds } from './cards/store.ts';
 import { validatePathRef } from './scheme.ts';
-import { CARD_EXECUTION_MODES, type CardDefaults, type ProjectFrontmatter } from './types.ts';
+import { listProjects } from './store.ts';
+import { CARD_EXECUTION_MODES, CARD_PREFIX_RE, type CardDefaults, type ProjectFrontmatter } from './types.ts';
 
 export const SET_FIELD_NAMES = ['name', 'description', 'color', 'expires', 'workdir'] as const;
 
@@ -39,6 +41,7 @@ export const ProjectOpSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('move_path'), ref: z.string().min(1), index: z.number().int().min(0) }),
   z.object({ op: z.literal('set_tags'), tags: z.array(z.string().min(1)) }),
   z.object({ op: z.literal('set_card_defaults'), defaults: CardDefaultsInput.nullable() }),
+  z.object({ op: z.literal('set_card_prefix'), prefix: z.string().min(1) }),
   z.object({ op: z.literal('archive'), reason: z.string().optional() }),
   z.object({ op: z.literal('unarchive') }),
 ]);
@@ -130,6 +133,12 @@ export function applyProjectOps(current: ProjectFrontmatter, ops: ProjectOp[], c
         else delete next.cardDefaults;
         break;
       }
+      case 'set_card_prefix': {
+        const prefix = op.prefix.trim().toUpperCase();
+        if (!CARD_PREFIX_RE.test(prefix)) throw new Error(`set_card_prefix: '${op.prefix}' is not a card prefix — a letter, then up to five letters or digits (HC, WS2)`);
+        next.cardPrefix = prefix;
+        break;
+      }
       case 'archive': {
         next.archived = true;
         next.archivedAt = now();
@@ -163,4 +172,27 @@ export async function validateCardDefaults(d: CardDefaults | undefined, config: 
     if (b.kind !== 'builder') return `card defaults: '${d.builder}' is not a builder agent (kind: ${b.kind})`;
   }
   return null;
+}
+
+/** Refuse a prefix change that would rename existing cards or clash
+ *  with another project's prefix. Returns the problem, or null. */
+export async function checkCardPrefixChange(slug: string, before: string | undefined, after: string | undefined): Promise<string | null> {
+  if (before === after) return null;
+  if (before !== undefined && (await listCardIds(slug)).length > 0) {
+    return `card prefix: '${slug}' already has cards named ${before}-…; the prefix cannot change any more`;
+  }
+  if (after !== undefined) {
+    const clash = (await listProjects()).find((p) => p.slug !== slug && p.cardPrefix === after);
+    if (clash) return `card prefix '${after}' is taken by project '${clash.slug}'`;
+  }
+  return null;
+}
+
+/** The checks after applyProjectOps that need the disk, for both callers. */
+export async function validateProjectChange(before: ProjectFrontmatter, next: ProjectFrontmatter, config: Config): Promise<string | null> {
+  if (JSON.stringify(before.cardDefaults ?? null) !== JSON.stringify(next.cardDefaults ?? null)) {
+    const bad = await validateCardDefaults(next.cardDefaults, config);
+    if (bad) return bad;
+  }
+  return checkCardPrefixChange(next.slug, before.cardPrefix, next.cardPrefix);
 }

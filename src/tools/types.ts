@@ -149,6 +149,7 @@ export type Toolset =
   | 'agents'
   | 'skills'
   | 'projects'
+  | 'cards'
   | 'sentinel'
   | 'image'
   | 'decision'

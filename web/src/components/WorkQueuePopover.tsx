@@ -36,6 +36,7 @@ import {
   X,
   type LucideIcon,
   ArrowLeftRight,
+  SquareKanban,
 } from 'lucide-react';
 import type { SessionWorkResponse, WorkItemDto } from '../lib/api';
 import { inkVars } from '../lib/colors';
@@ -63,6 +64,7 @@ const WORK_ICONS: Record<WorkIconKey, LucideIcon> = {
   system: Cog,
   voice: PhoneCall,
   peer: ArrowLeftRight,
+  card: SquareKanban,
 };
 
 export interface WorkCounts {

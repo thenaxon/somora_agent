@@ -53,7 +53,7 @@ export type NormalizedEvent =
        * after the medium: the distinguishing fact is "something you
        * kicked off is done", and video is only the first of those.
        */
-      from_system?: 'sentinel' | 'tmux' | 'subagent' | 'job' | 'browser' | 'voice' | 'a2a' | 'system' | 'peer';
+      from_system?: 'sentinel' | 'tmux' | 'subagent' | 'job' | 'browser' | 'voice' | 'a2a' | 'system' | 'peer' | 'card';
       /**
        * Where the turn came from, as one value (src/types/turn-origin.ts).
        * Additive since 2026-09-13: from_agent / from_system above stay
@@ -424,7 +424,7 @@ export type NormalizedEvent =
       engine: string;
       from: string | null;
       to: string | null;
-      via: 'tool' | 'slash_command';
+      via: 'tool' | 'slash_command' | 'card';
     }
   // Server-side marker: the persona's primary model failed before
   // producing any content and run-turn-fallback re-ran the turn on the
@@ -548,7 +548,7 @@ export type SseEvent =
         /** Set only when the inbound was synthesized by an internal
          *  subsystem (today: 'sentinel'). Clients render the message
          *  as a centered system divider. */
-        from_system?: 'sentinel' | 'tmux' | 'subagent' | 'job' | 'browser' | 'voice' | 'a2a' | 'system' | 'peer';
+        from_system?: 'sentinel' | 'tmux' | 'subagent' | 'job' | 'browser' | 'voice' | 'a2a' | 'system' | 'peer' | 'card';
         /** Same value as on the stored event — see NormalizedEvent. */
         origin?: TurnOrigin;
         agent_ask_call_id?: string;
@@ -744,7 +744,7 @@ export type SseEvent =
       data: {
         from: string | null;
         to: string | null;
-        via: 'tool' | 'slash_command';
+        via: 'tool' | 'slash_command' | 'card';
       };
     }
   | {

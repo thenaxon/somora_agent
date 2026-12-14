@@ -143,6 +143,7 @@ import { registerTeamRoutes } from './routes/team.ts';
 import { registerAgentRoutes } from './routes/agents.ts';
 import { registerBuilderRoutes } from './routes/builder.ts';
 import { registerProjectRoutes } from './routes/projects.ts';
+import { registerCardRoutes } from './routes/cards.ts';
 import { registerDreamRoutes } from './routes/dream.ts';
 import { registerSpawnRoutes } from './routes/spawn.ts';
 import { registerLogRoutes } from './routes/logs.ts';
@@ -794,6 +795,7 @@ registerMemoryRoutes(app);
 registerSessionRoutes(app, { nextTurnPrompt, publish, resolveEffectiveModel, streamKey, streams });
 
 registerProjectRoutes(app, { publish });
+registerCardRoutes(app);
 
 registerBuilderRoutes(app, { publish });
 registerExternalRoutes(app, { publish });

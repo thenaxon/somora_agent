@@ -10,11 +10,12 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Archive, ArchiveRestore, ArrowDown, ArrowUp, Check, FolderPlus, MessageSquare, Plus, RefreshCw, Save, Trash2, Undo2 } from 'lucide-react';
+import { ProjectBoard } from './ProjectBoard';
+import { btn, ExecutionFields, Field, iconBtn, input, instructionsBox, label, mono, section } from './projects-ui';
 import {
   api,
   type AgentInfo,
   type CardDefaultsInfo,
-  type CardExecutionMode,
   type GlobalSessionRow,
   type ModelOption,
   type ProjectEntityInfo,
@@ -43,6 +44,7 @@ export interface ProjectDraft {
   tags: string[];
   paths: PathRow[];
   cardDefaults: CardDefaultsInfo;
+  cardPrefix: string;
 }
 
 let rowSeq = 0;
@@ -59,6 +61,7 @@ export function draftFrom(p: ProjectInfo): ProjectDraft {
     tags: [...p.tags],
     paths: p.paths.map((x) => ({ key: newRowKey(), origRef: x.ref, ref: x.ref, label: x.label ?? '' })),
     cardDefaults: { ...(p.cardDefaults ?? {}) },
+    cardPrefix: p.cardPrefix ?? '',
   };
 }
 
@@ -119,6 +122,8 @@ export function projectDiffOps(server: ProjectInfo, draft: ProjectDraft): Projec
 
   const d = normDefaults(draft.cardDefaults);
   if (!sameJson(d, server.cardDefaults ? normDefaults(server.cardDefaults) : null)) ops.push({ op: 'set_card_defaults', defaults: d });
+  const prefix = draft.cardPrefix.trim().toUpperCase();
+  if (prefix !== '' && prefix !== (server.cardPrefix ?? '')) ops.push({ op: 'set_card_prefix', prefix });
   return ops;
 }
 
@@ -142,40 +147,6 @@ export function pointerKind(ref: string): 'local' | 'url' | 'resource' | '?' {
   return '?';
 }
 
-// ── styles (same building blocks as the Team window) ──────────────────
-
-const mono: React.CSSProperties = { fontFamily: '"JetBrains Mono", monospace' };
-const label: React.CSSProperties = { ...mono, fontSize: 11, textTransform: 'uppercase', letterSpacing: 1, color: 'var(--text-2)', marginBottom: 4 };
-const input: React.CSSProperties = {
-  width: '100%', boxSizing: 'border-box', background: 'var(--bg-1)', color: 'var(--text-0)',
-  border: '1px solid var(--bg-3)', borderRadius: 6, padding: '6px 8px', fontSize: 13,
-};
-const btn = (primary = false, disabled = false): React.CSSProperties => ({
-  display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 10px', borderRadius: 6, fontSize: 12,
-  cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.5 : 1,
-  background: primary ? 'var(--accent)' : 'var(--bg-2)', color: primary ? 'var(--bg-0)' : 'var(--text-1)',
-  border: `1px solid ${primary ? 'var(--accent)' : 'var(--bg-3)'}`,
-});
-const iconBtn: React.CSSProperties = { background: 'none', border: 'none', color: 'var(--text-2)', cursor: 'pointer', padding: 2, display: 'inline-flex' };
-const section: React.CSSProperties = { borderTop: '1px solid var(--bg-3)', paddingTop: 12, marginTop: 4, marginBottom: 12 };
-
-function Field({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
-  return (
-    <div style={{ marginBottom: 12 }}>
-      <div style={label}>{title}</div>
-      {children}
-      {hint && <div style={{ fontSize: 11, color: 'var(--text-3)', marginTop: 3 }}>{hint}</div>}
-    </div>
-  );
-}
-
-const MODE_LABEL: Record<CardExecutionMode, string> = { self: 'Self', tmux: 'Via tmux', builder: 'Builder' };
-const MODE_HINT: Record<CardExecutionMode, string> = {
-  self: 'The agent works on the card itself.',
-  tmux: 'The agent drives a coding agent in tmux.',
-  builder: 'The agent hands the order to a builder agent.',
-};
-
 // ── the window ────────────────────────────────────────────────────────
 
 export function ProjectsWindow({ onOpenChat }: { onOpenChat?: (agent: string, sessionId: string) => void }) {
@@ -195,6 +166,9 @@ export function ProjectsWindow({ onOpenChat }: { onOpenChat?: (agent: string, se
   const [notice, setNotice] = useState<string | null>(null);
   const [newSlug, setNewSlug] = useState('');
   const [slugEdited, setSlugEdited] = useState(false);
+  const [tab, setTab] = useState<'overview' | 'board'>('overview');
+  /** Cards of the selected project, counted to tell whether its prefix is still free to change. */
+  const [cardCount, setCardCount] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -215,6 +189,15 @@ export function ProjectsWindow({ onOpenChat }: { onOpenChat?: (agent: string, se
   useEffect(() => void load(), [load]);
 
   const current = useMemo(() => projects?.find((p) => p.slug === selected) ?? null, [projects, selected]);
+  useEffect(() => {
+    setCardCount(null);
+    if (!current) return;
+    let live = true;
+    void api.projectCards(current.slug, true).then((b) => live && setCardCount(b.cards.length)).catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [current?.slug, tab]);
   const ops = useMemo(() => (current && draft ? projectDiffOps(current, draft) : []), [current, draft]);
   const dirty = selected === 'new' ? Boolean(draft?.name.trim()) : ops.length > 0;
 
@@ -232,9 +215,10 @@ export function ProjectsWindow({ onOpenChat }: { onOpenChat?: (agent: string, se
     setError(null);
     setNotice(null);
     setSelected('new');
+    setTab('overview');
     setNewSlug('');
     setSlugEdited(false);
-    setDraft({ name: '', entity: entityFilter || entities[0]?.slug || '', description: '', color: '', workdir: '', expires: '', tags: [], paths: [], cardDefaults: {} });
+    setDraft({ name: '', entity: entityFilter || entities[0]?.slug || '', description: '', color: '', workdir: '', expires: '', tags: [], paths: [], cardDefaults: {}, cardPrefix: '' });
   };
 
   const upd = (patch: Partial<ProjectDraft>) => setDraft((d) => (d ? { ...d, ...patch } : d));
@@ -314,8 +298,6 @@ export function ProjectsWindow({ onOpenChat }: { onOpenChat?: (agent: string, se
     .filter((p) => !entityFilter || p.entity === entityFilter)
     .filter((p) => !q || [p.name, p.slug, p.description ?? '', ...p.tags].some((s) => s.toLowerCase().includes(q)))
     .sort((a, b) => Number(a.archived) - Number(b.archived) || a.name.localeCompare(b.name));
-  const chatAgents = agents.filter((a) => a.kind !== 'external');
-  const builders = agents.filter((a) => a.kind === 'builder');
   const pinned = current
     ? sessions.filter((s) => s.projectSlug === current.slug).sort((a, b) => (b.lastActivity ?? '').localeCompare(a.lastActivity ?? ''))
     : [];
@@ -381,7 +363,18 @@ export function ProjectsWindow({ onOpenChat }: { onOpenChat?: (agent: string, se
                 <span style={{ fontWeight: 700, color: 'var(--text-0)' }}>{selected === 'new' ? 'New project' : current?.name}</span>
                 {current && <span style={{ ...mono, fontSize: 11, color: 'var(--text-3)' }}>{current.slug}</span>}
                 {current?.archived && <span style={{ ...mono, fontSize: 10, color: 'var(--warn)' }}>ARCHIVED</span>}
+                {current && (
+                  <div role="tablist" style={{ display: 'flex', gap: 2, marginLeft: 8, background: 'var(--bg-2)', borderRadius: 7, padding: 2 }}>
+                    {(['overview', 'board'] as const).map((t) => (
+                      <button key={t} type="button" role="tab" aria-selected={tab === t} data-testid={`projects-tab-${t}`} onClick={() => setTab(t)}
+                        style={{ border: 'none', borderRadius: 5, padding: '3px 10px', fontSize: 12, cursor: 'pointer', background: tab === t ? 'var(--bg-0)' : 'transparent', color: tab === t ? 'var(--text-0)' : 'var(--text-2)', fontWeight: tab === t ? 600 : 400 }}>
+                        {t === 'overview' ? 'Overview' : 'Board'}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <span style={{ flex: 1 }} />
+                {tab === 'overview' && <>
                 {dirty && <span style={{ fontSize: 12, color: 'var(--warn)' }}>unsaved changes</span>}
                 {!dirty && notice && <span style={{ fontSize: 12, color: 'var(--ok)' }}><Check size={12} className="icon-inline" /> {notice}</span>}
                 {current && (
@@ -391,15 +384,20 @@ export function ProjectsWindow({ onOpenChat }: { onOpenChat?: (agent: string, se
                   </button>
                 )}
                 <button type="button" style={btn(false, !dirty || busy)} disabled={!dirty || busy}
-                  onClick={() => { setError(null); if (current) setDraft(draftFrom(current)); else setDraft({ ...draft, name: '', description: '', workdir: '', tags: [], paths: [], cardDefaults: {} }); }} title="Discard unsaved changes">
+                  onClick={() => { setError(null); if (current) setDraft(draftFrom(current)); else setDraft({ ...draft, name: '', description: '', workdir: '', tags: [], paths: [], cardDefaults: {}, cardPrefix: '' }); }} title="Discard unsaved changes">
                   <Undo2 size={13} /> Discard
                 </button>
                 <button type="button" data-testid="projects-save" style={btn(true, !dirty || busy)} disabled={!dirty || busy} onClick={() => void save()}>
                   <Save size={13} /> {selected === 'new' ? 'Create' : 'Save'}
                 </button>
+                </>}
               </div>
 
-              <div style={{ padding: 12, overflowY: 'auto', flex: 1, minHeight: 0 }} data-testid="projects-form">
+              {tab === 'board' && current && (
+                <ProjectBoard key={current.slug} project={current} agents={agents} models={models} tools={tools} onOpenChat={onOpenChat} />
+              )}
+
+              {tab === 'overview' && <div style={{ padding: 12, overflowY: 'auto', flex: 1, minHeight: 0 }} data-testid="projects-form">
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                   <Field title="Name">
                     <input data-testid="projects-name" style={input} value={draft.name} onChange={(e) => upd({ name: e.target.value })} />
@@ -477,56 +475,23 @@ export function ProjectsWindow({ onOpenChat }: { onOpenChat?: (agent: string, se
 
                 {/* Card defaults */}
                 <div style={section} data-testid="projects-card-defaults">
-                  <div style={label}>Card defaults</div>
-                  <div style={{ fontSize: 11, color: 'var(--text-3)', marginBottom: 8 }}>
-                    What a card on this project's board uses when it does not say otherwise.
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
-                    <Field title="Agent">
-                      <select data-testid="projects-def-agent" style={input} value={d.agent ?? ''} onChange={(e) => updDefaults({ agent: e.target.value })}>
-                        <option value="">— none —</option>
-                        {chatAgents.map((a) => <option key={a.name} value={a.name}>{a.icon ? `${a.icon} ` : ''}{a.name}{a.kind === 'builder' ? ' (builder)' : ''}</option>)}
-                        {d.agent && !chatAgents.some((a) => a.name === d.agent) && <option value={d.agent}>{d.agent}</option>}
-                      </select>
-                    </Field>
-                    <Field title="Model">
-                      <select data-testid="projects-def-model" style={input} value={d.model ?? ''} onChange={(e) => updDefaults({ model: e.target.value })}>
-                        <option value="">— the agent's own —</option>
-                        {models.map((m) => <option key={`${m.provider}/${m.id}`} value={m.ref}>{m.ref}{m.alias ? ` (${m.id})` : ''}</option>)}
-                        {d.model && !models.some((m) => m.ref === d.model) && <option value={d.model}>{d.model}</option>}
-                      </select>
-                    </Field>
-                    <Field title="Execution" {...(d.mode ? { hint: MODE_HINT[d.mode] } : {})}>
-                      <select data-testid="projects-def-mode" style={input} value={d.mode ?? ''} onChange={(e) => updDefaults({ mode: (e.target.value || undefined) as CardExecutionMode | undefined })}>
-                        <option value="">— not set —</option>
-                        {(Object.keys(MODE_LABEL) as CardExecutionMode[]).map((m) => <option key={m} value={m}>{MODE_LABEL[m]}</option>)}
-                      </select>
-                    </Field>
-                  </div>
-                  {d.mode === 'tmux' && (
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 12 }}>
-                      <Field title="Coding agent in tmux">
-                        <select data-testid="projects-def-tool" style={input} value={d.tool ?? ''} onChange={(e) => updDefaults({ tool: e.target.value })}>
-                          <option value="">— not set —</option>
-                          {tools.map((t) => <option key={t} value={t}>{t}</option>)}
-                          {d.tool && !tools.includes(d.tool) && <option value={d.tool}>{d.tool}</option>}
-                        </select>
-                      </Field>
-                      <Field title="Its model" hint="As that coding agent names it, e.g. deepseek/deepseek-v4-flash for OpenCode.">
-                        <input data-testid="projects-def-toolmodel" style={{ ...input, ...mono }} value={d.toolModel ?? ''} onChange={(e) => updDefaults({ toolModel: e.target.value })} />
-                      </Field>
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+                    <div style={{ flex: 1 }}>
+                      <div style={label}>Card defaults</div>
+                      <div style={{ fontSize: 11, color: 'var(--text-3)', marginBottom: 8 }}>
+                        What a card on this project's board uses when it does not say otherwise.
+                      </div>
                     </div>
-                  )}
-                  {d.mode === 'builder' && (
-                    <Field title="Builder agent" hint={builders.length === 0 ? 'No builder agent exists yet (docs/builder.md).' : undefined}>
-                      <select data-testid="projects-def-builder" style={input} value={d.builder ?? ''} onChange={(e) => updDefaults({ builder: e.target.value })}>
-                        <option value="">— not set —</option>
-                        {builders.map((a) => <option key={a.name} value={a.name}>{a.icon ? `${a.icon} ` : ''}{a.name}</option>)}
-                        {d.builder && !builders.some((a) => a.name === d.builder) && <option value={d.builder}>{d.builder}</option>}
-                      </select>
-                    </Field>
-                  )}
-                  <div style={{ border: '1px solid var(--accent)', borderLeft: '4px solid var(--accent)', borderRadius: 8, padding: '8px 10px', background: 'var(--bg-2)' }}>
+                    {current && <div style={{ width: 150 }}>
+                      <Field title="Card prefix" hint={cardCount ? `Fixed: ${cardCount} card${cardCount === 1 ? '' : 's'} use it.` : 'HC → cards HC-1, HC-2 …'}>
+                        <input data-testid="projects-card-prefix" style={{ ...input, ...mono, textTransform: 'uppercase' }} maxLength={6}
+                          disabled={Boolean(current?.cardPrefix && cardCount)} placeholder="from the name"
+                          value={draft.cardPrefix} onChange={(e) => upd({ cardPrefix: e.target.value.toUpperCase() })} />
+                      </Field>
+                    </div>}
+                  </div>
+                  <ExecutionFields value={d} onChange={updDefaults} agents={agents} models={models} tools={tools} testid="projects-def" />
+                  <div style={instructionsBox}>
                     <div style={{ ...label, color: 'var(--accent)' }}>Working instructions for every card</div>
                     <textarea data-testid="projects-def-instructions" style={{ ...input, minHeight: 70 }}
                       placeholder="e.g. Run npm test before handing in. You may open as many tmux sessions as you need."
@@ -556,7 +521,7 @@ export function ProjectsWindow({ onOpenChat }: { onOpenChat?: (agent: string, se
                     ))}
                   </div>
                 )}
-              </div>
+              </div>}
             </>
           )}
         </div>

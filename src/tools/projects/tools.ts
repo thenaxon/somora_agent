@@ -17,7 +17,7 @@ import { logger } from '../../server/logger.ts';
 import { sessionMetaStore } from '../../storage/sessions.ts';
 import { focusProject } from '../../projects/focus.ts';
 import { validatePathRef, inferPathType } from '../../projects/scheme.ts';
-import { applyProjectOps, ProjectOpSchema, validateCardDefaults } from '../../projects/ops.ts';
+import { applyProjectOps, ProjectOpSchema, validateProjectChange } from '../../projects/ops.ts';
 import {
   deleteProjectFile,
   listProjects,
@@ -360,6 +360,7 @@ export const projectUpdate: ToolDefinition<z.infer<typeof UpdateInput>> = {
     '  - set_tags { tags: string[] } — replaces the full tag array.\n' +
     '  - set_card_defaults { defaults: {agent?, model?, mode?: self|tmux|builder, tool?, toolModel?, builder?, instructions?} | null }\n' +
     '      what the project\'s board cards use when they say nothing themselves; replaces the whole set, null clears.\n' +
+    '  - set_card_prefix { prefix: string } — the HC in card ids like HC-12; fixed once the project has cards.\n' +
     '  - archive { reason?: string } — soft-delete.\n' +
     '  - unarchive { } — restore.\n' +
     '\n' +
@@ -468,6 +469,16 @@ export const projectUpdate: ToolDefinition<z.infer<typeof UpdateInput>> = {
             },
             {
               type: 'object',
+              description: 'Set the prefix of the card ids (HC → HC-12): a letter, then up to five letters or digits. Refused once the project has cards.',
+              properties: {
+                op: { const: 'set_card_prefix' },
+                prefix: { type: 'string' },
+              },
+              required: ['op', 'prefix'],
+              additionalProperties: false,
+            },
+            {
+              type: 'object',
               description: 'Replace the entire tags array.',
               properties: {
                 op: { const: 'set_tags' },
@@ -510,10 +521,8 @@ export const projectUpdate: ToolDefinition<z.infer<typeof UpdateInput>> = {
       throw new Error(`project '${input.slug}' does not exist`);
     }
     const next = applyProjectOps(current, input.ops, ctx.config, nowIso);
-    if (input.ops.some((o) => o.op === 'set_card_defaults')) {
-      const bad = await validateCardDefaults(next.cardDefaults, ctx.config);
-      if (bad) throw new Error(bad);
-    }
+    const bad = await validateProjectChange(current, next, ctx.config);
+    if (bad) throw new Error(bad);
     next.updated = nowIso();
     await writeProject(next);
     logger.info({

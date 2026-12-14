@@ -114,7 +114,7 @@ assert.equal((await req('PATCH', '/projects/web-kino', { ops: [{ op: 'rename', s
   await assert.rejects(projectUpdate.handler({ slug: 'web-kino', ops: [{ op: 'set_card_defaults', defaults: { tool: 'notepad' } }] }, ctx), /not a coding agent/);
   // The hand-written JSON schema lists every op the Zod schema accepts.
   const variants = ((projectUpdate.jsonSchema as { properties: { ops: { items: { oneOf: Array<{ properties: { op: { const: string } } }> } } } }).properties.ops.items.oneOf).map((v) => v.properties.op.const).sort();
-  assert.deepEqual(variants, ['add_path', 'archive', 'move_path', 'remove_path', 'set_card_defaults', 'set_entity', 'set_field', 'set_path_label', 'set_tags', 'unarchive']);
+  assert.deepEqual(variants, ['add_path', 'archive', 'move_path', 'remove_path', 'set_card_defaults', 'set_card_prefix', 'set_entity', 'set_field', 'set_path_label', 'set_tags', 'unarchive']);
 }
 
 console.log('projects ops.test: ok');

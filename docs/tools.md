@@ -315,7 +315,7 @@ More parameters:
 
 ### Skills, sentinel and projects
 
-Toolsets `skills`, `sentinel` and `projects`.
+Toolsets `skills`, `sentinel`, `projects` and `cards`.
 
 | Tool | What it does |
 |---|---|
@@ -328,6 +328,10 @@ Toolsets `skills`, `sentinel` and `projects`.
 | `project_create` | Creates a project. |
 | `project_update` | Changes a project: paths, tags and other fields. |
 | `project_focus` | Pins a project to the current session. |
+| `card_list`, `card_get` | The cards of a project's board; one card with its history. |
+| `card_create` | A new card, always in *Ideas*. |
+| `card_start` | Starts a card in its own session ("do HC-12"). |
+| `card_plan`, `card_note`, `card_submit` | The card agent's plan, notes, and hand-in for review. See [Projects → The board](projects.md#the-board). |
 
 `sentinel` with `list` hides one-shot triggers that already fired (and
 `once` checks that woke their agent) unless you pass `include_completed`. `purge_completed` drops them all.
@@ -471,6 +475,7 @@ spawn_subagent  subagent_result  subagent_cancel
 agent_ask  agent_ask_result  skill  skill_list
 web_fetch  web_search
 project_get  project_list  project_create  project_focus
+card_get  card_plan  card_note  card_submit
 memory_search  memory_get  time_now
 ```
 

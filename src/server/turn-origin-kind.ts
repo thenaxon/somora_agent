@@ -6,7 +6,7 @@ import type { TurnOrigin } from '../types/turn-origin.ts';
 
 export type { TurnOrigin, TurnOriginKind, TurnOriginRef } from '../types/turn-origin.ts';
 
-export type FromSystem = 'sentinel' | 'tmux' | 'subagent' | 'job' | 'browser' | 'voice' | 'a2a' | 'system' | 'peer';
+export type FromSystem = 'sentinel' | 'tmux' | 'subagent' | 'job' | 'browser' | 'voice' | 'a2a' | 'system' | 'peer' | 'card';
 
 export interface LegacyOriginFields {
   fromAgent?: string;
@@ -46,6 +46,8 @@ export function originToLegacy(origin: TurnOrigin): LegacyOriginFields {
       return { fromSystem: origin.kind };
     case 'peer':
       return { fromSystem: 'peer' };
+    case 'card':
+      return { fromSystem: 'card' };
     case 'wake':
       return {
         fromSystem: origin.about,

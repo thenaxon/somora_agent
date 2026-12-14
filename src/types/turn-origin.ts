@@ -56,6 +56,9 @@ export type TurnOrigin =
    *  is the sender's name from config.yaml `a2a.peers`, `contextId` its
    *  conversation, `taskId` the A2A task this turn works on. */
   | { kind: 'peer'; peer: string; contextId: string; taskId: string }
+  /** A card of a project board started: the turn carries the card's
+   *  order (src/projects/cards/service.ts). `round` counts the starts. */
+  | { kind: 'card'; project: string; cardId: string; round: number }
   | { kind: 'wake'; about: 'a2a' | 'subagent' | 'job' | 'system'; ref: string; depth?: number; cause?: string };
 
 export type TurnOriginKind = TurnOrigin['kind'];

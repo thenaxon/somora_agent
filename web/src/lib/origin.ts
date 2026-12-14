@@ -19,7 +19,7 @@ import type { FromSystem, TurnOrigin } from '../types/origin';
 
 /** The divider row a message maps to. `subagent` here is the WAKE
  *  ("your sub-agent finished"), not a sub-agent's own session. */
-export type OriginRowKind = 'sentinel' | 'tmux' | 'browser' | 'voice' | 'a2a' | 'subagent' | 'job' | 'system' | 'peer';
+export type OriginRowKind = 'sentinel' | 'tmux' | 'browser' | 'voice' | 'a2a' | 'subagent' | 'job' | 'system' | 'peer' | 'card';
 
 export interface OriginPresentation {
   /** Which row matched — components pick their icon set by this. */
@@ -119,6 +119,7 @@ function rowFromLegacy(fromSystem: string | undefined): OriginRowKind | null {
     case 'job':
     case 'system':
     case 'peer':
+    case 'card':
       return fromSystem;
     default:
       return null;
@@ -138,6 +139,8 @@ function rowFromOrigin(origin: TurnOrigin): OriginRowKind | null {
       return origin.about;
     case 'peer':
       return 'peer';
+    case 'card':
+      return 'card';
     default:
       return null;
   }
@@ -226,6 +229,17 @@ export function originPresentation(msg: OriginPresentationInput): OriginPresenta
         ariaLabel: 'task from another agent system',
         body,
       };
+    case 'card':
+      // The order of a started card: `[card HC-12 · round 2] …`.
+      return {
+        kind,
+        glyph: '🗂',
+        label: 'card',
+        subtitle: origin?.kind === 'card' ? `${origin.cardId} · round ${origin.round}` : (text.match(/^\[card ([^\]]+)\]/)?.[1] ?? ''),
+        ...(origin?.kind === 'card' ? { detail: origin.project } : {}),
+        ariaLabel: 'card started',
+        body,
+      };
     case 'subagent':
       return {
         kind,
@@ -269,6 +283,8 @@ export const FROM_SYSTEM_VALUES: readonly FromSystem[] = [
   'voice',
   'a2a',
   'system',
+  'peer',
+  'card',
 ];
 
 // --- the work queue (GET …/work) --------------------------------------
@@ -308,6 +324,8 @@ export function originGlyphLabel(kind: string, about?: string): WorkGlyphLabel {
       return { glyph: '🎙', label: 'voice', icon: 'voice' };
     case 'peer':
       return { glyph: '⇄', label: 'A2A task', icon: 'peer' };
+    case 'card':
+      return { glyph: '🗂', label: 'card', icon: 'card' };
     case 'wake':
       switch (about) {
         case 'a2a':

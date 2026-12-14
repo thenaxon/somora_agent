@@ -48,11 +48,17 @@ export interface ActivityState {
   /** Fire-and-forget: tell the server we just opened this session.
    *  Optimistic local clear so the dot vanishes instantly. */
   postSeen: (agent: string, session: string) => void;
+  /** The last card change the server announced, with a counter that
+   *  moves on every change: boards refetch when it does. */
+  cardChange: { project: string; id: string; seq: number } | null;
+  /** `agent::session` of every session working right now. */
+  streamingSessions: Set<string>;
 }
 
 export function useActivityStream(agents: AgentInfo[]): ActivityState {
   const [streamingKeys, setStreamingKeys] = useState<Set<string>>(() => new Set());
   const [marks, setMarks] = useState<Record<string, SessionMark>>({});
+  const [cardChange, setCardChange] = useState<ActivityState['cardChange']>(null);
   const seededRef = useRef(false);
 
   // Seed unread/seen state via /sessions (the global flat list). One
@@ -127,6 +133,14 @@ export function useActivityStream(agents: AgentInfo[]): ActivityState {
         /* ignore */
       }
     });
+    es.addEventListener('card', (ev) => {
+      try {
+        const d = JSON.parse((ev as MessageEvent).data) as { project: string; id: string };
+        setCardChange((prev) => ({ project: d.project, id: d.id, seq: (prev?.seq ?? 0) + 1 }));
+      } catch {
+        /* ignore */
+      }
+    });
     es.addEventListener('seen', (ev) => {
       try {
         const d = JSON.parse((ev as MessageEvent).data) as {
@@ -187,7 +201,7 @@ export function useActivityStream(agents: AgentInfo[]): ActivityState {
   // would treat the fresh object literal as a dep-change and re-post
   // /seen on every chat:delta — which is idempotent but very chatty.
   return useMemo(
-    () => ({ streamingAgents, unreadAgents, marks, postSeen }),
-    [streamingAgents, unreadAgents, marks, postSeen],
+    () => ({ streamingAgents, unreadAgents, marks, postSeen, cardChange, streamingSessions: streamingKeys }),
+    [streamingAgents, unreadAgents, marks, postSeen, cardChange, streamingKeys],
   );
 }

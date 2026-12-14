@@ -142,6 +142,61 @@ export interface ProjectInfo {
   expires?: string | null;
   workdir?: string;
   cardDefaults?: CardDefaultsInfo;
+  /** `HC` in card ids like HC-12; set with the first card. */
+  cardPrefix?: string;
+}
+
+/** Board columns, fixed internal keys (src/projects/cards/types.ts). */
+export type CardColumn = 'ideas' | 'ready' | 'in_progress' | 'review' | 'done';
+export type CardExecutionInfo = Omit<CardDefaultsInfo, 'instructions'>;
+
+/** A card as GET /projects/:slug/cards hands it out. */
+export interface CardInfo {
+  id: string;
+  title: string;
+  column: CardColumn;
+  order: number;
+  created: string;
+  updated: string;
+  createdBy: string;
+  execution?: CardExecutionInfo;
+  instructions?: string;
+  doneWhen?: string;
+  archived: boolean;
+  archivedAt?: string;
+  round: number;
+  run?: { agent: string; session: string; startedAt: string; startedFrom?: { agent: string; session: string } };
+  description: string;
+  /** A turn runs in the card's session right now. */
+  running: boolean;
+  /** The card was edited after this round started. */
+  changedSinceStart: boolean;
+}
+
+/** One line of a card's history. */
+export type CardEventInfo = { ts: string; by: string; round: number } & (
+  | { type: 'created'; column: CardColumn }
+  | { type: 'moved'; from: CardColumn; to: CardColumn }
+  | { type: 'edited'; fields: string[] }
+  | { type: 'started'; agent: string; session: string; execution: CardExecutionInfo; instructions: { project?: string; card?: string }; doneWhen?: string; freshSession: boolean }
+  | { type: 'start_failed'; error: string }
+  | { type: 'turn_error'; error: string }
+  | { type: 'plan'; items: Array<{ text: string; done?: boolean }> }
+  | { type: 'note'; text: string }
+  | { type: 'submitted'; summary: string; evidence?: string; doneWhenMet?: string }
+  | { type: 'sent_back'; notes: string }
+  | { type: 'done' }
+  | { type: 'archived' }
+  | { type: 'unarchived' }
+);
+
+/** Card fields the person edits (PATCH) or sets on a new card (POST). */
+export interface CardEditBody {
+  title?: string;
+  description?: string;
+  execution?: CardExecutionInfo | null;
+  instructions?: string | null;
+  doneWhen?: string | null;
 }
 
 /** One change for PATCH /projects/:slug (the same ops as project_update). */
@@ -154,6 +209,7 @@ export type ProjectOp =
   | { op: 'move_path'; ref: string; index: number }
   | { op: 'set_tags'; tags: string[] }
   | { op: 'set_card_defaults'; defaults: CardDefaultsInfo | null }
+  | { op: 'set_card_prefix'; prefix: string }
   | { op: 'archive'; reason?: string }
   | { op: 'unarchive' };
 
@@ -292,6 +348,17 @@ async function sendProjectJson(method: string, path: string, body: unknown): Pro
   if (!res.ok || !data.project) throw new Error(data.error ?? `${method} ${path} ${res.status}`);
   return { project: data.project };
 }
+
+/** A card route; a refusal throws the server's message. */
+async function cardJson<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, { method, ...(body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new Error(data.error ?? `${method} ${path} ${res.status}`);
+  return data;
+}
+
+const cardsPath = (slug: string, id?: string, action?: string): string =>
+  `/projects/${encodeURIComponent(slug)}/cards${id ? `/${encodeURIComponent(id)}` : ''}${action ? `/${action}` : ''}`;
 
 async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
@@ -1453,6 +1520,20 @@ export const api = {
    *  bad path, slug taken, unknown agent …). */
   createProject: (body: ProjectCreateBody) =>
     sendProjectJson('POST', '/projects', body).then((r) => r.project),
+
+  /** The board of a project: its card prefix and cards. */
+  projectCards: (slug: string, includeArchived = false) =>
+    cardJson<{ prefix: string | null; cards: CardInfo[] }>('GET', `${cardsPath(slug)}${includeArchived ? '?includeArchived=true' : ''}`),
+  card: (slug: string, id: string) => cardJson<{ card: CardInfo; history: CardEventInfo[] }>('GET', cardsPath(slug, id)),
+  createCard: (slug: string, body: CardEditBody & { title: string; column?: CardColumn }) =>
+    cardJson<{ card: CardInfo }>('POST', cardsPath(slug), body).then((r) => r.card),
+  patchCard: (slug: string, id: string, body: CardEditBody) => cardJson<{ card: CardInfo }>('PATCH', cardsPath(slug, id), body).then((r) => r.card),
+  moveCard: (slug: string, id: string, column: CardColumn, index?: number) =>
+    cardJson<{ card: CardInfo }>('POST', cardsPath(slug, id, 'move'), { column, ...(index !== undefined ? { index } : {}) }).then((r) => r.card),
+  sendBackCard: (slug: string, id: string, notes: string) => cardJson<{ card: CardInfo }>('POST', cardsPath(slug, id, 'send-back'), { notes }).then((r) => r.card),
+  noteCard: (slug: string, id: string, text: string) => cardJson<{ card: CardInfo }>('POST', cardsPath(slug, id, 'note'), { text }).then((r) => r.card),
+  archiveCard: (slug: string, id: string, archived: boolean) =>
+    cardJson<{ card: CardInfo }>('POST', cardsPath(slug, id, archived ? 'archive' : 'unarchive')).then((r) => r.card),
 
   /** Apply changes to a project, all or nothing. */
   patchProject: (slug: string, ops: ProjectOp[]) =>

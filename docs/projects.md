@@ -16,6 +16,9 @@ every turn, so you do not have to say "look here" again.
 - **The agent keeps the files, or you do.** You describe the project in
   the chat and the agent creates and updates the file with its project
   tools, or you edit it in the Projects window of the web client.
+- **A board per project.** Cards on it are tasks an agent works on to
+  your specification, by itself, through coding agents in tmux or
+  through a builder, and hands in for your review.
 - **Nothing moves.** A project only points. Your files stay where they
   are, and the agent opens them with its normal tools.
 
@@ -183,6 +186,76 @@ Every field is optional. A write is refused when the agent or builder
 does not exist, the builder is not of kind `builder`, the model is not
 configured or the tool is not a coding agent somora knows.
 
+## The board
+
+Every project has a board with five columns:
+
+| Column | Meaning |
+|---|---|
+| **Ideas** | Collected, not decided. Cards an agent creates land here. |
+| **Ready** | Decided. Waits until its agent is told to start it. |
+| **In progress** | Started: its agent works on it in a session of its own. |
+| **Review** | Handed in by the agent. Waits for you. |
+| **Done** | Accepted by you. Only you put a card here. |
+
+### A card
+
+A card is named by the project's prefix and a number, for example
+`HC-12` for the twelfth card of *Home cinema*. The prefix is suggested
+from the name when the first card is made (`HC`), can be set before
+that in the Projects window or with `set_card_prefix`, and is fixed
+from then on. Two projects cannot share a prefix.
+
+| Field | Meaning |
+|---|---|
+| Title, description | The task. The description is Markdown. |
+| Execution | Agent, model, mode (`self`, `tmux`, `builder`), coding agent and its model, builder. Empty fields take the project's [card defaults](#card-defaults). |
+| Working instructions | Free text, for example "as many tmux sessions with DeepSeek as you like, all on xhigh; for debugging you may use Codex with Astra". It takes precedence over the execution fields. The project's own instructions come first. |
+| Done when | When the card counts as done. |
+
+### Working a card
+
+1. **Start.** Tell an agent in a chat: "do HC-12". It calls
+   `card_start`. The card moves to *In progress*, and the card's agent
+   gets a session of its own, `card-hc-12`. The project is pinned there,
+   so its working folder applies, and the card's model is set. The chat
+   you spoke in only hears "started". Moving a card to *Ready* does not
+   start it.
+2. **Work.** The card's agent gets the order: title, execution, working
+   instructions, done-when and description. It sets a plan with
+   `card_plan`, reports with `card_note` and ends with `card_submit`:
+   a summary, the evidence (commits, changed files, test results) and
+   what of "done when" is met.
+3. **Review.** The card moves to *Review*, and the chat that started it
+   is told. Open the card: **Mark done**, or **Send back with notes**.
+4. **Next round.** A card sent back goes to *Ready* with your notes.
+   Start it again: round 2 continues in the same card session, with
+   your notes at the top of the order. If the card's agent changed in
+   between, the new agent gets a session of its own and the card's
+   history; an agent that comes back gets what the others did since.
+   If a turn fails, the card shows why.
+
+### What the server enforces
+
+- An agent creates cards in *Ideas* only.
+- An agent moves a card only to *In progress*, by starting it, and to
+  *Review*, by handing it in. *Ready*, *Done* and sending back are
+  yours.
+- Nobody drags a card into *In progress*: it gets there by being
+  started, with its session.
+- Only the card's own agent can plan and hand it in.
+- A card is started once: a second start answers `409`, and so does a
+  new start while a turn of its previous round still runs.
+- A started card keeps what it was started with. Edit it while it runs
+  and the card shows "changed since start"; add a note to tell the
+  agent, which sends it into the card session. The next round uses the
+  new version.
+- A card in progress cannot be archived. Cards are archived, never
+  deleted.
+
+Every change goes into the card's history, which only grows. The card
+view shows it by round.
+
 ## Pinning a project
 
 A session has at most one pinned project. The pin is stored in the
@@ -268,6 +341,7 @@ none:
 | `move_path` | `ref`, `index` | Moves a pointer to position `index`, `0` being the first. |
 | `set_tags` | `tags` | Replaces all tags. |
 | `set_card_defaults` | `defaults` | Replaces the [card defaults](#card-defaults). `null` clears them. |
+| `set_card_prefix` | `prefix` | Sets the prefix of the card ids. Refused once the project has cards, or when another project has it. |
 | `archive` | `reason` (optional) | Archives the project. |
 | `unarchive` | none | Restores it. |
 
@@ -312,7 +386,8 @@ session to your work. To delete one, remove the file yourself:
 | Switcher | Projects grouped by entity, a search box, and **Unlink** for the pinned one. |
 | `/projekt`, `/project` in the slash popup | Suggests `unlink` first, then the projects. |
 | Project column in the Sessions window | The pinned project per session, in its color. |
-| **Projects** window (desktop tile and start menu) | Every project, filtered by entity and text, archived ones on request. Edit name, entity, description, working folder, color, tags, pointers (add, label, reorder, remove) and card defaults; **New project**; **Archive** and **Restore**; the sessions the project is pinned to, each with **open**. |
+| **Projects** window (desktop tile and start menu) | Every project, filtered by entity and text, archived ones on request. **Overview**: edit name, entity, description, working folder, color, tags, pointers (add, label, reorder, remove), card prefix and card defaults; **New project**; **Archive** and **Restore**; the sessions the project is pinned to, each with **open**. **Board**: the five columns; drag cards between them, **+** in *Ideas* and *Ready* for a new card, a filter for *Review* and per agent. |
+| Card view (click a card) | Title, execution, working instructions in a frame of their own, done-when, description; **Mark done** and **Send back with notes** in *Review*, **Move to Ready** in *Ideas*, **Open session** once started, **Archive**; notes and the history by round. The board follows changes live. |
 
 The chip updates right away on every client when a pin is set or cleared
 by a command, the switcher or a route. A pin the agent sets with
@@ -332,7 +407,8 @@ project controls.
 - **No rename.** The slug is fixed, because sessions refer to it.
 - **No Drive client.** A Drive link is a plain `url` pointer. The agent
   needs a skill or the browser to open it.
-- **No color picker.** Ask the agent to set `color`, or edit the file.
+- **No parallel cards in one repository.** A card works in the
+  project's working folder; there are no per-card git worktrees.
 
 ## Settings
 
@@ -370,11 +446,19 @@ In scripts and tool errors the list is named `config.projects.entities`.
 | `paths` | no | list of `{ref, label?}` | The pointers. Default `[]`. |
 | `workdir` | no | string | Working directory, absolute or `~/...`. |
 | `cardDefaults` | no | object | See [Card defaults](#card-defaults). |
+| `cardPrefix` | no | string | The `HC` in card ids like `HC-12`. |
+
+Cards live next to the projects, two files each:
+
+```
+~/.somora/projects/cards/<slug>/HC-12.md      the card: fields + description
+~/.somora/projects/cards/<slug>/HC-12.jsonl   its history, append-only
+```
 
 ## Tools
 
-All six belong to the `projects` toolset and exist only while the
-feature is enabled.
+The project tools belong to the `projects` toolset, the card tools to
+`cards`. All exist only while the feature is enabled.
 
 | Tool | Parameters | What it does |
 |---|---|---|
@@ -384,6 +468,16 @@ feature is enabled.
 | `project_create` | `slug`, `name`, `entity`, optional `description`, `color`, `tags`, `expires`, `paths`, `workdir` | Creates the file. Refused when the slug exists or the entity is unknown. |
 | `project_update` | `slug`, `ops` | Applies the operations above. |
 | `project_focus` | `slug` or `null` | Pins a project to the current session, or clears the pin. |
+| `card_list` | `project`, optional `column`, `agent` | The cards of a board. |
+| `card_get` | `card` | One card with its history. |
+| `card_create` | `project`, `title`, optional `description`, `execution`, `instructions`, `doneWhen` | A new card, always in *Ideas*. |
+| `card_start` | `card` | Starts the card in its own session. For when you ask for it. |
+| `card_plan` | `card`, `items` | The card agent's plan; replaces the previous one. |
+| `card_note` | `card`, `text` | A note in the card's history. |
+| `card_submit` | `card`, `summary`, optional `evidence`, `doneWhenMet` | Hands the card in: it moves to *Review*. |
+
+A builder gets `card_get`, `card_plan`, `card_note` and `card_submit`
+in its short list, so it can be a card's own agent.
 
 ## Routes
 
@@ -399,11 +493,22 @@ feature is enabled.
 | `GET` | `/agents/:agent/sessions/:session/project` | The session's pin with the full project. |
 | `POST` | `/agents/:agent/sessions/:session/project` | Sets the pin: `{"slug": "<slug>"}`. `null` clears it. |
 | `DELETE` | `/agents/:agent/sessions/:session/project` | Clears the pin. |
+| `GET` | `/projects/:slug/cards` | The board: `{prefix, cards}`. `includeArchived=true` adds archived cards. |
+| `POST` | `/projects/:slug/cards` | A new card. |
+| `GET`, `PATCH` | `/projects/:slug/cards/:id` | One card with its history; changes its fields. |
+| `POST` | `/projects/:slug/cards/:id/move` | Moves it to a column and position. |
+| `POST` | `/projects/:slug/cards/:id/send-back` | Back from *Review* to *Ready* with notes. |
+| `POST` | `/projects/:slug/cards/:id/note` | A note. |
+| `POST` | `/projects/:slug/cards/:id/archive`, `…/unarchive` | Archives or restores it. |
+| `POST` | `/projects/:slug/cards/:id/start`, `…/plan`, `…/submit` | What the card tools call. |
+| `GET` | `/cards/:id` | A card by its id alone. |
 
 All routes except `/projects/feature` answer `503` while the feature is
 off. A client asks `/projects/feature` once at start to decide whether
 to show anything. Setting or clearing a pin over a route sends a
-`project` event on the session's stream.
+`project` event on the session's stream; a card change sends a `card`
+event on `/activity/stream`. The [API guide](api.md#projects) has the
+bodies.
 
 ## Troubleshooting
 

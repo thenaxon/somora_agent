@@ -925,7 +925,7 @@ Every entry has the same fields:
 | Field | Meaning |
 |---|---|
 | `id` | The work id: a `turnId`, a `call_id`, a `task_id` (also an A2A task's), the consult id of a question from a call, or a video job id. |
-| `kind` | Where it came from: `human`, `agent`, `subagent`, `sentinel`, `tmux`, `browser`, `voice`, `peer` or `wake`. A `wake` also has `about` (`a2a`, `subagent`, `job` or `system`). |
+| `kind` | Where it came from: `human`, `agent`, `subagent`, `sentinel`, `tmux`, `browser`, `voice`, `peer`, `card` or `wake`. A `wake` also has `about` (`a2a`, `subagent`, `job` or `system`). |
 | `state` | `queued`, `running`, `done`, `failed`, `cancelled` or `dequeued`. |
 | `preview` | The first 160 characters of the text, line breaks folded to spaces. |
 | `target` | The `{agent, session}` the turn runs on. |
@@ -1061,7 +1061,7 @@ HTTPS the connection is also pinged (`sse.h2PingIntervalMs`,
 | `from_agent`, `from_session`, `agent_ask_call_id` | Older fields, derived from an `agent` origin. |
 | `attachments` | Stored row only. `{hash, name, mime, size}` of the files sent with the message. |
 | `attachment_descriptions` | Stored row only. The vision worker's description of each attachment the model could not see, one string per file. |
-| `from_system` | Older field, derived from the origin: `sentinel`, `tmux`, `browser`, `voice`, `peer`, or for a wake its `about` (`a2a`, `subagent`, `job`, `system`). The shipped clients draw these as a divider, not as a bubble. |
+| `from_system` | Older field, derived from the origin: `sentinel`, `tmux`, `browser`, `voice`, `peer`, `card`, or for a wake its `about` (`a2a`, `subagent`, `job`, `system`). The shipped clients draw these as a divider, not as a bubble. |
 
 `origin` is one of:
 
@@ -1075,7 +1075,8 @@ origin?:
   | { kind: 'browser';  viewId: string; cause: 'handoff' | 'activity'; handoffId?: string }
   | { kind: 'voice';    callId?: string; consultId: string }
   | { kind: 'wake';     about: 'a2a' | 'subagent' | 'job' | 'system'; ref: string; depth?: number; cause?: string }
-  | { kind: 'peer';     peer: string; contextId: string; taskId: string };
+  | { kind: 'peer';     peer: string; contextId: string; taskId: string }
+  | { kind: 'card';     project: string; cardId: string; round: number };
 ```
 
 | `kind` | The turn was started by |
@@ -1086,7 +1087,8 @@ origin?:
 | `sentinel`, `tmux`, `browser`, `voice` | A trigger, a coding agent in tmux that finished or stopped at a dialog, a browser window handed back, a question from a voice call. |
 | `wake` | Something the agent started earlier has finished: a late answer (`about: "a2a"`, `ref` is the call id), a sub-agent (`subagent`, task id) or a video (`job`, job id). |
 | `peer` | A task from another agent system over A2A ([A2A](a2a.md#taking-work-in)). |
-| `wake` with `about: "system"` | somora itself speaks. `cause` names the occasion. Today that is `restart`, and the text begins `[system: restart]`. |
+| `card` | A started card of a project board: the order to work it ([Projects](projects.md#working-a-card)). |
+| `wake` with `about: "system"` | somora itself speaks. `cause` names the occasion: `restart` (the text begins `[system: restart]`), `open items` for a builder, or `card` when a card this chat started was handed in. |
 
 Stored rows from old sessions may have no `origin`. Read the `from_*`
 fields then.
@@ -1141,6 +1143,7 @@ curl -H "Authorization: Bearer $KEY" -N $BASE/activity/stream
 | `streaming` | A turn starts or ends on any session. Right after `status`, one `start` for every session already working. | `{agent, session, phase: "start"\|"end"}` |
 | `turn` | Something a person should read arrived in a session | `{agent, session, unreadAt}` |
 | `seen` | A client marked a session as seen | `{agent, session, seenAt}` |
+| `card` | A card of a project board changed | `{project, id}` |
 
 A `turn` event is sent for a finished reply (`chat` with
 `state: "final"`) and for a `user_message` that carries `from_agent` or
@@ -2536,11 +2539,138 @@ if one fails, nothing is written.
 | `set_entity` | `entity` | Moves the project to another entity from `GET /projects/entities`. |
 | `set_tags` | `tags` | Replaces all tags. |
 | `set_card_defaults` | `defaults` (object or `null`) | Replaces the card defaults; empty fields are dropped, `null` clears them. Checked as in `POST /projects`. |
+| `set_card_prefix` | `prefix` | The prefix of the card ids, upper-cased: a letter, then up to five letters or digits. `400` once the project has cards or when another project has it. |
 | `archive` | `reason?` | Hides the project. |
 | `unarchive` | none | Brings it back. |
 
 Returns `{project}`. `400` for a bad operation (the error names it),
 `404` for an unknown project. The slug cannot be changed.
+
+### Cards
+
+A project's board ([Projects → The board](projects.md#the-board)).
+Every card route answers `503` while projects are off, `404` for an
+unknown project or card, `400` for a malformed body, and `409` when the
+card is not in a column the action allows. The error says why.
+
+A card as the routes return it:
+
+```json
+{ "id": "HC-12", "title": "Login page", "column": "in_progress", "order": 0,
+  "created": "2026-12-14T14:02:00Z", "updated": "2026-12-14T14:20:00Z",
+  "createdBy": "human",
+  "execution": { "agent": "ada", "mode": "tmux", "tool": "opencode",
+                 "toolModel": "deepseek/deepseek-v4-flash" },
+  "instructions": "All tmux sessions on xhigh.",
+  "doneWhen": "Tests green.",
+  "description": "The login form from the mockup.",
+  "archived": false, "round": 1,
+  "run": { "agent": "ada", "session": "20261214-141500_card-hc-12",
+           "startedAt": "2026-12-14T14:15:00Z",
+           "startedFrom": { "agent": "ada", "session": "main" },
+           "specHash": "4f1c…" },
+  "running": true, "changedSinceStart": false }
+```
+
+| Field | Meaning |
+|---|---|
+| `column` | `ideas`, `ready`, `in_progress`, `review` or `done`. |
+| `createdBy` | `human`, or the agent that created it. |
+| `execution` | The card's own fields; missing ones come from the project's `cardDefaults` at start. |
+| `round` | `0` before the first start, then one more per start. |
+| `run` | Set by the start: the agent, its card session, and the chat that started it. |
+| `running` | A turn runs in the card session right now. |
+| `changedSinceStart` | The card was edited after this round started. |
+
+#### `GET /projects/:slug/cards`
+
+`{prefix, cards}`, sorted by column order. `prefix` is `null` before the
+first card. `includeArchived=true` adds archived cards.
+
+#### `POST /projects/:slug/cards`
+
+| Body field | Required | Meaning |
+|---|---|---|
+| `title` | yes | |
+| `description`, `instructions`, `doneWhen` | no | Text. |
+| `column` | no | `ideas` (default) or `ready`. |
+| `execution` | no | `{agent?, model?, mode?, tool?, toolModel?, builder?}`, checked like card defaults. |
+| `by` | no | `{agent, session?}` when an agent creates it: the card then goes to `ideas` whatever `column` says. |
+
+`201 {card}`. The first card of a project sets its prefix.
+
+#### `GET /projects/:slug/cards/:id`
+
+`{card, history}`. `history` is the card's events in order, each with
+`ts`, `by` (`human`, an agent, or `somora`), `round` and `type`:
+
+| `type` | Further fields |
+|---|---|
+| `created` | `column` |
+| `moved` | `from`, `to` |
+| `edited` | `fields` |
+| `started` | `agent`, `session`, `execution`, `instructions` (`{project?, card?}`), `doneWhen?`, `freshSession` |
+| `start_failed` | `error`: the turn did not start |
+| `turn_error` | `error`: the turn ran and ended with an engine error |
+| `plan` | `items` (`[{text, done?}]`) |
+| `note` | `text` |
+| `submitted` | `summary`, `evidence?`, `doneWhenMet?` |
+| `sent_back` | `notes` |
+| `done`, `archived`, `unarchived` | none |
+
+#### `PATCH /projects/:slug/cards/:id`
+
+Changes `title`, `description`, `execution` (`null` clears it),
+`instructions` or `doneWhen` (`null` or `""` clears). Returns `{card}`.
+A running round keeps what it started with.
+
+#### `POST /projects/:slug/cards/:id/move`
+
+`{column, index?}`: moves the card to that column, at `index` among its
+cards (default: the end). `409` for `in_progress`: a card gets there
+only by being started.
+
+#### `POST /projects/:slug/cards/:id/send-back`
+
+`{notes}`, required. From `review` back to `ready`; the notes go into
+the history and into the order of the next round.
+
+#### `POST /projects/:slug/cards/:id/note`
+
+`{text, by?}`. Without `by` the note is yours, and on a card in
+progress it is also sent into the card session as a message to its
+agent (a `wake` with `about: "system"`, `cause: "card"`).
+
+#### `POST /projects/:slug/cards/:id/archive`, `…/unarchive`
+
+No body. `409` while the card is in progress.
+
+#### `POST /projects/:slug/cards/:id/start`
+
+`{by?: {agent, session}}`, `by` being the chat that asked for it. From
+`ideas` or `ready`: the card moves to `in_progress`, its agent gets a
+card session (or continues in its own from an earlier round) with the
+project pinned and the card's model set, and a turn starts there with
+`origin: {kind: "card", project, cardId, round}`.
+
+Returns `202 {card, agent, session, round, freshSession}`. `409` when
+the card is already started, in review or done, or when a turn of its
+previous round still runs in that round's session; `400` when no agent is
+set on the card or the project, or the agent, model or builder does not
+exist.
+
+#### `POST /projects/:slug/cards/:id/plan`, `…/submit`
+
+`plan`: `{by: {agent, session?}, items: [{text, done?}]}`. `submit`:
+`{by, summary, evidence?, doneWhenMet?}`; the card moves to `review`,
+and the chat that started it gets a `wake` with `about: "system"` and
+`cause: "card"`. Both only while the card is in progress, only for its
+agent, and only from the running round's session when `by.session` is
+given (`403` otherwise).
+
+#### `GET /cards/:id`
+
+`{project, card, history}` for an id alone, found by its prefix.
 
 ### `GET /agents/:agent/sessions/:session/project`
 

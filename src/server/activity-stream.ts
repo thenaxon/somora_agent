@@ -43,7 +43,9 @@ import type { SseEvent } from '../types/events.ts';
 export type ActivityEvent =
   | { event: 'streaming'; data: { agent: string; session: string; phase: 'start' | 'end' } }
   | { event: 'turn'; data: { agent: string; session: string; unreadAt: string } }
-  | { event: 'seen'; data: { agent: string; session: string; seenAt: string } };
+  | { event: 'seen'; data: { agent: string; session: string; seenAt: string } }
+  /** A card of a project board changed: boards showing it refetch. */
+  | { event: 'card'; data: { project: string; id: string } };
 
 type Subscriber = (e: ActivityEvent) => Promise<void> | void;
 
@@ -83,6 +85,11 @@ async function broadcast(event: ActivityEvent): Promise<void> {
       }
     }),
   );
+}
+
+/** Tell every client that a card changed (src/projects/cards/service.ts). */
+export function publishCardChange(project: string, id: string): void {
+  void broadcast({ event: 'card', data: { project, id } });
 }
 
 /** Decide whether a per-session SSE event should bump unread state.

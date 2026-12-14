@@ -21,6 +21,11 @@ import { PROJECT_SLUG_RE, ProjectFrontmatterSchema, type ProjectFrontmatter } fr
 const SOMORA_HOME = process.env.SOMORA_HOME ?? join(homedir(), '.somora');
 const PROJECTS_DIR = join(SOMORA_HOME, 'projects');
 
+/** ~/.somora/projects — the cards live below it in cards/<slug>/. */
+export function projectsDir(): string {
+  return PROJECTS_DIR;
+}
+
 function projectPath(slug: string): string {
   if (!PROJECT_SLUG_RE.test(slug)) {
     throw new Error(`invalid project slug '${slug}' — must match ${PROJECT_SLUG_RE.source}`);

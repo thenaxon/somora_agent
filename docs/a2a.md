@@ -407,7 +407,7 @@ curl https://<host>.<tailnet>.ts.net:18737/a2a/agents/<agent>/.well-known/agent-
 | `a2a.replyTimeoutSeconds` | `300` | How long a waiting request waits for the answer before it returns the task as still working. |
 | `a2a.maxMessageChars` | `64000` | Longest task text. |
 | `a2a.archiveAfterDays` | `7` | A conversation with a peer is archived after this many days without activity. `0` keeps them. |
-| `a2a.tools.deny` | `agent_ask`, `agent_ask_result`, `agent_ask_cancel`, `spawn_subagent`, `spawn_subagents`, `builder_dispatch`, `builder_review`, `session_model`, `sentinel` | Tools a task from outside may not use, as in `subagents.tools.deny`. |
+| `a2a.tools.deny` | `agent_ask`, `agent_ask_result`, `agent_ask_cancel`, `spawn_subagent`, `spawn_subagents`, `builder_dispatch`, `builder_review`, `session_model`, `sentinel`, `card_start` | Tools a task from outside may not use, as in `subagents.tools.deny`. |
 
 The address of an agent is `<publicUrl>/a2a/agents/<agent>`. somora
 needs no extra port: the A2A endpoint is part of its server, reachable
@@ -490,8 +490,8 @@ curl -X POST https://<host>.<tailnet>.ts.net:18737/a2a/agents/<agent> \
    as sent.
 3. The turn runs like any other, with the tools of the agent minus
    `a2a.tools.deny`. By default it cannot ask colleagues, start
-   sub-agents, hand a builder an order, switch another session's model
-   or set Sentinel triggers, so a task from outside never sets off more
+   sub-agents, hand a builder an order, switch another session's model,
+   set Sentinel triggers or start board cards, so a task from outside never sets off more
    agent work or leaves schedules behind, and two systems cannot bounce
    work between them.
 4. The answer goes back: word by word to a client that streams, or in

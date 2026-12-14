@@ -60,6 +60,11 @@ export const CardDefaultsSchema = z.object({
 });
 export type CardDefaults = z.infer<typeof CardDefaultsSchema>;
 
+/** A project's card prefix: the `HC` in card `HC-12`. Upper-case, a
+ *  letter first, short enough to say aloud. Fixed once the first card
+ *  exists, because cards are named by it. */
+export const CARD_PREFIX_RE = /^[A-Z][A-Z0-9]{0,5}$/;
+
 /** Frontmatter shape persisted in the project .md file. */
 export const ProjectFrontmatterSchema = z.object({
   /** Slug = filename without extension. Mirrored in the frontmatter for
@@ -98,5 +103,8 @@ export const ProjectFrontmatterSchema = z.object({
   workdir: z.string().min(1).optional(),
   /** Defaults for the cards of this project's board. */
   cardDefaults: CardDefaultsSchema.optional(),
+  /** Prefix of this project's card ids (`HC` → `HC-12`). Suggested from
+   *  the name when the first card is created. */
+  cardPrefix: z.string().regex(CARD_PREFIX_RE).optional(),
 });
 export type ProjectFrontmatter = z.infer<typeof ProjectFrontmatterSchema>;

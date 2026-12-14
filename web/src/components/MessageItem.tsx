@@ -41,6 +41,7 @@ import {
   Volume2,
   PhoneCall,
   ArrowLeftRight,
+  SquareKanban,
   Clapperboard,
   Cog,
   type LucideIcon,
@@ -437,6 +438,7 @@ const ORIGIN_ICONS: Record<OriginRowKind, LucideIcon> = {
   system: Cog,
   voice: PhoneCall,
   peer: ArrowLeftRight,
+  card: SquareKanban,
 };
 
 function OriginDivider({ pres, ts }: { pres: OriginPresentation; ts: number }) {

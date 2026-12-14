@@ -215,7 +215,7 @@ export interface PendingQueuedTurn {
 // word. `job` = a finished video render (videogen wake). The
 // structured `origin` (src/types/turn-origin.ts) carries the same
 // information plus ids; old turns only have this word.
-export type FromSystemKind = 'sentinel' | 'tmux' | 'subagent' | 'browser' | 'voice' | 'a2a' | 'job' | 'system' | 'peer';
+export type FromSystemKind = 'sentinel' | 'tmux' | 'subagent' | 'browser' | 'voice' | 'a2a' | 'job' | 'system' | 'peer' | 'card';
 
 // One entry of GET /agents/:agent/sessions/:session/work — a preview of
 // a turn the session runs, waits for, is about to receive, or started
@@ -481,5 +481,5 @@ export type StreamEvent =
       kind: 'project';
       from: string | null;
       to: string | null;
-      via: 'tool' | 'slash_command';
+      via: 'tool' | 'slash_command' | 'card';
     };

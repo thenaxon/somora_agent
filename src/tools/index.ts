@@ -16,6 +16,7 @@ import { tmuxTools } from './tmux/index.ts';
 import { skillTools } from './skill/index.ts';
 import { wikiTools } from './wiki/index.ts';
 import { projectTools } from './projects/index.ts';
+import { cardTools } from './cards/tools.ts';
 import { sentinelTools } from './sentinel/index.ts';
 import { imageTools } from './image/index.ts';
 import { decisionTools } from './decision/tools.ts';
@@ -44,6 +45,7 @@ export { tmuxTools } from './tmux/index.ts';
 export { skillTools } from './skill/index.ts';
 export { wikiTools } from './wiki/index.ts';
 export { projectTools } from './projects/index.ts';
+export { cardTools } from './cards/tools.ts';
 export { sentinelTools } from './sentinel/index.ts';
 export { imageTools } from './image/index.ts';
 export { videoTools } from './video/index.ts';
@@ -85,6 +87,8 @@ export function registerAllTools(registry: ToolRegistry): void {
   // out of the model-facing list. So we always register; only the
   // visibility flips based on config. Same pattern as wikiTools.
   registry.registerMany(projectTools());
+  // Board cards: same gate as the project tools (projects.enabled).
+  registry.registerMany(cardTools());
   registry.registerMany(sentinelTools());
   // Same self-gating pattern: registered unconditionally, hidden by
   // their `available` probe unless imageGen is enabled AND has a

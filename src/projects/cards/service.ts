@@ -1,0 +1,671 @@
+// What can happen to a card, and who may do it (private design: projects
+// board, §4). The rules the server enforces:
+//
+//   - An agent creates cards in Ideas only.
+//   - An agent moves a card only to In progress (by starting it) and to
+//     Review (by handing it in). Ready, Done and "send back" are the
+//     person's, through the routes the clients use.
+//   - Nobody drags a card into In progress: that column means "started",
+//     and only a start puts a card there, with its session.
+//
+// Writes run under the project's cards lock (store.ts), so two starts of
+// the same card cannot both win: the second sees In progress and gets 409.
+//
+// Starting a turn and telling the clients live are the server's; it
+// wires them in with configureCardRuntime. The tests wire fakes.
+
+import { createHash } from 'node:crypto';
+import type { Config } from '../../config/types.ts';
+import { resolveAnyRef } from '../../config/types.ts';
+import { loadPersona } from '../../persona/loader.ts';
+import { logger } from '../../server/logger.ts';
+import { createSession, findLiveSessionsBySlug, isSessionArchived, resolveSessionId, sessionMetaStore } from '../../storage/sessions.ts';
+import type { TurnOrigin } from '../../types/turn-origin.ts';
+import { focusProject } from '../focus.ts';
+import { validateCardDefaults } from '../ops.ts';
+import { listProjects, readProject, writeProject } from '../store.ts';
+import { CARD_PREFIX_RE, type ProjectFrontmatter } from '../types.ts';
+import { appendCardEvent, listCardIds, listCards, readCard, readCardHistory, withCardsLock, writeCard } from './store.ts';
+import {
+  CARD_ID_RE,
+  type Card,
+  type CardActor,
+  type CardColumn,
+  type CardEvent,
+  type CardExecution,
+} from './types.ts';
+
+export class CardError extends Error {
+  constructor(
+    message: string,
+    readonly status: 400 | 403 | 404 | 409,
+  ) {
+    super(message);
+  }
+}
+
+export interface CardRuntime {
+  /** Start the card's turn in its session. Fire and forget: resolves
+   *  once the turn is dispatched, not when it ends. */
+  dispatchCardTurn(args: {
+    agent: string;
+    session: string;
+    text: string;
+    origin: TurnOrigin;
+    /** The turn could not run, or ended with an engine error. */
+    onFailed: (error: string, phase: 'start' | 'turn') => void;
+  }): Promise<void>;
+  /** Tell a chat session something about a card it started (a wake). */
+  dispatchWake(args: { agent: string; session: string; text: string; ref: string }): Promise<void>;
+  /** A card changed: the clients refresh their board. */
+  changed(project: string, id: string): void;
+  /** Is a turn running (or queued) in this session? */
+  sessionBusy(agent: string, session: string): boolean;
+}
+
+let runtime: CardRuntime = {
+  dispatchCardTurn: async () => {
+    throw new Error('cards: the turn runtime is not configured');
+  },
+  dispatchWake: async () => {},
+  changed: () => {},
+  sessionBusy: () => false,
+};
+
+export function configureCardRuntime(r: Partial<CardRuntime>): void {
+  runtime = { ...runtime, ...r };
+}
+
+const now = (): string => new Date().toISOString();
+
+function actorName(by: CardActor): string {
+  return 'human' in by ? 'human' : by.agent;
+}
+
+function isAgent(by: CardActor): by is { agent: string; session?: string } {
+  return !('human' in by);
+}
+
+// ── prefixes and ids ───────────────────────────────────────────────
+
+const FOLD: Record<string, string> = { ä: 'ae', ö: 'oe', ü: 'ue', ß: 'ss', Ä: 'AE', Ö: 'OE', Ü: 'UE' };
+
+/** `Home cinema` → `HC`, `somora` → `SO`; a taken one gets a digit. */
+export function suggestCardPrefix(name: string, taken: Iterable<string>): string {
+  const used = new Set(taken);
+  const folded = name.replace(/[äöüßÄÖÜ]/g, (ch) => FOLD[ch] ?? ch).normalize('NFKD').replace(/[̀-ͯ]/g, '');
+  const words = folded.split(/[^A-Za-z0-9]+/).filter((w) => /^[A-Za-z]/.test(w));
+  let base = words.length >= 2 ? words.slice(0, 3).map((w) => w[0]).join('') : (words[0] ?? 'P').slice(0, 2);
+  base = base.toUpperCase();
+  if (!CARD_PREFIX_RE.test(base)) base = 'P';
+  if (!used.has(base)) return base;
+  for (let n = 2; n < 1000; n++) {
+    const candidate = `${base.slice(0, 6 - String(n).length)}${n}`;
+    if (!used.has(candidate)) return candidate;
+  }
+  throw new Error('no free card prefix');
+}
+
+async function ensurePrefix(project: ProjectFrontmatter): Promise<string> {
+  if (project.cardPrefix) return project.cardPrefix;
+  const taken = (await listProjects()).map((p) => p.cardPrefix).filter((p): p is string => Boolean(p));
+  const prefix = suggestCardPrefix(project.name, taken);
+  await writeProject({ ...project, cardPrefix: prefix, updated: now() });
+  logger.info({ msg: 'cards.prefix_assigned', project: project.slug, prefix });
+  return prefix;
+}
+
+/** The project a card id belongs to, by its prefix. */
+export async function findCardProject(id: string): Promise<string | null> {
+  const m = CARD_ID_RE.exec(id);
+  if (!m) return null;
+  const hit = (await listProjects()).find((p) => p.cardPrefix === m[1]);
+  return hit?.slug ?? null;
+}
+
+// ── reading ────────────────────────────────────────────────────────
+
+async function projectOrThrow(slug: string): Promise<ProjectFrontmatter> {
+  const p = await readProject(slug);
+  if (!p) throw new CardError(`project '${slug}' does not exist`, 404);
+  return p;
+}
+
+async function cardOrThrow(slug: string, id: string): Promise<Card> {
+  if (!CARD_ID_RE.test(id)) throw new CardError(`invalid card id '${id}' — expected PREFIX-number, e.g. HC-12`, 400);
+  const c = await readCard(slug, id);
+  if (!c) throw new CardError(`card '${id}' does not exist in project '${slug}'`, 404);
+  return c;
+}
+
+export async function getCard(slug: string, id: string): Promise<{ card: Card; history: CardEvent[] }> {
+  await projectOrThrow(slug);
+  const card = await cardOrThrow(slug, id);
+  return { card, history: await readCardHistory(slug, id) };
+}
+
+export async function boardOf(slug: string, opts: { includeArchived?: boolean } = {}): Promise<{ prefix: string | null; cards: Card[] }> {
+  const project = await projectOrThrow(slug);
+  const cards = (await listCards(slug)).filter((c) => opts.includeArchived || !c.archived);
+  cards.sort((a, b) => a.order - b.order || a.created.localeCompare(b.created));
+  return { prefix: project.cardPrefix ?? null, cards };
+}
+
+// ── the specification a start works from ───────────────────────────
+
+export interface CardSpec {
+  execution: CardExecution;
+  instructions: { project?: string; card?: string };
+  doneWhen?: string;
+}
+
+/** The card's own fields, the missing ones from the project's defaults. */
+export function effectiveSpec(project: ProjectFrontmatter, card: Card): CardSpec {
+  const { instructions: projectInstructions, ...defaults } = project.cardDefaults ?? {};
+  const execution: CardExecution = { ...defaults, ...(card.execution ?? {}) };
+  return {
+    execution,
+    instructions: {
+      ...(projectInstructions ? { project: projectInstructions } : {}),
+      ...(card.instructions ? { card: card.instructions } : {}),
+    },
+    ...(card.doneWhen ? { doneWhen: card.doneWhen } : {}),
+  };
+}
+
+export function specHash(card: Card, spec: CardSpec): string {
+  const body = JSON.stringify({ t: card.title, d: card.description, s: spec });
+  return createHash('sha256').update(body).digest('hex').slice(0, 16);
+}
+
+/** Has the specification changed since the running round started? */
+export function changedSinceStart(project: ProjectFrontmatter, card: Card): boolean {
+  if (card.column !== 'in_progress' || !card.run) return false;
+  return specHash(card, effectiveSpec(project, card)) !== card.run.specHash;
+}
+
+// ── writing ────────────────────────────────────────────────────────
+
+async function record(slug: string, card: Card, event: CardEvent): Promise<void> {
+  await appendCardEvent(slug, card.id, event);
+}
+
+function endOrder(cards: Card[], column: CardColumn, except?: string): number {
+  const inCol = cards.filter((c) => c.column === column && c.id !== except && !c.archived);
+  return inCol.length === 0 ? 0 : Math.max(...inCol.map((c) => c.order)) + 1;
+}
+
+async function validateExecution(execution: CardExecution | undefined, config: Config): Promise<void> {
+  const problem = await validateCardDefaults(execution, config);
+  if (problem) throw new CardError(problem.replace(/^card defaults:/, 'card execution:'), 400);
+}
+
+function cleanText(v: string | null | undefined): string | undefined {
+  return typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined;
+}
+
+function cleanExecution(e: Partial<Record<keyof CardExecution, string | null | undefined>> | null | undefined): CardExecution | undefined {
+  if (!e) return undefined;
+  const out: CardExecution = {};
+  for (const key of ['agent', 'model', 'tool', 'toolModel', 'builder'] as const) {
+    const v = cleanText(e[key]);
+    if (v) out[key] = v;
+  }
+  const mode = e.mode;
+  if (mode === 'self' || mode === 'tmux' || mode === 'builder') out.mode = mode;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export interface CardCreateInput {
+  title: string;
+  description?: string;
+  column?: CardColumn;
+  execution?: Partial<Record<keyof CardExecution, string | null>> | null;
+  instructions?: string | null;
+  doneWhen?: string | null;
+}
+
+export async function createCard(slug: string, input: CardCreateInput, by: CardActor, config: Config): Promise<Card> {
+  const title = cleanText(input.title);
+  if (!title) throw new CardError('title is required', 400);
+  const execution = cleanExecution(input.execution);
+  await validateExecution(execution, config);
+  // An agent's idea waits for the person; it never lands in Ready.
+  const column: CardColumn = isAgent(by) ? 'ideas' : (input.column ?? 'ideas');
+  if (column !== 'ideas' && column !== 'ready') throw new CardError(`a new card goes to ideas or ready, not ${column}`, 400);
+  return withCardsLock(slug, async () => {
+    const project = await projectOrThrow(slug);
+    if (project.archived) throw new CardError(`project '${slug}' is archived — restore it before adding cards`, 409);
+    const prefix = await ensurePrefix(project);
+    const existing = await listCards(slug);
+    const numbers = (await listCardIds(slug)).map((id) => Number(CARD_ID_RE.exec(id)?.[2] ?? 0));
+    const id = `${prefix}-${numbers.length === 0 ? 1 : Math.max(...numbers) + 1}`;
+    const ts = now();
+    const instructions = cleanText(input.instructions);
+    const doneWhen = cleanText(input.doneWhen);
+    const card: Card = {
+      id,
+      title,
+      column,
+      order: endOrder(existing, column),
+      created: ts,
+      updated: ts,
+      createdBy: actorName(by),
+      ...(execution ? { execution } : {}),
+      ...(instructions ? { instructions } : {}),
+      ...(doneWhen ? { doneWhen } : {}),
+      archived: false,
+      round: 0,
+      description: (input.description ?? '').trim(),
+    };
+    await writeCard(slug, card);
+    await record(slug, card, { ts, by: actorName(by), round: 0, type: 'created', column });
+    logger.info({ msg: 'cards.created', project: slug, id, column, by: actorName(by) });
+    runtime.changed(slug, id);
+    return card;
+  });
+}
+
+export interface CardEditInput {
+  title?: string;
+  description?: string;
+  execution?: Partial<Record<keyof CardExecution, string | null>> | null;
+  instructions?: string | null;
+  doneWhen?: string | null;
+}
+
+/** The person edits the card. A running round keeps the specification
+ *  it started with; the board shows "changed since start". */
+export async function editCard(slug: string, id: string, patch: CardEditInput, config: Config): Promise<Card> {
+  const execution = patch.execution === undefined ? undefined : cleanExecution(patch.execution);
+  if (patch.execution !== undefined) await validateExecution(execution, config);
+  return withCardsLock(slug, async () => {
+    const card = await cardOrThrow(slug, id);
+    const next: Card = { ...card };
+    const fields: string[] = [];
+    if (patch.title !== undefined) {
+      const t = cleanText(patch.title);
+      if (!t) throw new CardError('title cannot be empty', 400);
+      if (t !== card.title) (next.title = t), fields.push('title');
+    }
+    if (patch.description !== undefined && patch.description.trim() !== card.description) {
+      next.description = patch.description.trim();
+      fields.push('description');
+    }
+    if (patch.execution !== undefined && JSON.stringify(execution ?? null) !== JSON.stringify(card.execution ?? null)) {
+      if (execution) next.execution = execution;
+      else delete next.execution;
+      fields.push('execution');
+    }
+    for (const key of ['instructions', 'doneWhen'] as const) {
+      if (patch[key] === undefined) continue;
+      const v = cleanText(patch[key]);
+      if (v === card[key]) continue;
+      if (v) next[key] = v;
+      else delete next[key];
+      fields.push(key);
+    }
+    if (fields.length === 0) return card;
+    next.updated = now();
+    await writeCard(slug, next);
+    await record(slug, next, { ts: next.updated, by: 'human', round: next.round, type: 'edited', fields });
+    runtime.changed(slug, id);
+    return next;
+  });
+}
+
+/** The person moves a card to a column, at `index` within it (default: the end). */
+export async function moveCard(slug: string, id: string, to: CardColumn, index?: number): Promise<Card> {
+  return withCardsLock(slug, async () => {
+    const card = await cardOrThrow(slug, id);
+    if (card.archived) throw new CardError(`card ${id} is archived — restore it first`, 409);
+    if (to === 'in_progress' && card.column !== 'in_progress') {
+      throw new CardError(`In progress means started: ask the card's agent to start ${id} (card_start), it then moves there with its session`, 409);
+    }
+    const cards = (await listCards(slug)).filter((c) => !c.archived && c.column === to && c.id !== id);
+    cards.sort((a, b) => a.order - b.order);
+    const at = index === undefined ? cards.length : Math.max(0, Math.min(index, cards.length));
+    cards.splice(at, 0, card);
+    const ts = now();
+    // Renumber the column; only the cards whose order changes are written.
+    for (let i = 0; i < cards.length; i++) {
+      const c = cards[i]!;
+      if (c.id === id) continue;
+      if (c.order !== i) await writeCard(slug, { ...c, order: i });
+    }
+    const from = card.column;
+    const next: Card = { ...card, column: to, order: at, updated: ts };
+    await writeCard(slug, next);
+    if (from !== to) {
+      await record(slug, next, to === 'done' ? { ts, by: 'human', round: next.round, type: 'done' } : { ts, by: 'human', round: next.round, type: 'moved', from, to });
+      logger.info({ msg: 'cards.moved', project: slug, id, from, to });
+    }
+    runtime.changed(slug, id);
+    return next;
+  });
+}
+
+/** Review did not pass: the notes go on the card, the card goes back to
+ *  Ready, and the next start is the next round in the same session. */
+export async function sendBack(slug: string, id: string, notes: string): Promise<Card> {
+  const text = cleanText(notes);
+  if (!text) throw new CardError('notes are required: say what has to change', 400);
+  return withCardsLock(slug, async () => {
+    const card = await cardOrThrow(slug, id);
+    if (card.column !== 'review') throw new CardError(`card ${id} is in ${card.column}, not in review`, 409);
+    const ts = now();
+    const next: Card = { ...card, column: 'ready', order: endOrder(await listCards(slug), 'ready', id), updated: ts };
+    await writeCard(slug, next);
+    await record(slug, next, { ts, by: 'human', round: card.round, type: 'sent_back', notes: text });
+    logger.info({ msg: 'cards.sent_back', project: slug, id, round: card.round });
+    runtime.changed(slug, id);
+    return next;
+  });
+}
+
+export async function addNote(slug: string, id: string, text: string, by: CardActor): Promise<Card> {
+  const t = cleanText(text);
+  if (!t) throw new CardError('text is required', 400);
+  const card = await withCardsLock(slug, async () => {
+    const card = await cardOrThrow(slug, id);
+    await record(slug, card, { ts: now(), by: actorName(by), round: card.round, type: 'note', text: t });
+    runtime.changed(slug, id);
+    return card;
+  });
+  // The person's note on a running card is for its agent: it goes into
+  // the card session as a message (queued behind a running turn).
+  if (!isAgent(by) && card.column === 'in_progress' && card.run) {
+    const run = card.run;
+    void runtime
+      .dispatchWake({ agent: run.agent, session: run.session, text: `[card ${id}] A note from the person on your card:\n${t}`, ref: `card-${id}-note-${Date.now()}` })
+      .catch((err: unknown) => logger.warn({ msg: 'cards.note_delivery_failed', project: slug, id, err: (err as Error).message }));
+  }
+  return card;
+}
+
+function requireCardAgent(card: Card, by: CardActor, what: string): void {
+  if (card.column !== 'in_progress' || !card.run) throw new CardError(`card ${card.id} is not in progress (it is in ${card.column}) — ${what} belongs to a started card`, 409);
+  if (!isAgent(by) || by.agent !== card.run.agent) {
+    throw new CardError(`only the card's agent (${card.run.agent}) can ${what} ${card.id}`, 403);
+  }
+  // Bound to the running round's session: a turn of an earlier round
+  // (still running in another session) cannot hand in this one.
+  if (by.session && by.session !== card.run.session) {
+    throw new CardError(`${card.id} round ${card.round} runs in session ${card.run.session}; ${what} it from there`, 403);
+  }
+}
+
+export async function setPlan(slug: string, id: string, items: Array<{ text: string; done?: boolean }>, by: CardActor): Promise<Card> {
+  const clean = items.map((i) => ({ text: i.text.trim(), ...(i.done ? { done: true } : {}) })).filter((i) => i.text !== '');
+  if (clean.length === 0) throw new CardError('the plan needs at least one item', 400);
+  return withCardsLock(slug, async () => {
+    const card = await cardOrThrow(slug, id);
+    requireCardAgent(card, by, 'plan');
+    await record(slug, card, { ts: now(), by: actorName(by), round: card.round, type: 'plan', items: clean });
+    runtime.changed(slug, id);
+    return card;
+  });
+}
+
+export interface SubmitInput {
+  summary: string;
+  evidence?: string;
+  doneWhenMet?: string;
+}
+
+export async function submitCard(slug: string, id: string, input: SubmitInput, by: CardActor): Promise<Card> {
+  const summary = cleanText(input.summary);
+  if (!summary) throw new CardError('summary is required', 400);
+  const result = await withCardsLock(slug, async () => {
+    const card = await cardOrThrow(slug, id);
+    requireCardAgent(card, by, 'submit');
+    const ts = now();
+    const next: Card = { ...card, column: 'review', order: endOrder(await listCards(slug), 'review', id), updated: ts };
+    await writeCard(slug, next);
+    const evidence = cleanText(input.evidence);
+    const doneWhenMet = cleanText(input.doneWhenMet);
+    await record(slug, next, {
+      ts,
+      by: actorName(by),
+      round: card.round,
+      type: 'submitted',
+      summary,
+      ...(evidence ? { evidence } : {}),
+      ...(doneWhenMet ? { doneWhenMet } : {}),
+    });
+    logger.info({ msg: 'cards.submitted', project: slug, id, round: card.round, agent: card.run?.agent });
+    runtime.changed(slug, id);
+    return next;
+  });
+  // The chat that said "do HC-12" hears the outcome — unless the card was
+  // started from its own session (then the agent already knows).
+  const from = result.run?.startedFrom;
+  if (from && !(from.agent === result.run!.agent && from.session === result.run!.session)) {
+    const text = `[card ${id}] "${result.title}" is in Review (round ${result.round}), handed in by ${result.run!.agent}.\nSummary: ${summary}`;
+    void runtime.dispatchWake({ agent: from.agent, session: from.session, text, ref: `card-${id}-r${result.round}` }).catch((err: unknown) => {
+      logger.warn({ msg: 'cards.submit_wake_failed', project: slug, id, to: `${from.agent}/${from.session}`, err: (err as Error).message });
+    });
+  }
+  return result;
+}
+
+export async function setArchived(slug: string, id: string, archived: boolean): Promise<Card> {
+  return withCardsLock(slug, async () => {
+    const card = await cardOrThrow(slug, id);
+    if (card.archived === archived) return card;
+    if (archived && card.column === 'in_progress') throw new CardError(`card ${id} is in progress — move it out of In progress first`, 409);
+    const ts = now();
+    const next: Card = { ...card, archived, updated: ts };
+    if (archived) next.archivedAt = ts;
+    else {
+      delete next.archivedAt;
+      next.order = endOrder(await listCards(slug), card.column, id);
+    }
+    await writeCard(slug, next);
+    await record(slug, next, { ts, by: 'human', round: card.round, type: archived ? 'archived' : 'unarchived' });
+    runtime.changed(slug, id);
+    return next;
+  });
+}
+
+// ── start ──────────────────────────────────────────────────────────
+
+const MODE_TEXT = {
+  self: (_e: CardExecution) => 'Self: you do the work yourself, in this session.',
+  tmux: (e: CardExecution) =>
+    `Via tmux: you orchestrate and the coding work runs in tmux with the tmux tool${e.tool ? `, using the coding agent ${e.tool}` : ''}${e.toolModel ? ` with the model ${e.toolModel}` : ''}. Hand in only when every tmux session you started is idle and none waits for an approval.`,
+  builder: (e: CardExecution) =>
+    `Builder: hand the order to the builder agent ${e.builder ?? '(none named — pick one)'} with builder_dispatch and wait for its report; review its work and hand in the card yourself.`,
+} as const;
+
+function indent(text: string): string {
+  return text
+    .split('\n')
+    .map((l) => `  ${l}`)
+    .join('\n');
+}
+
+/** The order the card's turn carries. */
+export function cardBrief(project: ProjectFrontmatter, card: Card, spec: CardSpec, round: number, opts: { notes?: string; sameSession: boolean }): string {
+  const e = spec.execution;
+  const lines: string[] = [];
+  lines.push(`[card ${card.id} · round ${round}] Work on card ${card.id} of project "${project.name}" (${project.slug}).`);
+  lines.push('', `Title: ${card.title}`);
+  lines.push('', 'Execution:', `- ${MODE_TEXT[e.mode ?? 'self'](e)}`);
+  if (e.model) lines.push(`- This session runs on the model ${e.model}.`);
+  if (spec.instructions.project || spec.instructions.card) {
+    lines.push('', 'Working instructions — these take precedence over the execution above:');
+    if (spec.instructions.project) lines.push('For every card of this project:', indent(spec.instructions.project));
+    if (spec.instructions.card) lines.push('For this card:', indent(spec.instructions.card));
+  }
+  if (spec.doneWhen) lines.push('', 'Done when:', indent(spec.doneWhen));
+  if (card.description) lines.push('', 'Description:', indent(card.description));
+  if (opts.notes) {
+    lines.push('', `Round ${round}: the card came back from Review with these notes:`, indent(opts.notes));
+    lines.push(
+      opts.sameSession
+        ? 'Your earlier rounds are above in this session; reuse tmux sessions from them that are still alive. Fix what the notes name.'
+        : 'This is a fresh session; the card history above is all you have of the earlier rounds. Fix what the notes name.',
+    );
+  }
+  lines.push(
+    '',
+    'How to work the card:',
+    `1. First call card_plan (card ${card.id}) with how you will go about it: the sessions, tools and models you will use. It shows the person whether you read the working instructions right.`,
+    '2. Use card_note for anything worth reporting on the way.',
+    `3. Finish with card_submit: a summary, the evidence (commits, changed files, test results, screenshots) and what of "Done when" is met. It moves the card to Review; only the person marks it Done.`,
+    'If you cannot finish, say why with card_note and stop; the card stays In progress.',
+  );
+  return lines.join('\n');
+}
+
+/** A compact history of the rounds after `afterRound`, for an agent that
+ *  did not see them in its session. */
+function historyDigest(history: CardEvent[], afterRound = 0): string {
+  const out: string[] = [];
+  for (const ev of history) {
+    if (ev.round <= afterRound) continue;
+    if (ev.type === 'plan') out.push(`round ${ev.round} plan: ${ev.items.map((i) => i.text).join('; ')}`);
+    else if (ev.type === 'note') out.push(`round ${ev.round} note (${ev.by}): ${ev.text}`);
+    else if (ev.type === 'submitted') out.push(`round ${ev.round} handed in: ${ev.summary}${ev.evidence ? ` — evidence: ${ev.evidence}` : ''}`);
+    else if (ev.type === 'sent_back') out.push(`round ${ev.round} sent back: ${ev.notes}`);
+  }
+  return out.join('\n');
+}
+
+/** `card-hc-12`, or `card-hc-12-2` … when a live session of the agent
+ *  already carries the name (an older card of that id, removed by hand). */
+async function freeCardSlug(agent: string, id: string): Promise<string> {
+  const base = `card-${id.toLowerCase()}`;
+  for (let n = 1; n < 100; n++) {
+    const slug = n === 1 ? base : `${base}-${n}`;
+    if ((await findLiveSessionsBySlug(agent, slug)).length === 0) return slug;
+  }
+  throw new CardError(`no free session name for card ${id}`, 409);
+}
+
+export interface StartResult {
+  card: Card;
+  agent: string;
+  session: string;
+  round: number;
+  freshSession: boolean;
+}
+
+/**
+ * Start a card: claim it (Ideas or Ready → In progress), find or create
+ * its card session, pin the project there (so its working folder
+ * applies), set the model, record the specification and dispatch the
+ * turn. A second start of the same card gets 409.
+ */
+export async function startCard(slug: string, id: string, by: CardActor, config: Config): Promise<StartResult> {
+  const claimed = await withCardsLock(slug, async () => {
+    const project = await projectOrThrow(slug);
+    const card = await cardOrThrow(slug, id);
+    if (card.archived) throw new CardError(`card ${id} is archived`, 409);
+    if (card.column === 'in_progress') throw new CardError(`card ${id} is already started (${card.run ? `${card.run.agent}, session ${card.run.session}` : 'no session'})`, 409);
+    if (card.column === 'review') throw new CardError(`card ${id} is in Review — it is started again after the person sends it back`, 409);
+    if (card.column === 'done') throw new CardError(`card ${id} is done`, 409);
+    if (card.run && runtime.sessionBusy(card.run.agent, card.run.session)) {
+      throw new CardError(`card ${id}: its round ${card.round} is still running in ${card.run.agent}'s session ${card.run.session} — stop that turn first`, 409);
+    }
+    const spec = effectiveSpec(project, card);
+    const agent = spec.execution.agent;
+    if (!agent) throw new CardError(`card ${id} names no agent and project '${slug}' has no default agent — pick an agent on the card`, 400);
+    const persona = await loadPersona(agent).catch(() => null);
+    if (!persona) throw new CardError(`card ${id}: agent '${agent}' does not exist`, 400);
+    if (spec.execution.model && !resolveAnyRef(config, spec.execution.model)) throw new CardError(`card ${id}: model '${spec.execution.model}' is not configured`, 400);
+    if (spec.execution.mode === 'builder') {
+      if (!spec.execution.builder) throw new CardError(`card ${id} runs via a builder but names none — pick a builder on the card or in the project`, 400);
+      const b = await loadPersona(spec.execution.builder).catch(() => null);
+      if (!b || b.kind !== 'builder') throw new CardError(`card ${id}: '${spec.execution.builder}' is not a builder agent`, 400);
+    }
+
+    // Round 2+ continues in a card session this agent already had for the
+    // card (the last one still there); otherwise a fresh one that gets the
+    // history. An agent can come back to a card after another worked a
+    // round, so the history is asked, not only the last run.
+    const history = await readCardHistory(slug, id);
+    const known = history.flatMap((ev) => (ev.type === 'started' && ev.agent === agent ? [ev.session] : [])).reverse();
+    let session: string | null = null;
+    for (const candidate of known) {
+      const resolved = await resolveSessionId(agent, candidate).catch(() => null);
+      if (resolved && !isSessionArchived(resolved, await sessionMetaStore.get(agent, resolved))) {
+        session = resolved;
+        break;
+      }
+    }
+    const freshSession = session === null;
+    if (!session) session = await createSession(agent, await freeCardSlug(agent, id));
+
+    const round = card.round + 1;
+    const ts = now();
+    const startedFrom = isAgent(by) && by.session ? { agent: by.agent, session: by.session } : undefined;
+    const next: Card = {
+      ...card,
+      column: 'in_progress',
+      order: endOrder(await listCards(slug), 'in_progress', id),
+      round,
+      updated: ts,
+      run: { agent, session, startedAt: ts, ...(startedFrom ? { startedFrom } : {}), specHash: specHash(card, spec) },
+    };
+    await writeCard(slug, next);
+    await record(slug, next, {
+      ts,
+      by: actorName(by),
+      round,
+      type: 'started',
+      agent,
+      session,
+      execution: spec.execution,
+      instructions: spec.instructions,
+      ...(spec.doneWhen ? { doneWhen: spec.doneWhen } : {}),
+      freshSession,
+    });
+    return { project, card: next, spec, agent, session, round, freshSession, history };
+  });
+
+  const { project, card, spec, agent, session, round, freshSession, history } = claimed;
+  try {
+    await focusProject({ agent, session, slug, via: 'card', metaStore: sessionMetaStore });
+    // The card's model, or the agent's own when the card names none any
+    // more (a reused session keeps an earlier round's override otherwise).
+    await sessionMetaStore.update(agent, session, (m) => {
+      const next = { ...m } as Record<string, unknown>;
+      if (spec.execution.model) next.modelOverride = spec.execution.model;
+      else delete next.modelOverride;
+      return next as typeof m;
+    });
+    const lastSentBack = [...history].reverse().find((ev) => ev.type === 'sent_back');
+    const notes = lastSentBack && lastSentBack.type === 'sent_back' && lastSentBack.round === round - 1 ? lastSentBack.notes : undefined;
+    let text = cardBrief(project, card, spec, round, { ...(notes ? { notes } : {}), sameSession: !freshSession });
+    if (freshSession && round > 1) {
+      const digest = historyDigest(history);
+      if (digest) text += `\n\nCard history so far:\n${indent(digest)}`;
+    } else if (!freshSession) {
+      // Back after another agent worked rounds in between: what they did.
+      const lastHere = Math.max(0, ...history.flatMap((ev) => (ev.type === 'started' && ev.agent === agent && ev.session === session ? [ev.round] : [])));
+      const digest = lastHere < round - 1 ? historyDigest(history, lastHere) : '';
+      if (digest) text += `\n\nWhat happened on the card since your round ${lastHere} (other agents' rounds):\n${indent(digest)}`;
+    }
+    const onFailed = (error: string, phase: 'start' | 'turn') => {
+      void appendCardEvent(slug, id, { ts: now(), by: 'somora', round, ...(phase === 'start' ? { type: 'start_failed' as const, error } : { type: 'turn_error' as const, error }) })
+        .then(() => runtime.changed(slug, id))
+        .catch(() => undefined);
+      logger.warn({ msg: phase === 'start' ? 'cards.turn_start_failed' : 'cards.turn_error', project: slug, id, agent, session, round, err: error });
+    };
+    await runtime.dispatchCardTurn({ agent, session, text, origin: { kind: 'card', project: slug, cardId: id, round }, onFailed });
+  } catch (err) {
+    // Claimed but not running: back to where it came from would hide the
+    // attempt; the card stays In progress with the reason in its history
+    // so the person sees it and moves it back.
+    const message = (err as Error).message;
+    await appendCardEvent(slug, id, { ts: now(), by: 'somora', round, type: 'start_failed', error: message });
+    runtime.changed(slug, id);
+    logger.warn({ msg: 'cards.start_failed', project: slug, id, agent, session, err: message });
+    throw new CardError(`card ${id} was claimed but its turn did not start: ${message}`, 409);
+  }
+  logger.info({ msg: 'cards.started', project: slug, id, agent, session, round, freshSession, mode: spec.execution.mode ?? 'self' });
+  runtime.changed(slug, id);
+  return { card, agent, session, round, freshSession };
+}

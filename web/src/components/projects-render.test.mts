@@ -1,5 +1,6 @@
-// Projects window: the pure helpers (draft → server ops, slug, pointer
-// kind, card defaults) and a render smoke.
+// Projects window and board: the pure helpers (draft → server ops, slug,
+// pointer kind, card defaults, card edits, columns, history by round)
+// and render smokes.
 // Run: npm test web/src/components/projects-render.test.mts
 //
 // renderToString runs no effects, so the window shows its loading state;
@@ -7,7 +8,8 @@
 import React from 'react';
 import { renderToString } from 'react-dom/server';
 import { draftFrom, normDefaults, pointerKind, projectDiffOps, ProjectsWindow, slugFromName, newRowKey } from './ProjectsWindow';
-import type { ProjectInfo } from '../lib/api';
+import type { CardEventInfo, CardInfo, ProjectInfo } from '../lib/api';
+import { cardDraftFrom, cardPatch, columnCards, dropIndex, effectiveExecution, historyByRound, normExecution, ProjectBoard } from './ProjectBoard';
 
 let ok = 0;
 let bad = 0;
@@ -86,6 +88,63 @@ t('pointerKind', () => {
   assert(pointerKind('https://a.b') === 'url' && pointerKind('gdrive://f') === 'url', 'url');
   assert(pointerKind('gpu-box:/home/x') === 'resource', 'resource');
   assert(pointerKind('notes.md') === '?', 'unknown');
+});
+
+t('card prefix: set when typed, nothing when left empty', () => {
+  assert(j(projectDiffOps(server, { ...draftFrom(server), cardPrefix: 'ki' })) === j([{ op: 'set_card_prefix', prefix: 'KI' }]), 'set');
+  assert(projectDiffOps(server, { ...draftFrom(server), cardPrefix: '' }).length === 0, 'empty');
+});
+
+const card: CardInfo = {
+  id: 'KI-3', title: 'Login', column: 'ready', order: 1, created: 'c', updated: 'u', createdBy: 'human', archived: false, round: 0,
+  description: 'Text', running: false, changedSinceStart: false, execution: { model: 'astra' },
+};
+
+t('effectiveExecution: card over project, run agent over both', () => {
+  const e = effectiveExecution(card, server);
+  assert(e.agent === 'ada' && e.model === 'astra' && e.mode === 'self', j(e));
+  assert(j(e.fromProject) === j(['agent', 'mode']), j(e.fromProject));
+  const run = { agent: 'bob', session: 's', startedAt: 't' };
+  assert(effectiveExecution({ ...card, column: 'in_progress', run }, server).agent === 'bob', 'run agent while it runs');
+  assert(effectiveExecution({ ...card, column: 'review', run }, server).agent === 'bob', 'run agent in review');
+  // Sent back and reassigned: Ready shows who works the next round.
+  assert(effectiveExecution({ ...card, column: 'ready', run, execution: { agent: 'cleo' } }, server).agent === 'cleo', 'next agent');
+});
+
+t('cardPatch: only what changed; tool fields only for tmux', () => {
+  assert(Object.keys(cardPatch(card, cardDraftFrom(card))).length === 0, 'untouched');
+  const d = { ...cardDraftFrom(card), title: ' Login v2 ', instructions: 'All on xhigh. ', doneWhen: '', execution: { model: 'astra', mode: 'self' as const, tool: 'codex' } };
+  assert(j(cardPatch(card, d)) === j({ title: 'Login v2', execution: { model: 'astra', mode: 'self' }, instructions: 'All on xhigh.' }), j(cardPatch(card, d)));
+  // A tool counts under the project's tmux mode even when the card sets no mode.
+  assert(j(normExecution({ tool: 'opencode' }, 'tmux')) === j({ tool: 'opencode' }), 'fallback mode');
+  assert(normExecution({ tool: 'opencode' }, 'self') === null, 'dropped');
+  assert(j(cardPatch({ ...card, instructions: 'x' }, { ...cardDraftFrom(card), instructions: '' })) === j({ instructions: null }), 'cleared');
+});
+
+t('columnCards sorts by order; historyByRound newest round first', () => {
+  const cs = [{ ...card, id: 'KI-1', order: 2 }, { ...card, id: 'KI-2', order: 0 }, { ...card, id: 'KI-4', column: 'done' as const }];
+  assert(j(columnCards(cs, 'ready').map((c) => c.id)) === j(['KI-2', 'KI-1']), 'order');
+  const h: CardEventInfo[] = [
+    { ts: '1', by: 'human', round: 0, type: 'created', column: 'ready' },
+    { ts: '2', by: 'ada', round: 1, type: 'note', text: 'n' },
+    { ts: '3', by: 'human', round: 1, type: 'sent_back', notes: 'x' },
+    { ts: '4', by: 'ada', round: 2, type: 'note', text: 'm' },
+  ];
+  assert(j(historyByRound(h).map((g) => [g.round, g.events.length])) === j([[2, 1], [1, 2], [0, 1]]), j(historyByRound(h)));
+});
+
+t('dropIndex counts like the server: moved card and archived ones out', () => {
+  const col = (id: string, order: number, archived = false) => ({ ...card, id, order, archived });
+  const cs = [col('A', 0), col('B', 1), col('X', 2, true), col('C', 3)];
+  // A dropped just before C in [A, B, C] → [B, A, C]: index 1, not 2.
+  assert(dropIndex(cs, 'ready', 'A', 'C') === 1, String(dropIndex(cs, 'ready', 'A', 'C')));
+  assert(dropIndex(cs, 'ready', 'A', null) === 2, 'end');
+  assert(dropIndex(cs, 'ready', 'Z', 'C') === 2, 'from another column, before C');
+});
+
+t('ProjectBoard renders its loading state', () => {
+  const html = renderToString(React.createElement(ProjectBoard, { project: server, agents: [], models: [], tools: [] }));
+  assert(html.includes('Loading the board'), html.slice(0, 200));
 });
 
 t('ProjectsWindow renders its loading state', () => {

@@ -332,7 +332,7 @@ export const TOOLS_B: Catalog = {
   'a2a.tools.deny': {
     label: 'Tools not allowed',
     help: 'Tools a task from outside may not use, by name, toolset:<name> or a prefix ending in *.',
-    more: 'The defaults keep a task from outside from asking colleagues, starting sub-agents, ordering a builder, switching models or setting triggers, so two systems cannot bounce work between them.',
+    more: 'The defaults keep a task from outside from asking colleagues, starting sub-agents, ordering a builder, switching models, setting triggers or starting board cards, so two systems cannot bounce work between them.',
     level: 'advanced',
     docs: 'a2a.md#what-a-task-from-outside-does',
   },

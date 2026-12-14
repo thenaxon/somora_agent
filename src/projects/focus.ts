@@ -79,7 +79,7 @@ export interface FocusArgs {
   slug: string | null;
   /** Provenance — `'tool'` when agent called project_focus, `'slash_command'`
    *  when user typed `/projekt`. Persisted in the JSONL event. */
-  via: 'tool' | 'slash_command';
+  via: 'tool' | 'slash_command' | 'card';
   metaStore: SessionMetaStore;
 }
 
