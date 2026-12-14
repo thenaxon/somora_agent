@@ -3,6 +3,7 @@
 // per thing; a counter for what is new. Plain text — an address
 // starting with https:// becomes a link, `backticks` become code.
 
+import { parseCardUrl, requestOpenCard } from '../lib/open-card';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Inbox as InboxIcon } from 'lucide-react';
 import { api, type InboxEntryDto } from '../lib/api';
@@ -130,11 +131,16 @@ export function InboxMenu() {
                 <span className="inbox-when">{e.resolvedAt ? `resolved ${when(e.resolvedAt)}` : when(e.lastSeen)}</span>
               </div>
               <div className="inbox-text">{richText(e.text)}</div>
-              {e.url && (
+              {e.url && parseCardUrl(e.url) ? (
+                <button type="button" className="inbox-link" data-testid="inbox-open-card"
+                  onClick={() => { const c = parseCardUrl(e.url!)!; setOpen(false); requestOpenCard(c.project, c.id); }}>
+                  Open card {parseCardUrl(e.url)!.id}
+                </button>
+              ) : e.url ? (
                 <a className="inbox-link" href={e.url} target="_blank" rel="noopener noreferrer">
                   {e.url}
                 </a>
-              )}
+              ) : null}
               <div className="inbox-meta">
                 {!e.resolvedAt && e.kind !== 'update' && e.kind !== 'news' && (
                   <span>

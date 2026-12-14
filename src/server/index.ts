@@ -144,6 +144,7 @@ import { registerAgentRoutes } from './routes/agents.ts';
 import { registerBuilderRoutes } from './routes/builder.ts';
 import { registerProjectRoutes } from './routes/projects.ts';
 import { registerCardRoutes } from './routes/cards.ts';
+import { cardTick, reconcileCardsAfterRestart } from '../projects/cards/auto.ts';
 import { registerDreamRoutes } from './routes/dream.ts';
 import { registerSpawnRoutes } from './routes/spawn.ts';
 import { registerLogRoutes } from './routes/logs.ts';
@@ -795,7 +796,7 @@ registerMemoryRoutes(app);
 registerSessionRoutes(app, { nextTurnPrompt, publish, resolveEffectiveModel, streamKey, streams });
 
 registerProjectRoutes(app, { publish });
-registerCardRoutes(app);
+registerCardRoutes(app, { inbox });
 
 registerBuilderRoutes(app, { publish });
 registerExternalRoutes(app, { publish });
@@ -1436,6 +1437,23 @@ for (const t of interruptedTurns) {
     logger.info({ msg: 'restart.wake_sent', to: `${w.agent}/${w.session}`, about: w.what, ref: w.ref });
   }
 }
+// Board cards In progress: a cut round goes on, an order that never
+// reached its session is sent again, a lost session shows on the card.
+// The sessions woken here are left out of the general resume below.
+let cardSessionsResumed = new Set<string>();
+try {
+  // The same policy as every other resume below: the setting, and the
+  // guard against a session that keeps restarting somora.
+  cardSessionsResumed = await reconcileCardsAfterRestart(interruptedTurns, {
+    resume: config.server.resumeAfterRestart !== 'off',
+    allowResume: (agent, session) => allowResume(agent, session),
+  });
+} catch (err) {
+  logger.warn({ msg: 'cards.reconcile_failed', err: (err as Error).message });
+}
+// Cards that waited in Ready while somora was down.
+void cardTick().catch((err: unknown) => logger.warn({ msg: 'cards.tick_failed', err: (err as Error).message }));
+
 // The session that asked for the restart (or caused it from its own
 // turn) is woken to check the outcome and carry on — restart-intent.ts.
 {
@@ -1444,11 +1462,15 @@ for (const t of interruptedTurns) {
   const intent = readRestartIntent();
   if (intent) {
     clearRestartIntent();
-    if (resumeMode !== 'off') resumes.push({ agent: intent.agent, session: intent.session, text: requestedResumeText(intent, SOMORA_VERSION), why: 'requested' });
+    // A card session that asked for the restart was woken as a card already.
+    if (resumeMode !== 'off' && !cardSessionsResumed.has(`${intent.agent}\0${intent.session}`)) {
+      resumes.push({ agent: intent.agent, session: intent.session, text: requestedResumeText(intent, SOMORA_VERSION), why: 'requested' });
+    }
   }
   for (const t of interruptedTurns) {
     if (resumeMode === 'off') break;
     if (resumes.some((r) => r.agent === t.agent && r.session === t.session)) continue;
+    if (cardSessionsResumed.has(`${t.agent}\0${t.session}`)) continue;
     // A helper or an asked turn has its asker woken above; resuming it
     // here as well would answer the same question twice.
     if (t.callId || t.parent) continue;

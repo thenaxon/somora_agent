@@ -1,15 +1,17 @@
-// The board of a project (private/projects-board-design.md §8, stage B):
-// five fixed columns, cards dragged between them, and a side panel with
-// the card — execution form, working instructions set apart, done-when,
+// The board of a project (private/projects-board-design.md §8): five
+// fixed columns, cards dragged between them, and a side panel with the
+// card — execution form, working instructions set apart, done-when,
 // description, and its history by round.
 //
 // The person moves cards anywhere but into In progress: a card gets
-// there by being started ("do HC-12" in a chat), with its session. In
-// Review the panel offers Mark done and Send back with notes. The board
-// refetches when the server announces a card change (activity stream).
+// there by being started — by itself from Ready when its agent is free
+// in its folder, with Start, or by "do HC-12" in a chat. In Review the
+// panel offers Mark done and Send back with notes. Each card shows the
+// state the server reports (queued, running, needs you, stuck …). The
+// board refetches when the server announces a card change.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Archive, ArchiveRestore, CornerUpLeft, Hammer, MessageSquare, NotebookPen, Plus, Save, SquareCheckBig, SquareTerminal, Undo2, User, X } from 'lucide-react';
+import { AlertTriangle, Archive, ArchiveRestore, CornerUpLeft, Hammer, MessageSquare, NotebookPen, Play, Plus, Save, SquareCheckBig, SquareTerminal, Undo2, User, X } from 'lucide-react';
 import {
   api,
   type AgentInfo,
@@ -17,6 +19,8 @@ import {
   type CardEventInfo,
   type CardExecutionInfo,
   type CardInfo,
+  type CardStateInfo,
+  type CardUsedInfo,
   type ModelOption,
   type ProjectInfo,
 } from '../lib/api';
@@ -121,6 +125,49 @@ export function cardPatch(card: CardInfo, draft: CardDraft, fallbackMode?: CardE
 
 const MODE_ICON = { self: User, tmux: SquareTerminal, builder: Hammer } as const;
 
+const hhmm = (iso: string): string => new Date(iso).toTimeString().slice(0, 5);
+
+/** The badge for a card's state: what it says, its colour, the longer
+ *  reason for the tooltip. `running` comes from the live stream when the
+ *  board has one (the state is as of the last fetch). */
+export function stateBadge(state: CardStateInfo | null, running: boolean): { text: string; color: string; title: string } | null {
+  if (running) return { text: `running${state?.kind === 'running' && state.since ? ` ${ago(state.since)}` : ''}`, color: 'var(--ok)', title: 'The agent is at work on it' };
+  if (!state || state.kind === 'running') return null;
+  switch (state.kind) {
+    case 'queued':
+      return { text: `queued behind ${state.behind}`, color: 'var(--text-3)', title: `Its agent finishes ${state.behind} in the same folder first` };
+    case 'waiting_quota':
+      return { text: `waiting for ${state.model} until ${hhmm(state.until)}`, color: 'var(--warn)', title: `The model ${state.model} is marked unavailable; the card starts by itself once it is free` };
+    case 'needs_you':
+      return { text: 'needs you', color: 'var(--danger)', title: state.reason };
+    case 'idle':
+      return state.waitingFor ? { text: `waiting for ${state.waitingFor}`, color: 'var(--text-2)', title: `The agent waits for ${state.waitingFor} it started; it is woken when they finish` } : { text: 'idle', color: 'var(--text-3)', title: 'Nothing runs in its session right now' };
+    case 'stuck':
+      return { text: 'stuck', color: 'var(--warn)', title: state.reason };
+    case 'error':
+      return { text: 'error', color: 'var(--danger)', title: state.reason };
+  }
+}
+
+/** "Needs me": cards in Review and cards that wait for the person. */
+export function needsMe(card: CardInfo): boolean {
+  if (card.column === 'review') return true;
+  const k = card.state?.kind;
+  return k === 'needs_you' || k === 'stuck' || k === 'error';
+}
+
+/** One line for what ran in a round. */
+export function usedLine(u: CardUsedInfo): string {
+  const parts: string[] = [];
+  parts.push(`${u.turns} turn${u.turns === 1 ? '' : 's'}, ${Math.max(1, Math.round(u.durationMs / 60000))} min`);
+  const models = Object.entries(u.models).map(([m, n]) => (n > 1 ? `${m} ×${n}` : m));
+  if (models.length) parts.push(models.join(', '));
+  if (u.tokensIn || u.tokensOut) parts.push(`${Math.round(u.tokensIn / 1000)}k in / ${Math.round(u.tokensOut / 1000)}k out`);
+  if (u.tmux.length) parts.push(`tmux: ${u.tmux.map((t) => `${t.name}${t.tool ? ` (${t.tool}${t.model ? ` ${t.model}` : ''})` : ''}`).join(', ')}`);
+  if (u.delegated.length) parts.push(`handed to: ${u.delegated.map((d) => d.to).join(', ')}`);
+  return parts.join(' · ');
+}
+
 function ago(iso: string): string {
   const min = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
   if (min < 60) return `${min} min`;
@@ -136,18 +183,24 @@ export function ProjectBoard({
   models,
   tools,
   onOpenChat,
+  focus,
 }: {
   project: ProjectInfo;
   agents: AgentInfo[];
   models: ModelOption[];
   tools: string[];
   onOpenChat?: (agent: string, sessionId: string) => void;
+  /** Open this card (an inbox notice's "Open card"). */
+  focus?: { id: string; seq: number } | null;
 }) {
   const activity = useActivity();
   const [cards, setCards] = useState<CardInfo[] | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [filter, setFilter] = useState<string>(''); // '' | 'review' | agent name
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(focus?.id ?? null);
+  useEffect(() => {
+    if (focus) setOpenId(focus.id);
+  }, [focus?.seq]);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState<CardColumn | null>(null);
   const [newTitle, setNewTitle] = useState('');
@@ -185,7 +238,7 @@ export function ProjectBoard({
 
   const visible = (cards ?? []).filter((c) => {
     if (filter === '') return true;
-    if (filter === 'review') return c.column === 'review';
+    if (filter === 'review') return needsMe(c);
     return effectiveExecution(c, project).agent === filter;
   });
 
@@ -212,7 +265,7 @@ export function ProjectBoard({
     const card = cards.find((c) => c.id === id);
     if (!card) return;
     if (column === 'in_progress' && card.column !== 'in_progress') {
-      setError(`In progress means started: tell the card's agent in a chat “do ${id}”.`);
+      setError(`In progress means started: put ${id} into Ready (it starts when its agent is free) or press Start on the card.`);
       return;
     }
     const at = dropIndex(cards, column, id, beforeId);
@@ -233,14 +286,14 @@ export function ProjectBoard({
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 12px', borderBottom: '1px solid var(--bg-3)', fontSize: 12 }}>
         <select data-testid="board-filter" style={{ ...input, width: 'auto', padding: '3px 6px', fontSize: 12 }} value={filter} onChange={(e) => setFilter(e.target.value)}>
           <option value="">All cards</option>
-          <option value="review">Needs me (Review)</option>
+          <option value="review">Needs me</option>
           {agentNames.map((a) => <option key={a} value={a}>Agent: {a}</option>)}
         </select>
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--text-2)', cursor: 'pointer' }}>
           <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /> archived
         </label>
         <span style={{ flex: 1 }} />
-        <span style={{ color: 'var(--text-3)' }}>Start a card: tell its agent in a chat “do {project.cardPrefix ?? 'HC'}-1”.</span>
+        <span style={{ color: 'var(--text-3)' }}>Cards in Ready start by themselves when their agent is free.</span>
       </div>
       {error && (
         <div data-testid="board-error" style={{ padding: '6px 12px', fontSize: 12, color: 'var(--danger)', borderBottom: '1px solid var(--bg-3)', display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -385,7 +438,16 @@ function CardFront({
             {ex.agent}{ex.model ? ` · ${ex.model}` : ''}
           </span>
         )}
-        {running && <span data-testid="card-running" style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, background: 'var(--ok)', color: 'var(--bg-0)' }}>running{card.run ? ` ${ago(card.run.startedAt)}` : ''}</span>}
+        {(() => {
+          const b = stateBadge(card.state, running);
+          if (!b) return null;
+          return (
+            <span data-testid={running ? 'card-running' : `card-state-${card.state?.kind}`} title={b.title}
+              style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, border: `1px solid ${b.color}`, color: b.color }}>
+              {b.text}
+            </span>
+          );
+        })()}
         {card.changedSinceStart && <span style={{ fontSize: 10, color: 'var(--warn)' }}>changed since start</span>}
         {card.archived && <span style={{ fontSize: 10, color: 'var(--text-3)' }}>archived</span>}
       </div>
@@ -478,7 +540,10 @@ function CardPanel({
       }}
     >
       {!card || !draft ? (
-        <div style={{ padding: 16, color: 'var(--text-2)' }}>{error ?? 'Loading…'}</div>
+        <div style={{ padding: 16, color: 'var(--text-2)', display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+          <span style={{ flex: 1 }}>{error ?? 'Loading…'}</span>
+          <button type="button" style={iconBtn} onClick={onClose} aria-label="close card"><X size={16} /></button>
+        </div>
       ) : (
         <>
           <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--bg-3)', display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -486,7 +551,10 @@ function CardPanel({
               <span style={{ ...mono, fontSize: 12, color: 'var(--text-2)' }}>{card.id}</span>
               <span data-testid="card-column" style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, background: 'var(--bg-3)', color: 'var(--text-1)' }}>{columnTitle(card.column)}</span>
               {card.round > 0 && <span style={{ fontSize: 11, color: 'var(--text-3)' }}>round {card.round}</span>}
-              {running && <span style={{ fontSize: 11, color: 'var(--ok)' }}>● running</span>}
+              {(() => {
+                const b = stateBadge(card.state, running);
+                return b ? <span data-testid="card-panel-state" title={b.title} style={{ fontSize: 11, color: b.color }}>● {b.text}</span> : null;
+              })()}
               {card.changedSinceStart && <span style={{ fontSize: 11, color: 'var(--warn)' }} title="This round runs with what the card said when it started">changed since start</span>}
               <span style={{ flex: 1 }} />
               <button type="button" style={iconBtn} onClick={onClose} aria-label="close card"><X size={16} /></button>
@@ -501,6 +569,15 @@ function CardPanel({
                     <CornerUpLeft size={13} /> Send back with notes
                   </button>
                 </>
+              )}
+              {(card.column === 'ideas' || card.column === 'ready') && !card.archived && (
+                <button type="button" data-testid="card-start" style={btn(true, busy)} disabled={busy} title="Start it now; if its agent works on another card in the same folder, it waits at the top of Ready"
+                  onClick={() => void run(async () => {
+                    const r = await api.startCard(project.slug, id);
+                    return r.card;
+                  })}>
+                  <Play size={13} /> Start
+                </button>
               )}
               {card.column === 'ideas' && !card.archived && (
                 <button type="button" data-testid="card-to-ready" style={btn(false, busy)} disabled={busy} onClick={() => void run(() => api.moveCard(project.slug, id, 'ready'))}>
@@ -536,8 +613,11 @@ function CardPanel({
                 </div>
               </div>
             )}
-            {(card.column === 'ideas' || card.column === 'ready') && !card.archived && (
-              <div style={{ fontSize: 11, color: 'var(--text-3)' }}>To start it, tell the agent in a chat: “do {card.id}”.</div>
+            {card.state && card.state.kind !== 'running' && 'reason' in card.state && (
+              <div data-testid="card-state-reason" style={{ fontSize: 12, color: stateBadge(card.state, false)?.color }}>{card.state.reason}</div>
+            )}
+            {card.column === 'ideas' && !card.archived && (
+              <div style={{ fontSize: 11, color: 'var(--text-3)' }}>In Ready it starts by itself when its agent is free; Start starts it now.</div>
             )}
             {error && <div data-testid="card-error" style={{ fontSize: 12, color: 'var(--danger)' }}><AlertTriangle size={12} className="icon-inline" /> {error}</div>}
           </div>
@@ -625,6 +705,18 @@ function HistoryRow({ ev }: { ev: CardEventInfo }) {
       return line('Start failed', ev.error, 'var(--danger)');
     case 'turn_error':
       return line('The turn ended with an error', ev.error, 'var(--danger)');
+    case 'recovered':
+      return line('The next turn ran fine');
+    case 'resumed':
+      return line('somora restarted; the round goes on', undefined, 'var(--warn)');
+    case 'lost':
+      return line('The card session is gone', ev.error, 'var(--danger)');
+    case 'reminded':
+      return line('Ended without handing in: reminded to submit or say what is missing', undefined, 'var(--warn)');
+    case 'stuck':
+      return line(<b>Stuck</b>, ev.reason, 'var(--warn)');
+    case 'used':
+      return line('Used (collected by somora)', usedLine(ev.used), 'var(--text-2)');
     case 'plan':
       return line(
         'Plan',

@@ -9,7 +9,8 @@ import React from 'react';
 import { renderToString } from 'react-dom/server';
 import { draftFrom, normDefaults, pointerKind, projectDiffOps, ProjectsWindow, slugFromName, newRowKey } from './ProjectsWindow';
 import type { CardEventInfo, CardInfo, ProjectInfo } from '../lib/api';
-import { cardDraftFrom, cardPatch, columnCards, dropIndex, effectiveExecution, historyByRound, normExecution, ProjectBoard } from './ProjectBoard';
+import { cardDraftFrom, cardPatch, columnCards, dropIndex, effectiveExecution, historyByRound, needsMe, normExecution, ProjectBoard, stateBadge, usedLine } from './ProjectBoard';
+import { parseCardUrl } from '../lib/open-card';
 
 let ok = 0;
 let bad = 0;
@@ -97,7 +98,7 @@ t('card prefix: set when typed, nothing when left empty', () => {
 
 const card: CardInfo = {
   id: 'KI-3', title: 'Login', column: 'ready', order: 1, created: 'c', updated: 'u', createdBy: 'human', archived: false, round: 0,
-  description: 'Text', running: false, changedSinceStart: false, execution: { model: 'astra' },
+  description: 'Text', running: false, changedSinceStart: false, execution: { model: 'astra' }, state: null,
 };
 
 t('effectiveExecution: card over project, run agent over both', () => {
@@ -140,6 +141,33 @@ t('dropIndex counts like the server: moved card and archived ones out', () => {
   assert(dropIndex(cs, 'ready', 'A', 'C') === 1, String(dropIndex(cs, 'ready', 'A', 'C')));
   assert(dropIndex(cs, 'ready', 'A', null) === 2, 'end');
   assert(dropIndex(cs, 'ready', 'Z', 'C') === 2, 'from another column, before C');
+});
+
+t('stateBadge: what a card front says', () => {
+  assert(stateBadge(null, false) === null, 'nothing');
+  assert(stateBadge(null, true)!.text === 'running', 'live running wins');
+  assert(stateBadge({ kind: 'queued', behind: 'KI-1' }, false)!.text === 'queued behind KI-1', 'queued');
+  const until = new Date(2026, 11, 14, 16, 40).toISOString();
+  assert(stateBadge({ kind: 'waiting_quota', model: 'astra', until }, false)!.text === 'waiting for astra until 16:40', 'quota');
+  assert(stateBadge({ kind: 'needs_you', reason: 'tmux b waits' }, false)!.title === 'tmux b waits', 'reason as tooltip');
+  assert(stateBadge({ kind: 'idle', waitingFor: 'tmux build-1' }, false)!.text === 'waiting for tmux build-1', 'waiting');
+  assert(stateBadge({ kind: 'running' }, false) === null, 'a stale running state without the live stream says nothing');
+  assert(stateBadge({ kind: 'stuck', reason: 'x' }, false)!.text === 'stuck', 'stuck');
+});
+
+t('needsMe: Review, needs you, stuck, error', () => {
+  assert(needsMe({ ...card, column: 'review' }), 'review');
+  assert(needsMe({ ...card, column: 'in_progress', state: { kind: 'stuck', reason: 'x' } }), 'stuck');
+  assert(needsMe({ ...card, state: { kind: 'error', reason: 'x' } }), 'error');
+  assert(needsMe({ ...card, column: 'in_progress', state: { kind: 'needs_you', reason: 'x' } }), 'needs you');
+  assert(!needsMe({ ...card, state: { kind: 'queued', behind: 'KI-1' } }), 'queued is not');
+});
+
+t('usedLine and parseCardUrl', () => {
+  const line = usedLine({ turns: 3, models: { 'codex/astra': 2, 'x/y': 1 }, engines: ['codex-cli'], durationMs: 600000, tokensIn: 12000, tokensOut: 3000, tmux: [{ name: 'b1', tool: 'opencode', model: 'ds' }], delegated: [{ tool: 'builder_dispatch', to: 'bob' }] });
+  assert(line === '3 turns, 10 min · codex/astra ×2, x/y · 12k in / 3k out · tmux: b1 (opencode ds) · handed to: bob', line);
+  assert(j(parseCardUrl('somora:card/home-cinema/HC-12')) === j({ project: 'home-cinema', id: 'HC-12' }), 'parsed');
+  assert(parseCardUrl('https://example.com') === null, 'other links stay links');
 });
 
 t('ProjectBoard renders its loading state', () => {

@@ -171,6 +171,34 @@ export interface CardInfo {
   running: boolean;
   /** The card was edited after this round started. */
   changedSinceStart: boolean;
+  /** A chat asked for it while its agent was busy: told on hand-in. */
+  requestedFrom?: { agent: string; session: string };
+  /** What the server says about it now (derived, not stored). */
+  state: CardStateInfo | null;
+}
+
+/** A card's state: Ready — queued, waiting for its model, error;
+ *  In progress — running, needs you, idle (maybe waiting for tmux or a
+ *  builder), stuck, error. */
+export type CardStateInfo =
+  | { kind: 'queued'; behind: string }
+  | { kind: 'waiting_quota'; model: string; until: string }
+  | { kind: 'running'; since?: string }
+  | { kind: 'needs_you'; reason: string }
+  | { kind: 'idle'; waitingFor?: string }
+  | { kind: 'stuck'; reason: string }
+  | { kind: 'error'; reason: string };
+
+/** What ran in a round, collected by the server on hand-in. */
+export interface CardUsedInfo {
+  turns: number;
+  models: Record<string, number>;
+  engines: string[];
+  durationMs: number;
+  tokensIn: number;
+  tokensOut: number;
+  tmux: Array<{ name: string; tool?: string; model?: string }>;
+  delegated: Array<{ tool: string; to: string }>;
 }
 
 /** One line of a card's history. */
@@ -181,6 +209,12 @@ export type CardEventInfo = { ts: string; by: string; round: number } & (
   | { type: 'started'; agent: string; session: string; execution: CardExecutionInfo; instructions: { project?: string; card?: string }; doneWhen?: string; freshSession: boolean }
   | { type: 'start_failed'; error: string }
   | { type: 'turn_error'; error: string }
+  | { type: 'resumed' }
+  | { type: 'lost'; error: string }
+  | { type: 'recovered' }
+  | { type: 'reminded' }
+  | { type: 'stuck'; reason: string }
+  | { type: 'used'; used: CardUsedInfo }
   | { type: 'plan'; items: Array<{ text: string; done?: boolean }> }
   | { type: 'note'; text: string }
   | { type: 'submitted'; summary: string; evidence?: string; doneWhenMet?: string }
@@ -464,7 +498,7 @@ export interface MediaRecordDto extends ImageRecordDto {
 /** One notice in the inbox (GET /inbox). */
 export interface InboxEntryDto {
   key: string;
-  kind: 'update' | 'news' | 'config' | 'login' | 'tls' | 'dream' | 'mcp' | 'model' | 'sentinel' | 'a2a';
+  kind: 'update' | 'news' | 'config' | 'login' | 'tls' | 'dream' | 'mcp' | 'model' | 'sentinel' | 'a2a' | 'card';
   level: 'info' | 'warning' | 'important';
   title: string;
   text: string;
@@ -1530,6 +1564,9 @@ export const api = {
   patchCard: (slug: string, id: string, body: CardEditBody) => cardJson<{ card: CardInfo }>('PATCH', cardsPath(slug, id), body).then((r) => r.card),
   moveCard: (slug: string, id: string, column: CardColumn, index?: number) =>
     cardJson<{ card: CardInfo }>('POST', cardsPath(slug, id, 'move'), { column, ...(index !== undefined ? { index } : {}) }).then((r) => r.card),
+  /** Start it now (the person's Start): 202, or queued behind the card its agent works on. */
+  startCard: (slug: string, id: string) =>
+    cardJson<{ card: CardInfo; agent: string; queued?: boolean; behind?: string; session?: string }>('POST', cardsPath(slug, id, 'start'), {}),
   sendBackCard: (slug: string, id: string, notes: string) => cardJson<{ card: CardInfo }>('POST', cardsPath(slug, id, 'send-back'), { notes }).then((r) => r.card),
   noteCard: (slug: string, id: string, text: string) => cardJson<{ card: CardInfo }>('POST', cardsPath(slug, id, 'note'), { text }).then((r) => r.card),
   archiveCard: (slug: string, id: string, archived: boolean) =>

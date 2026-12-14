@@ -193,7 +193,7 @@ Every project has a board with five columns:
 | Column | Meaning |
 |---|---|
 | **Ideas** | Collected, not decided. Cards an agent creates land here. |
-| **Ready** | Decided. Waits until its agent is told to start it. |
+| **Ready** | Decided. Starts by itself when its agent is free, in the order of the column. |
 | **In progress** | Started: its agent works on it in a session of its own. |
 | **Review** | Handed in by the agent. Waits for you. |
 | **Done** | Accepted by you. Only you put a card here. |
@@ -215,25 +215,101 @@ from then on. Two projects cannot share a prefix.
 
 ### Working a card
 
-1. **Start.** Tell an agent in a chat: "do HC-12". It calls
-   `card_start`. The card moves to *In progress*, and the card's agent
-   gets a session of its own, `card-hc-12`. The project is pinned there,
-   so its working folder applies, and the card's model is set. The chat
-   you spoke in only hears "started". Moving a card to *Ready* does not
-   start it.
+1. **Start.** Three ways:
+   - Put the card into *Ready*. somora starts it as soon as its agent
+     is free in the project's working folder (see below).
+   - Press **Start** on the card.
+   - Tell an agent in a chat: "do HC-12". It calls `card_start`, and
+     that chat is told when the card is handed in.
+
+   The card moves to *In progress*, and the card's agent gets a session
+   of its own, `card-hc-12`. The project is pinned there, so its
+   working folder applies, and the card's model is set.
 2. **Work.** The card's agent gets the order: title, execution, working
    instructions, done-when and description. It sets a plan with
    `card_plan`, reports with `card_note` and ends with `card_submit`:
    a summary, the evidence (commits, changed files, test results) and
    what of "done when" is met.
-3. **Review.** The card moves to *Review*, and the chat that started it
-   is told. Open the card: **Mark done**, or **Send back with notes**.
-4. **Next round.** A card sent back goes to *Ready* with your notes.
-   Start it again: round 2 continues in the same card session, with
-   your notes at the top of the order. If the card's agent changed in
+3. **Review.** The card moves to *Review*. The inbox gets "HC-12 ready
+   for review", and the chat that started it is told. Open the card:
+   **Mark done**, or **Send back with notes**.
+4. **Next round.** A card sent back goes to *Ready* with your notes and
+   starts again by itself. Round 2 continues in the same card session,
+   with your notes at the top of the order. If the card's agent changed in
    between, the new agent gets a session of its own and the card's
    history; an agent that comes back gets what the others did since.
    If a turn fails, the card shows why.
+
+### One card per agent and folder
+
+An agent works on one card per working folder at a time, and on cards
+in different folders at once. The folder is the project's working
+folder as a real path, so two projects on the same folder share it; a
+project without one counts as its own folder.
+
+- The next card in *Ready* starts when the agent hands in the one it
+  works on. Within a project the column's order decides; between two
+  projects on one folder, the card that has waited longer.
+- **Start** or "do HC-12" while the agent is busy there puts the card at
+  the top of *Ready*, as "queued behind HC-11". It starts next.
+- A card whose model somora has marked unavailable waits in *Ready*
+  until the mark runs out (`fallback.retryUnavailableMinutes`), then
+  starts.
+- A start from *Ready* that is refused, for example a builder card
+  without a builder, stays in *Ready* with the reason and a notice. It
+  is not tried again until you change or move the card.
+
+### What a card shows
+
+A card shows its state as a badge, worked out by the server each time:
+
+| State | Column | Meaning |
+|---|---|---|
+| queued behind HC-11 | *Ready* | Its agent finishes HC-11 in the same folder first. |
+| waiting for astra until 16:40 | *Ready* | Its model is marked unavailable. |
+| running 12 min | *In progress* | A turn runs in the card session. |
+| needs you | *In progress* | A question waits for your answer in the card session, or a tmux session the card's agent started waits for an approval. After a minute it is also a notice. |
+| waiting for tmux build-1 | *In progress* | The agent waits for tmux sessions or a builder it started. It is woken when they finish. |
+| idle | *In progress* | Nothing runs, nothing is waited for. |
+| stuck | *In progress* | See below. |
+| error | either | The reason: a refused start, a failed turn, a lost session. |
+
+The **Needs me** filter shows cards in *Review* and cards that are
+"needs you", "stuck" or "error".
+
+### When the agent stops without handing in
+
+A turn in the card session that ends without `card_submit`, while the
+agent waits for nothing it started, gets one reminder: hand in, or say
+with `card_note` what is missing. If the next turn also ends without a
+hand-in, the card is **stuck**, with the agent's last note as the
+reason and a notice in the inbox.
+
+A note from you starts over: the agent reads it, and the next end
+without a hand-in gets a reminder again. A turn you stop yourself is
+left alone.
+
+### After a restart
+
+When somora starts, every card *In progress* is checked:
+
+- A round whose turn the restart cut goes on: the card session gets
+  "somora restarted, carry on", and the history says `resumed`.
+- A round whose order never reached its session is sent again.
+- A card whose session is gone (deleted or archived) shows an error
+  with a notice. Move it back to *Ready* to start it again.
+
+The first two follow `server.resumeAfterRestart` and the guard against
+a session that keeps restarting somora, like every other resume. When
+they hold a card back, it shows an error with the reason instead.
+
+### What ran
+
+On hand-in somora adds **Used** to the history, from the card session's
+own record: turns and their duration, the models per turn, tokens, the
+tmux sessions created with their coding agent and model, and the work
+handed to builders or helpers. You see it beside the agent's plan and
+summary, so a difference from the working instructions shows.
 
 ### What the server enforces
 
@@ -246,6 +322,8 @@ from then on. Two projects cannot share a prefix.
 - Only the card's own agent can plan and hand it in.
 - A card is started once: a second start answers `409`, and so does a
   new start while a turn of its previous round still runs.
+- A card in *Ready* needs an agent, on the card or as the project's
+  default. Moving it there without one answers `400`.
 - A started card keeps what it was started with. Edit it while it runs
   and the card shows "changed since start"; add a note to tell the
   agent, which sends it into the card session. The next round uses the
@@ -388,8 +466,9 @@ session to your work. To delete one, remove the file yourself:
 | Switcher | Projects grouped by entity, a search box, and **Unlink** for the pinned one. |
 | `/projekt`, `/project` in the slash popup | Suggests `unlink` first, then the projects. |
 | Project column in the Sessions window | The pinned project per session, in its color. |
-| **Projects** window (desktop tile and start menu) | Every project, filtered by entity and text, archived ones on request. **Overview**: edit name, entity, description, working folder, color, tags, pointers (add, label, reorder, remove), card prefix and card defaults; **New project**; **Archive** and **Restore**; the sessions the project is pinned to, each with **open**. **Board**: the five columns; drag cards between them, **+** in *Ideas* and *Ready* for a new card, a filter for *Review* and per agent. |
-| Card view (click a card) | Title, execution, working instructions in a frame of their own, done-when, description; **Mark done** and **Send back with notes** in *Review*, **Move to Ready** in *Ideas*, **Open session** once started, **Archive**; notes and the history by round. The board follows changes live. |
+| **Projects** window (desktop tile and start menu) | Every project, filtered by entity and text, archived ones on request. **Overview**: edit name, entity, description, working folder, color, tags, pointers (add, label, reorder, remove), card prefix and card defaults; **New project**; **Archive** and **Restore**; the sessions the project is pinned to, each with **open**. **Board**: the five columns; drag cards between them, **+** in *Ideas* and *Ready* for a new card, the state on each card, a filter **Needs me** and per agent. |
+| Card view (click a card) | Title, state with its reason, execution, working instructions in a frame of their own, done-when, description; **Start** in *Ideas* and *Ready*, **Mark done** and **Send back with notes** in *Review*, **Move to Ready** in *Ideas*, **Open session** once started, **Archive**; notes and the history by round, with **Used** on each hand-in. The board follows changes live. |
+| Inbox notices | "HC-12 ready for review", "HC-12 is stuck", "HC-12 needs you", "HC-12 cannot start", "HC-12 lost its session". **Open card** shows the card on its board. Each goes away when the card moves on. |
 
 The chip updates right away on every client when a pin is set or cleared
 by a command, the switcher or a route. A pin the agent sets with
@@ -473,7 +552,7 @@ The project tools belong to the `projects` toolset, the card tools to
 | `card_list` | `project`, optional `column`, `agent` | The cards of a board. |
 | `card_get` | `card` | One card with its history. |
 | `card_create` | `project`, `title`, optional `description`, `execution`, `instructions`, `doneWhen` | A new card, always in *Ideas*. |
-| `card_start` | `card` | Starts the card in its own session. For when you ask for it. |
+| `card_start` | `card` | Starts the card in its own session. For when you ask for it. Queues it at the top of *Ready* while its agent works on another card in the same folder. |
 | `card_plan` | `card`, `items` | The card agent's plan; replaces the previous one. |
 | `card_note` | `card`, `text` | A note in the card's history. |
 | `card_submit` | `card`, `summary`, optional `evidence`, `doneWhenMet` | Hands the card in: it moves to *Review*. |
@@ -502,7 +581,8 @@ in its short list, so it can be a card's own agent.
 | `POST` | `/projects/:slug/cards/:id/send-back` | Back from *Review* to *Ready* with notes. |
 | `POST` | `/projects/:slug/cards/:id/note` | A note. |
 | `POST` | `/projects/:slug/cards/:id/archive`, `…/unarchive` | Archives or restores it. |
-| `POST` | `/projects/:slug/cards/:id/start`, `…/plan`, `…/submit` | What the card tools call. |
+| `POST` | `/projects/:slug/cards/:id/start` | Starts it now, or queues it (**Start**, `card_start`). |
+| `POST` | `/projects/:slug/cards/:id/plan`, `…/submit` | What the card tools call. |
 | `GET` | `/cards/:id` | A card by its id alone. |
 
 All routes except `/projects/feature` answer `503` while the feature is

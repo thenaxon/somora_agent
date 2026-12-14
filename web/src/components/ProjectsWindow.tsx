@@ -8,6 +8,7 @@
 // (PATCH /projects/:slug), and the server checks them all or writes
 // nothing. Thin-client rule, as in the Team window.
 
+import { OPEN_CARD_EVENT, takeOpenCardRequest, type OpenCardRequest } from '../lib/open-card';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Archive, ArchiveRestore, ArrowDown, ArrowUp, Check, FolderPlus, MessageSquare, Plus, RefreshCw, Save, Trash2, Undo2 } from 'lucide-react';
 import { ProjectBoard } from './ProjectBoard';
@@ -167,6 +168,19 @@ export function ProjectsWindow({ onOpenChat }: { onOpenChat?: (agent: string, se
   const [newSlug, setNewSlug] = useState('');
   const [slugEdited, setSlugEdited] = useState(false);
   const [tab, setTab] = useState<'overview' | 'board'>('overview');
+  /** "Open card" from an inbox notice: taken here, carried out once the projects are loaded. */
+  const [openRequest, setOpenRequest] = useState<OpenCardRequest | null>(null);
+  /** The card the board of that project opens. */
+  const [focusCard, setFocusCard] = useState<OpenCardRequest | null>(null);
+  useEffect(() => {
+    const take = () => {
+      const r = takeOpenCardRequest();
+      if (r) setOpenRequest(r);
+    };
+    take();
+    window.addEventListener(OPEN_CARD_EVENT, take);
+    return () => window.removeEventListener(OPEN_CARD_EVENT, take);
+  }, []);
   /** Cards of the selected project, counted to tell whether its prefix is still free to change. */
   const [cardCount, setCardCount] = useState<number | null>(null);
 
@@ -201,20 +215,37 @@ export function ProjectsWindow({ onOpenChat }: { onOpenChat?: (agent: string, se
   const ops = useMemo(() => (current && draft ? projectDiffOps(current, draft) : []), [current, draft]);
   const dirty = selected === 'new' ? Boolean(draft?.name.trim()) : ops.length > 0;
 
-  const select = (slug: string | null) => {
-    if (dirty && !window.confirm('Discard the unsaved changes?')) return;
+  const select = (slug: string | null): boolean => {
+    if (slug !== selected && dirty && !window.confirm('Discard the unsaved changes?')) return false;
     setError(null);
     setNotice(null);
     setSelected(slug);
+    setFocusCard(null);
     const p = projects?.find((x) => x.slug === slug);
     setDraft(p ? draftFrom(p) : null);
+    return true;
   };
+
+  // The inbox asked for a card: select its project the normal way (with
+  // the unsaved-changes check) and open the card on the board.
+  useEffect(() => {
+    if (!openRequest || !projects) return;
+    setOpenRequest(null);
+    if (!projects.some((p) => p.slug === openRequest.project)) {
+      setError(`project '${openRequest.project}' of card ${openRequest.id} does not exist any more`);
+      return;
+    }
+    if (openRequest.project !== selected && !select(openRequest.project)) return;
+    setTab('board');
+    setFocusCard(openRequest);
+  }, [openRequest, projects]);
 
   const startNew = () => {
     if (dirty && !window.confirm('Discard the unsaved changes?')) return;
     setError(null);
     setNotice(null);
     setSelected('new');
+    setFocusCard(null);
     setTab('overview');
     setNewSlug('');
     setSlugEdited(false);
@@ -394,7 +425,7 @@ export function ProjectsWindow({ onOpenChat }: { onOpenChat?: (agent: string, se
               </div>
 
               {tab === 'board' && current && (
-                <ProjectBoard key={current.slug} project={current} agents={agents} models={models} tools={tools} onOpenChat={onOpenChat} />
+                <ProjectBoard key={current.slug} project={current} agents={agents} models={models} tools={tools} onOpenChat={onOpenChat} focus={focusCard?.project === current.slug ? focusCard : null} />
               )}
 
               {tab === 'overview' && <div style={{ padding: 12, overflowY: 'auto', flex: 1, minHeight: 0 }} data-testid="projects-form">

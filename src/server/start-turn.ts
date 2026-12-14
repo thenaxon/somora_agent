@@ -115,7 +115,40 @@ export interface StartTurnArgs {
   autoPlayRequested?: boolean;
 }
 
+/** A turn left its session: it ran (`result`), was skipped (null) or
+ *  failed before or while running (`error`). The lock is free again. */
+export type TurnSettledListener = (s: { agent: string; session: string; origin: TurnOrigin; result: ChatTurnResult | null; error?: unknown }) => void;
+const settledListeners = new Set<TurnSettledListener>();
+
+/** Be told when any turn started through here has settled (board cards
+ *  watch their sessions). Returns the unsubscribe. */
+export function onTurnSettled(fn: TurnSettledListener): () => void {
+  settledListeners.add(fn);
+  return () => settledListeners.delete(fn);
+}
+
+function emitSettled(s: Parameters<TurnSettledListener>[0]): void {
+  for (const fn of settledListeners) {
+    try {
+      fn(s);
+    } catch (err) {
+      logger.warn({ msg: 'turn.settled_listener_failed', agent: s.agent, session: s.session, err: (err as Error).message });
+    }
+  }
+}
+
 export async function startTurn(args: StartTurnArgs): Promise<ChatTurnResult | null> {
+  try {
+    const result = await startTurnLocked(args);
+    emitSettled({ agent: args.agent, session: args.session, origin: args.origin, result });
+    return result;
+  } catch (error) {
+    emitSettled({ agent: args.agent, session: args.session, origin: args.origin, result: null, error });
+    throw error;
+  }
+}
+
+async function startTurnLocked(args: StartTurnArgs): Promise<ChatTurnResult | null> {
   const deps = args.deps ?? injected?.chatTurnDeps;
   if (!deps) throw new Error('startTurn: not configured (configureStartTurn did not run)');
   const runTurn = injected?.runTurn ?? runChatTurnReal;

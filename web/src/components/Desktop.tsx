@@ -5,6 +5,7 @@
 // taskbar (bottom). Window manager state is owned here so dock
 // clicks + taskbar focus + per-window drag/resize all coordinate.
 
+import { OPEN_CARD_EVENT } from '../lib/open-card';
 import { AGENT_RENAMED_EVENT } from './RenameAgent';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Bell, BookOpen, FolderKanban, Globe, ImagePlus, MessagesSquare, Mic, ScrollText, Square, Terminal, Users, Wrench } from 'lucide-react';
@@ -72,6 +73,12 @@ export function Desktop() {
   const streamingKeys = useStreamingKeys();
   const wikiEnabled = useWikiEnabled();
   const projectsEnabled = useProjectsEnabled();
+  // "Open card" (an inbox notice): the Projects window comes up and shows it.
+  useEffect(() => {
+    const onOpenCard = () => wm.openProjects();
+    window.addEventListener(OPEN_CARD_EVENT, onOpenCard);
+    return () => window.removeEventListener(OPEN_CARD_EVENT, onOpenCard);
+  }, [wm.openProjects]);
   const media = useMediaEnabled();
   const voice = useVoiceEnabled();
   const browserState = useBrowsers();

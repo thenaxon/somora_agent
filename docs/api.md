@@ -202,7 +202,8 @@ What the web client's inbox shows: a newer version, somora.ai's note,
 and conditions that need a person (a broken `config.yaml`, an expired
 login, the certificate, failing dream runs, a tool server or model
 gone for a day, a Sentinel check that stopped or used up its wakes for
-the day, a `subagents.tools.deny` entry that names no tool).
+the day, a `subagents.tools.deny` entry that names no tool) and board
+cards that wait for you.
 
 ```json
 { "entries": [ { "key": "config", "kind": "config", "level": "important",
@@ -213,10 +214,10 @@ the day, a `subagents.tools.deny` entry that names no tool).
 
 | Field | Meaning |
 |---|---|
-| `key` | Stable per thing, e.g. `update:<version>`, `news:<hash>`, `config`, `login:claude-cli`, `login:openai-compatible:<provider>`, `login:mcp:<server>`, `tls`, `rem:<agent>`, `deep:<agent>/<slug>`, `lucid`, `mcp:<server>`, `model:<provider/id>`, `sentinel:<triggerId>`, `config:subagents-deny`, `config:rem-model` (agents that dream without a REM model), `dream:switch` (the one-time rewrite to the dreams switch). |
-| `kind` | `update`, `news`, `config`, `login`, `tls`, `dream`, `mcp`, `model`, `sentinel`, `a2a`. |
+| `key` | Stable per thing, e.g. `update:<version>`, `news:<hash>`, `config`, `login:claude-cli`, `login:openai-compatible:<provider>`, `login:mcp:<server>`, `tls`, `rem:<agent>`, `deep:<agent>/<slug>`, `lucid`, `mcp:<server>`, `model:<provider/id>`, `sentinel:<triggerId>`, `config:subagents-deny`, `config:rem-model` (agents that dream without a REM model), `dream:switch` (the one-time rewrite to the dreams switch), `card:<review\|stuck\|needs\|error>:<project>/<id>`. |
+| `kind` | `update`, `news`, `config`, `login`, `tls`, `dream`, `mcp`, `model`, `sentinel`, `a2a`, `card`. |
 | `level` | `info`, `warning`, `important`. |
-| `title`, `text`, `url?` | Plain text. `url` is `https://` only. |
+| `title`, `text`, `url?` | Plain text. `url` is `https://`, or `somora:card/<project>/<id>` for a card, which a client opens on its board. |
 | `firstSeen`, `lastSeen`, `count` | Epoch ms; `count` counts events, a checked state stays `1`. |
 | `readAt?`, `resolvedAt?`, `muted?` | `muted` is `until-resolved` or `forever`. Resolved entries stay a day. |
 
@@ -2569,7 +2570,8 @@ A card as the routes return it:
            "startedAt": "2026-12-14T14:15:00Z",
            "startedFrom": { "agent": "ada", "session": "main" },
            "specHash": "4f1c…" },
-  "running": true, "changedSinceStart": false }
+  "running": true, "changedSinceStart": false,
+  "state": { "kind": "running", "since": "2026-12-14T14:20:10Z" } }
 ```
 
 | Field | Meaning |
@@ -2581,6 +2583,18 @@ A card as the routes return it:
 | `run` | Set by the start: the agent, its card session, and the chat that started it. |
 | `running` | A turn runs in the card session right now. |
 | `changedSinceStart` | The card was edited after this round started. |
+| `requestedFrom` | A chat asked for the card while its agent was busy in the same folder; it is told on hand-in. |
+| `state` | Worked out on every read, never stored; `null` where there is nothing to say. See below. |
+
+| `state.kind` | Further fields | When |
+|---|---|---|
+| `queued` | `behind`: a card id | In `ready`; its agent finishes that card in the same folder first. |
+| `waiting_quota` | `model`, `until` | In `ready`; the model is marked unavailable until then. |
+| `running` | `since?` | A turn runs in the card session. |
+| `needs_you` | `reason` | A question waits for the person in the card session, or a tmux session created from it waits for an approval. |
+| `idle` | `waitingFor?` | Nothing runs; `waitingFor` names tmux sessions or agents the card's agent started and waits for. |
+| `stuck` | `reason` | Ended twice without a hand-in, the second time after a reminder. |
+| `error` | `reason` | A refused start, a failed turn, or a lost card session. |
 
 #### `GET /projects/:slug/cards`
 
@@ -2593,7 +2607,7 @@ first card. `includeArchived=true` adds archived cards.
 |---|---|---|
 | `title` | yes | |
 | `description`, `instructions`, `doneWhen` | no | Text. |
-| `column` | no | `ideas` (default) or `ready`. |
+| `column` | no | `ideas` (default) or `ready`. `ready` needs an agent on the card or the project (`400`). |
 | `execution` | no | `{agent?, model?, mode?, tool?, toolModel?, builder?}`, checked like card defaults. |
 | `by` | no | `{agent, session?}` when an agent creates it: the card then goes to `ideas` whatever `column` says. |
 
@@ -2610,8 +2624,14 @@ first card. `includeArchived=true` adds archived cards.
 | `moved` | `from`, `to` |
 | `edited` | `fields` |
 | `started` | `agent`, `session`, `execution`, `instructions` (`{project?, card?}`), `doneWhen?`, `freshSession` |
-| `start_failed` | `error`: the turn did not start |
-| `turn_error` | `error`: the turn ran and ended with an engine error |
+| `start_failed` | `error`: the turn did not start, or a start from `ready` was refused |
+| `turn_error` | `error`: a turn in the card session ended with an engine error |
+| `recovered` | none: a turn ran fine after a failed one |
+| `reminded` | none: a turn ended without a hand-in; the agent was reminded |
+| `stuck` | `reason` |
+| `resumed` | none: somora restarted and the round goes on |
+| `lost` | `error`: the card session is gone |
+| `used` | `used`: `{turns, models, engines, durationMs, tokensIn, tokensOut, tmux: [{name, tool?, model?}], delegated: [{tool, to}]}`, collected by somora on hand-in |
 | `plan` | `items` (`[{text, done?}]`) |
 | `note` | `text` |
 | `submitted` | `summary`, `evidence?`, `doneWhenMet?` |
@@ -2628,7 +2648,9 @@ A running round keeps what it started with.
 
 `{column, index?}`: moves the card to that column, at `index` among its
 cards (default: the end). `409` for `in_progress`: a card gets there
-only by being started.
+only by being started. `400` for `ready` when no agent is set on the
+card or the project. A card in `ready` starts by itself once its agent
+is free in the project's working folder.
 
 #### `POST /projects/:slug/cards/:id/send-back`
 
@@ -2648,13 +2670,17 @@ No body. `409` while the card is in progress.
 
 #### `POST /projects/:slug/cards/:id/start`
 
-`{by?: {agent, session}}`, `by` being the chat that asked for it. From
-`ideas` or `ready`: the card moves to `in_progress`, its agent gets a
+`{by?: {agent, session}}`, `by` being the chat that asked for it; no
+`by` is the person's **Start**. From `ideas` or `ready`: the card moves
+to `in_progress`, its agent gets a
 card session (or continues in its own from an earlier round) with the
 project pinned and the card's model set, and a turn starts there with
 `origin: {kind: "card", project, cardId, round}`.
 
-Returns `202 {card, agent, session, round, freshSession}`. `409` when
+Returns `202 {card, agent, session, round, freshSession}`. When the
+agent works on another card in the same folder, the card goes to the
+top of `ready` instead and starts after it: `202 {card, agent, queued:
+true, behind}`. `409` when
 the card is already started, in review or done, or when a turn of its
 previous round still runs in that round's session; `400` when no agent is
 set on the card or the project, or the agent, model or builder does not

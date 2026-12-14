@@ -19,6 +19,7 @@ import {
   createCard,
   editCard,
   findCardProject,
+  flushUsed,
   getCard,
   moveCard,
   sendBack,
@@ -31,11 +32,25 @@ import { CARD_COLUMNS, type Card, type CardActor } from '../../projects/cards/ty
 import { readProject } from '../../projects/store.ts';
 import { PROJECT_SLUG_RE, type ProjectFrontmatter } from '../../projects/types.ts';
 import type { TurnOrigin } from '../../types/turn-origin.ts';
+import { cardTick, configureCardAuto, kickScheduler, onCardTurnSettled, statesFor, usedFromRows, type CardProbe } from '../../projects/cards/auto.ts';
+import type { CardState } from '../../projects/cards/types.ts';
+import { modelForKind, resolveAnyRef } from '../../config/types.ts';
+import { loadPersona } from '../../persona/loader.ts';
+import { modelRef, modelUnavailable } from '../../engine/model-availability.ts';
+import { getHistory, isSessionArchived, resolveSessionId, sessionMetaStore } from '../../storage/sessions.ts';
+import { listTmuxOrigins, originKey } from '../../tmux/origin-store.ts';
+import { readAttentionMirror } from '../../tmux/attention.ts';
+import { openAsyncQuestion } from '../async-questions.ts';
+import { pendingQuestion } from '../builder-questions.ts';
+import type { Inbox } from '../inbox.ts';
+import { onTurnSettled, STOPPED_BY_USER } from '../start-turn.ts';
+import { listWork } from '../work-ledger.ts';
 import { publishCardChange } from '../activity-stream.ts';
 import { logger } from '../logger.ts';
 import { config } from '../server-state.ts';
 import { DequeuedError, getSessionLockStatus } from '../session-queue.ts';
 import { startTurn } from '../start-turn.ts';
+
 import { openWork } from '../work-ledger.ts';
 
 const ByAgent = z.object({ agent: z.string().min(1), session: z.string().min(1).optional() });
@@ -83,11 +98,60 @@ export interface CardView extends Card {
   running: boolean;
   /** The specification changed after this round started. */
   changedSinceStart: boolean;
+  /** Queued, waiting for its model, running, needs you, idle, stuck, error — or null. */
+  state: CardState | null;
 }
 
-function view(project: ProjectFrontmatter, card: Card): CardView {
+function viewWith(project: ProjectFrontmatter, card: Card, state: CardState | null): CardView {
   const running = card.column === 'in_progress' && card.run ? getSessionLockStatus(card.run.agent, card.run.session).busy : false;
-  return { ...card, running, changedSinceStart: changedSinceStart(project, card) };
+  return { ...card, running, changedSinceStart: changedSinceStart(project, card), state };
+}
+
+async function view(project: ProjectFrontmatter, card: Card): Promise<CardView> {
+  const states = await statesFor(project.slug, [card]);
+  return viewWith(project, card, states.get(card.id) ?? null);
+}
+
+/** What the server knows about a card session right now. */
+async function probe(agent: string, session: string): Promise<CardProbe> {
+  const lock = getSessionLockStatus(agent, session);
+  const question = pendingQuestion(agent, session) !== null || (await openAsyncQuestion(agent, session).catch(() => null)) !== null;
+  const attention = readAttentionMirror();
+  const tmuxBlocked: string[] = [];
+  const tmuxRunning: string[] = [];
+  for (const o of listTmuxOrigins()) {
+    if (o.agent !== agent || o.session !== session) continue;
+    const st = attention[originKey(o.target, o.name)]?.state;
+    if (st === 'blocked') tmuxBlocked.push(o.name);
+    else if (st === 'running') tmuxRunning.push(o.name);
+  }
+  const delegated = listWork({ requester: { agent, session }, states: ['queued', 'running'] }).map((w) => w.target.agent);
+  return {
+    busy: lock.busy || lock.queueLength > 0,
+    ...(lock.activeSince ? { activeSince: lock.activeSince } : {}),
+    question,
+    tmuxBlocked,
+    tmuxRunning,
+    delegated: [...new Set(delegated)],
+  };
+}
+
+/** The card's model (or the agent's own) is marked unavailable: until when. */
+async function modelWait(agent: string, model: string | undefined): Promise<{ model: string; until: number } | null> {
+  const persona = await loadPersona(agent).catch(() => null);
+  const ref = model ?? persona?.model;
+  if (!ref || !persona) return null;
+  const resolved = resolveAnyRef(config, ref);
+  const m = resolved ? modelForKind(resolved, persona.kind) : null;
+  if (!m) return null;
+  const mark = modelUnavailable(modelRef(m));
+  return mark ? { model: ref, until: mark.until } : null;
+}
+
+async function sessionAlive(agent: string, session: string): Promise<boolean> {
+  const id = await resolveSessionId(agent, session).catch(() => null);
+  if (!id) return false;
+  return !isSessionArchived(id, await sessionMetaStore.get(agent, id));
 }
 
 function actor(by: z.infer<typeof ByAgent> | undefined): CardActor {
@@ -100,10 +164,10 @@ function configureRuntime(): void {
     async dispatchCardTurn({ agent, session, text, origin, onFailed }) {
       const workId = `card-${randomUUID()}`;
       openWork({ id: workId, origin, target: { agent, session }, text, waiting: false, wake: 'never' });
+      // A turn that ran and failed is recorded when it settles (auto.ts).
       void startTurn({ agent, session, text, workId, origin })
         .then((result) => {
           if (!result) onFailed('the turn did not start', 'start');
-          else if (result.error) onFailed(result.error, 'turn');
         })
         .catch((err: unknown) => {
           // Taken out of the queue by the person: not a failure of the card.
@@ -120,16 +184,68 @@ function configureRuntime(): void {
         logger.warn({ msg: 'cards.wake_failed', agent, session, err: (err as Error).message });
       });
     },
-    changed: publishCardChange,
+    changed: (project, id) => {
+      publishCardChange(project, id);
+      kickScheduler();
+    },
     sessionBusy: (agent, session) => {
       const st = getSessionLockStatus(agent, session);
       return st.busy || st.queueLength > 0;
     },
+    raiseNotice: (key, n) => inbox?.raise(key, { kind: 'card', ...n }, { count: false }),
+    resolveNotice: (key) => inbox?.resolve(key),
+    collectUsed: async (agent, session, sinceMs) => usedFromRows(await getHistory(agent, session), sinceMs),
+  });
+  configureCardAuto({
+    config: () => config,
+    probe,
+    modelWait,
+    sessionAlive,
+    sessionRows: (agent, session) => getHistory(agent, session),
+    dispatchWake: async ({ agent, session, text, ref }) => {
+      const origin: TurnOrigin = { kind: 'wake', about: 'system', ref, cause: 'card' };
+      const workId = `card-wake-${randomUUID()}`;
+      openWork({ id: workId, origin, target: { agent, session }, text, waiting: false, wake: 'never' });
+      void startTurn({ agent, session, text, workId, origin }).catch((err: unknown) => {
+        if (err instanceof DequeuedError) return;
+        logger.warn({ msg: 'cards.wake_failed', agent, session, err: (err as Error).message });
+      });
+    },
+    changed: (project, id) => {
+      publishCardChange(project, id);
+      kickScheduler();
+    },
+    raiseNotice: (key, n) => inbox?.raise(key, { kind: 'card', ...n }, { count: false }),
+    resolveNotice: (key) => inbox?.resolve(key),
   });
 }
 
-export function registerCardRoutes(app: Hono): void {
+let inbox: Inbox | null = null;
+let tickTimer: NodeJS.Timeout | null = null;
+/** How often cards are looked at without an event: model marks running
+ *  out, a tmux approval that has waited a while, states to refresh. */
+const CARD_TICK_MS = 30_000;
+
+export function registerCardRoutes(app: Hono, deps: { inbox?: Inbox; tick?: boolean } = {}): void {
+  inbox = deps.inbox ?? null;
   configureRuntime();
+  // Every turn in a card session: a failure goes on the card, an end
+  // without a hand-in gets its reminder (auto.ts).
+  onTurnSettled(({ agent, session, origin, result, error }) => {
+    if (!/_card-/.test(session)) return;
+    void flushUsed(agent, session).catch(() => undefined);
+    const outcome = error ? (error instanceof DequeuedError ? 'skipped' : 'threw') : !result ? 'skipped' : result.error === STOPPED_BY_USER ? 'stopped' : result.error ? 'failed' : 'ok';
+    const message = error ? (error as Error).message : result?.error;
+    void onCardTurnSettled({ agent, session, order: origin.kind === 'card', outcome, ...(message ? { error: message } : {}) }).catch((err: unknown) =>
+      logger.warn({ msg: 'cards.turn_settled_failed', agent, session, err: (err as Error).message }),
+    );
+  });
+  if (!tickTimer && deps.tick !== false) {
+    tickTimer = setInterval(() => {
+      void cardTick().catch((err: unknown) => logger.warn({ msg: 'cards.tick_failed', err: (err as Error).message }));
+    }, CARD_TICK_MS);
+    tickTimer.unref?.();
+  }
 
   function gate(c: Context): Response | null {
     if (!config.projects?.enabled) return c.json({ error: 'projects feature is disabled (config.projects.enabled=false)' }, 503);
@@ -169,7 +285,8 @@ export function registerCardRoutes(app: Hono): void {
     act(c, async (slug) => {
       const board = await boardOf(slug, { includeArchived: c.req.query('includeArchived') === 'true' });
       const project = await projectOf(slug);
-      return c.json({ prefix: board.prefix, cards: board.cards.map((card) => view(project, card)) });
+      const states = await statesFor(slug, board.cards);
+      return c.json({ prefix: board.prefix, cards: board.cards.map((card) => viewWith(project, card, states.get(card.id) ?? null)) });
     }),
   );
 
@@ -179,14 +296,14 @@ export function registerCardRoutes(app: Hono): void {
       if (!b.ok) return b.res;
       const { by, ...input } = b.data;
       const card = await createCard(slug, input, actor(by), config);
-      return c.json({ card: view(await projectOf(slug), card) }, 201);
+      return c.json({ card: await view(await projectOf(slug), card) }, 201);
     }),
   );
 
   app.get('/projects/:slug/cards/:id', (c) =>
     act(c, async (slug, id) => {
       const { card, history } = await getCard(slug, id);
-      return c.json({ card: view(await projectOf(slug), card), history });
+      return c.json({ card: await view(await projectOf(slug), card), history });
     }),
   );
 
@@ -195,7 +312,7 @@ export function registerCardRoutes(app: Hono): void {
       const b = await body(c, EditBody);
       if (!b.ok) return b.res;
       const card = await editCard(slug, id, b.data, config);
-      return c.json({ card: view(await projectOf(slug), card) });
+      return c.json({ card: await view(await projectOf(slug), card) });
     }),
   );
 
@@ -204,7 +321,7 @@ export function registerCardRoutes(app: Hono): void {
       const b = await body(c, MoveBody);
       if (!b.ok) return b.res;
       const card = await moveCard(slug, id, b.data.column, b.data.index);
-      return c.json({ card: view(await projectOf(slug), card) });
+      return c.json({ card: await view(await projectOf(slug), card) });
     }),
   );
 
@@ -213,7 +330,7 @@ export function registerCardRoutes(app: Hono): void {
       const b = await body(c, SendBackBody);
       if (!b.ok) return b.res;
       const card = await sendBack(slug, id, b.data.notes);
-      return c.json({ card: view(await projectOf(slug), card) });
+      return c.json({ card: await view(await projectOf(slug), card) });
     }),
   );
 
@@ -222,7 +339,7 @@ export function registerCardRoutes(app: Hono): void {
       const b = await body(c, NoteBody);
       if (!b.ok) return b.res;
       const card = await addNote(slug, id, b.data.text, actor(b.data.by));
-      return c.json({ card: view(await projectOf(slug), card) });
+      return c.json({ card: await view(await projectOf(slug), card) });
     }),
   );
 
@@ -230,7 +347,7 @@ export function registerCardRoutes(app: Hono): void {
     app.post(`/projects/:slug/cards/:id/${path}`, (c) =>
       act(c, async (slug, id) => {
         const card = await setArchived(slug, id, archived);
-        return c.json({ card: view(await projectOf(slug), card) });
+        return c.json({ card: await view(await projectOf(slug), card) });
       }),
     );
   }
@@ -240,7 +357,8 @@ export function registerCardRoutes(app: Hono): void {
       const b = await body(c, StartBody);
       if (!b.ok) return b.res;
       const r = await startCard(slug, id, actor(b.data.by), config);
-      return c.json({ card: view(await projectOf(slug), r.card), agent: r.agent, session: r.session, round: r.round, freshSession: r.freshSession }, 202);
+      if (r.queued) return c.json({ card: await view(await projectOf(slug), r.card), agent: r.agent, queued: true, behind: r.behind }, 202);
+      return c.json({ card: await view(await projectOf(slug), r.card), agent: r.agent, session: r.session, round: r.round, freshSession: r.freshSession }, 202);
     }),
   );
 
@@ -249,7 +367,7 @@ export function registerCardRoutes(app: Hono): void {
       const b = await body(c, PlanBody);
       if (!b.ok) return b.res;
       const card = await setPlan(slug, id, b.data.items, actor(b.data.by));
-      return c.json({ card: view(await projectOf(slug), card) });
+      return c.json({ card: await view(await projectOf(slug), card) });
     }),
   );
 
@@ -259,7 +377,7 @@ export function registerCardRoutes(app: Hono): void {
       if (!b.ok) return b.res;
       const { by, ...input } = b.data;
       const card = await submitCard(slug, id, input, actor(by));
-      return c.json({ card: view(await projectOf(slug), card) });
+      return c.json({ card: await view(await projectOf(slug), card) });
     }),
   );
 
@@ -272,7 +390,7 @@ export function registerCardRoutes(app: Hono): void {
     if (!slug) return c.json({ error: `no project has cards named like '${id}'` }, 404);
     try {
       const { card, history } = await getCard(slug, id);
-      return c.json({ project: slug, card: view(await projectOf(slug), card), history });
+      return c.json({ project: slug, card: await view(await projectOf(slug), card), history });
     } catch (err) {
       if (err instanceof CardError) return c.json({ error: err.message }, err.status);
       return c.json({ error: (err as Error).message }, 500);

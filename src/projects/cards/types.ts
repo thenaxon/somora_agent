@@ -25,8 +25,9 @@ export const CARD_ID_RE = new RegExp(`^(${CARD_PREFIX_RE.source.slice(1, -1)})-(
 export const CardExecutionSchema = CardDefaultsSchema.omit({ instructions: true });
 export type CardExecution = z.infer<typeof CardExecutionSchema>;
 
-/** Who did something: a person at a client, or an agent in a session. */
-export type CardActor = { human: true } | { agent: string; session?: string };
+/** Who did something: a person at a client, an agent in a session, or
+ *  somora itself (a start from Ready, a reminder). */
+export type CardActor = { human: true } | { agent: string; session?: string } | { system: true };
 
 export const CardRunSchema = z.object({
   /** The agent working the card and its card session. */
@@ -60,6 +61,9 @@ export const CardFrontmatterSchema = z.object({
   /** 0 before the first start; each start counts one up. */
   round: z.number().int().min(0).default(0),
   run: CardRunSchema.optional(),
+  /** A chat asked for the card while its agent was busy in the same
+   *  folder: it waits in Ready, and this chat is told on hand-in. */
+  requestedFrom: z.object({ agent: z.string().min(1), session: z.string().min(1) }).optional(),
 });
 export type CardFrontmatter = z.infer<typeof CardFrontmatterSchema>;
 
@@ -67,6 +71,38 @@ export type CardFrontmatter = z.infer<typeof CardFrontmatterSchema>;
 export interface Card extends CardFrontmatter {
   description: string;
 }
+
+/** What ran in a round (design §5.4): from the card session's own record. */
+export interface CardUsed {
+  turns: number;
+  /** `provider/model` (or the engine when no model was stamped) → turns. */
+  models: Record<string, number>;
+  engines: string[];
+  durationMs: number;
+  tokensIn: number;
+  tokensOut: number;
+  /** tmux sessions created from the card session. */
+  tmux: Array<{ name: string; tool?: string; model?: string }>;
+  /** Work handed to others: builders, helpers, colleagues. */
+  delegated: Array<{ tool: string; to: string }>;
+}
+
+/**
+ * The card's state right now (design §3.3), derived, never stored:
+ * Ready — `queued` (its agent works another card in the same folder),
+ * `waiting_quota` (its model is marked unavailable), `error`;
+ * In progress — `running`, `needs_you`, `idle` (nothing runs; with
+ * `waitingFor` when the agent waits for tmux or a builder), `stuck`,
+ * `error`. Null where there is nothing to say.
+ */
+export type CardState =
+  | { kind: 'queued'; behind: string }
+  | { kind: 'waiting_quota'; model: string; until: string }
+  | { kind: 'running'; since?: string }
+  | { kind: 'needs_you'; reason: string }
+  | { kind: 'idle'; waitingFor?: string }
+  | { kind: 'stuck'; reason: string }
+  | { kind: 'error'; reason: string };
 
 /** One line of the history file. */
 export type CardEvent = { ts: string; by: string; round: number } & (
@@ -83,6 +119,18 @@ export type CardEvent = { ts: string; by: string; round: number } & (
       freshSession: boolean;
     }
   | { type: 'start_failed'; error: string }
+  /** somora restarted while the round ran; the card session goes on. */
+  | { type: 'resumed' }
+  /** The card session is gone (deleted or archived) — the round cannot go on. */
+  | { type: 'lost'; error: string }
+  /** A turn ran fine again after a failed one. */
+  | { type: 'recovered' }
+  /** The agent's turn ended without a hand-in; it was asked to submit or say what is missing. */
+  | { type: 'reminded' }
+  /** It ended again without a hand-in after the reminder. */
+  | { type: 'stuck'; reason: string }
+  /** What actually ran in the round, collected by somora on hand-in. */
+  | { type: 'used'; used: CardUsed }
   /** The card's turn ran but ended with an engine error. */
   | { type: 'turn_error'; error: string }
   | { type: 'plan'; items: Array<{ text: string; done?: boolean }> }

@@ -206,6 +206,7 @@ export const cardStart: ToolDefinition<z.infer<typeof StartInput>> = {
   description:
     'Start a card when the person asks you to ("do HC-12"). The card moves to In progress and its agent works on it in a card session of its own, with the card\'s model and the project\'s working folder — not in this chat. ' +
     'You get the agent and session back; when the card is handed in, this chat is told. A card sent back from Review starts its next round the same way. ' +
+    'If its agent is still working on another card in the same folder, the card waits at the top of Ready (queued: true, behind: that card) and starts by itself after it. ' +
     'Start only cards the person asked for.',
   inputSchema: StartInput,
   jsonSchema: {
@@ -219,7 +220,8 @@ export const cardStart: ToolDefinition<z.infer<typeof StartInput>> = {
   async handler(input, ctx) {
     const id = normId(input.card);
     const project = await projectOf('card_start', id);
-    const r = await call<{ agent: string; session: string; round: number }>('card_start', 'POST', cardPath(project, id, 'start'), { by: by(ctx) });
+    const r = await call<{ agent: string; session?: string; round?: number; queued?: boolean; behind?: string }>('card_start', 'POST', cardPath(project, id, 'start'), { by: by(ctx) });
+    if (r.queued) return { card: id, project, started: false, queued: true, agent: r.agent, behind: r.behind, note: `${r.agent} is working on ${r.behind} in the same folder; ${id} starts by itself after it.` };
     return { card: id, project, started: true, agent: r.agent, session: r.session, round: r.round };
   },
 };

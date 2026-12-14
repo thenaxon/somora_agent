@@ -2567,6 +2567,7 @@ input, textarea { font: inherit; color: inherit; background: none; border: 0; ou
 .inbox-text code { font-family: 'JetBrains Mono', monospace; font-size: 11px; background: rgba(var(--tint-rgb), 0.06); padding: 0 4px; border-radius: 4px; }
 .inbox-text a, .inbox-link { color: var(--accent, var(--accent)); word-break: break-all; }
 .inbox-link { font-size: 11px; }
+button.inbox-link { background: none; border: 0; padding: 0; cursor: pointer; text-align: left; font: inherit; font-size: 11px; color: var(--accent); }
 .inbox-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--text-3); font-size: 11px; }
 .inbox-meta button, .inbox-muted-row button, .inbox-muted-toggle {
   margin-left: auto;

@@ -2,20 +2,26 @@
 // and prefixes, a start with its card session and brief, a round 2 after
 // "send back", and the agents' card tools over a real loopback server.
 // Run: npm test src/projects/cards/cards.test.mts (SOMORA_HOME is a throwaway dir)
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
-import { ConfigSchema } from '../../config/types.ts';
-import { setConfig } from '../../server/server-state.ts';
-import { registerCardRoutes } from '../../server/routes/cards.ts';
-import { registerProjectRoutes } from '../../server/routes/projects.ts';
-import { sessionMetaStore } from '../../storage/sessions.ts';
-import { writeProject } from '../store.ts';
 import type { TurnOrigin } from '../../types/turn-origin.ts';
-import { configureCardRuntime, suggestCardPrefix } from './service.ts';
+
+// A home of this file's own: the suite runs files in parallel on one
+// throwaway home, and card queues span every project in it.
+process.env.SOMORA_HOME = mkdtempSync(join(tmpdir(), 'somora-cards-'));
+const { ConfigSchema } = await import('../../config/types.ts');
+const { setConfig } = await import('../../server/server-state.ts');
+const { registerCardRoutes } = await import('../../server/routes/cards.ts');
+const { registerProjectRoutes } = await import('../../server/routes/projects.ts');
+const { sessionMetaStore } = await import('../../storage/sessions.ts');
+const { writeProject } = await import('../store.ts');
+const { configureCardRuntime, suggestCardPrefix } = await import('./service.ts');
 
 const home = process.env.SOMORA_HOME;
 assert.ok(home && !home.endsWith('/.somora'), 'needs a throwaway SOMORA_HOME');
@@ -54,7 +60,7 @@ assert.equal(suggestCardPrefix('42', []), 'P');
 
 const app = new Hono();
 registerProjectRoutes(app, { publish: (async () => undefined) as never });
-registerCardRoutes(app);
+registerCardRoutes(app, { tick: false });
 const turns: Array<{ agent: string; session: string; text: string; origin: TurnOrigin; onFailed: (e: string, p: 'start' | 'turn') => void }> = [];
 const busy = new Set<string>();
 const wakes: Array<{ agent: string; session: string; text: string }> = [];
@@ -134,9 +140,12 @@ let session = '';
   const again = await req('POST', `${P}/HC-1/start`, { by: { agent: 'cd-other', session: 'chat-1' } });
   assert.equal(again.status, 409);
   assert.match(again.json.error, /already started/);
-  // Two starts at once: exactly one wins.
+  // Two starts at once: exactly one wins (another agent: cd-chat is busy with HC-1).
+  await req('PATCH', `${P}/HC-3`, { execution: { agent: 'cd-other' } });
   const both = await Promise.all([req('POST', `${P}/HC-3/start`, {}), req('POST', `${P}/HC-3/start`, {})]);
   assert.deepEqual(both.map((r) => r.status).sort(), [202, 409]);
+  assert.ok(both.some((r) => r.json.session), 'one of them started');
+  await req('POST', `${P}/HC-3/move`, { column: 'ideas' });
   // Editing a running card: the round keeps its spec, the board says so.
   await req('PATCH', `${P}/HC-1`, { instructions: 'Also update the docs.' });
   assert.equal((await req('GET', `${P}/HC-1`)).json.card.changedSinceStart, true);
@@ -177,8 +186,9 @@ let session = '';
   const { json } = await req('GET', `${P}/HC-1`);
   assert.equal(json.card.changedSinceStart, false);
   const types = json.history.map((e: any) => e.type);
-  assert.deepEqual(types, ['created', 'started', 'edited', 'plan', 'note', 'submitted', 'sent_back', 'started']);
+  assert.deepEqual(types, ['created', 'started', 'edited', 'plan', 'note', 'submitted', 'used', 'sent_back', 'started']);
   assert.equal(json.history[4].by, 'human');
+  await req('POST', `${P}/HC-1/submit`, { by: { agent: 'cd-chat', session }, summary: 'Fixed' });
 }
 
 // ── agent A, then B, then A again; a leftover session name ─────────
@@ -284,21 +294,30 @@ let session = '';
 
 // ── done, archive; In progress cannot be archived ──────────────────
 {
-  assert.equal((await req('POST', `${P}/HC-1/archive`)).status, 409);
-  await req('POST', `${P}/HC-1/submit`, { by: { agent: 'cd-chat', session }, summary: 'Fixed' });
+  const running = await req('POST', P, { title: 'Running', column: 'ready' });
+  const rid = running.json.card.id as string;
+  const rs = await req('POST', `${P}/${rid}/start`, {});
+  assert.equal((await req('POST', `${P}/${rid}/archive`)).status, 409, 'In progress cannot be archived');
+  await req('POST', `${P}/${rid}/submit`, { by: { agent: 'cd-chat', session: rs.json.session }, summary: 'x' });
+  await req('POST', `${P}/${rid}/move`, { column: 'done' });
   assert.equal((await req('POST', `${P}/HC-1/move`, { column: 'done' })).json.card.column, 'done');
   assert.equal((await req('POST', `${P}/HC-1/archive`)).json.card.archived, true);
   assert.equal((await req('GET', P)).json.cards.some((c: any) => c.id === 'HC-1'), false);
   assert.equal((await req('GET', `${P}?includeArchived=true`)).json.cards.some((c: any) => c.id === 'HC-1'), true);
   const hist = (await req('GET', `${P}/HC-1`)).json.history.map((e: any) => e.type);
-  assert.deepEqual(hist.slice(-3), ['submitted', 'done', 'archived']);
+  assert.deepEqual(hist.filter((t: string) => t !== 'used').slice(-3), ['submitted', 'done', 'archived']);
   assert.ok(changes.includes('home-cinema/HC-1'));
 }
 
 // ── no agent anywhere: the start says what to pick ─────────────────
 {
-  const c = await req('POST', '/projects/hydro-cell/cards', { title: 'Pump', column: 'ready' });
+  // Ready means "start when free": not without an agent.
+  const r = await req('POST', '/projects/hydro-cell/cards', { title: 'Pump', column: 'ready' });
+  assert.equal(r.status, 400);
+  assert.match(r.json.error, /pick an agent before it goes to Ready/);
+  const c = await req('POST', '/projects/hydro-cell/cards', { title: 'Pump' });
   assert.equal(c.json.card.id, 'HY-1');
+  assert.equal((await req('POST', '/projects/hydro-cell/cards/HY-1/move', { column: 'ready' })).status, 400);
   const s = await req('POST', '/projects/hydro-cell/cards/HY-1/start', {});
   assert.equal(s.status, 400);
   assert.match(s.json.error, /names no agent/);
