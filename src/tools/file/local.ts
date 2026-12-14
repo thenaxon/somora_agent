@@ -428,9 +428,13 @@ function tryRipgrep(
   limit: number,
   opts: SearchOptions,
 ): Promise<SearchResult | null> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const rg = process.env.RG_BIN ?? 'rg';
     const child = spawn(rg, [...rgArgs(pattern, limit, opts), '--', cwd], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', (d: Buffer) => {
+      if (stderr.length < 4000) stderr += d.toString('utf8');
+    });
     const stdoutChunks: Buffer[] = [];
     let truncated = false;
     let bytesSeen = 0;
@@ -450,16 +454,30 @@ function tryRipgrep(
       stdoutChunks.push(d);
     });
     child.on('error', () => resolve(null)); // rg not found / spawn fail
-    child.on('close', () => {
+    child.on('close', (code) => {
       try {
         const out = Buffer.concat(stdoutChunks).toString('utf8');
+        // rg exits 2 on an error. With nothing found and a reason given
+        // (a bad pattern, a missing folder) that is the answer — an empty
+        // result read as "the text is not there" (review 2026-11-30, C11).
+        // Exit 2 WITH hits is a partial search (an unreadable file): the
+        // hits stand.
+        const failed = code === 2 && !truncated && stderr.trim() !== '';
         if (opts.filesOnly) {
           const all = out.split('\n').filter((l) => l.trim() !== '');
+          if (failed && all.length === 0) {
+            reject(new Error(`file_search: ripgrep failed: ${stderr.trim().split('\n').slice(0, 4).join(' ').slice(0, 400)}`));
+            return;
+          }
           const files = all.slice(0, limit);
           resolve({ count: files.length, truncated: truncated || all.length > limit, hits: [], files });
           return;
         }
         const parsed = parseRgJson(out, limit);
+        if (failed && parsed.hits.length === 0) {
+          reject(new Error(`file_search: ripgrep failed: ${stderr.trim().split('\n').slice(0, 4).join(' ').slice(0, 400)}`));
+          return;
+        }
         const budgeted = applyTextBudget(parsed.hits);
         resolve({
           count: budgeted.hits.length,
