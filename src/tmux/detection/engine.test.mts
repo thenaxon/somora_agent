@@ -162,13 +162,19 @@ test('Rust regex syntax is translated: flags, \\x{…}, \\A, \\z, \\p{…}', () 
   assert.equal(rustRegex('(?m)^b$').test('a\nb\nc'), true);
   assert.equal(rustRegex('(?s)a.b').test('a\nb'), true);
   assert.equal(rustRegex('^[\\x{2800}-\\x{28FF}] Working$').test('⠏ Working'), true);
+  // Rust's x flag (herdr's copilot manifest 2026.12.05.2): spaces and # comments are not part of the pattern.
+  const verbose = rustRegex('(?imx)^ esc \\  to # the key\n [\\x20\\t]* cancel \\# $');
+  assert.equal(verbose.test('Esc to cancel#'), true);
+  assert.equal(verbose.test('Esc  to cancel#'), false, 'an escaped space is one space');
+  assert.equal(verbose.test('esctocancel#'), false);
+  assert.equal(rustRegex('(?x)[a b]+').test(' '), false, 'whitespace inside a class is dropped too');
   assert.equal(rustRegex('end\\z').test('the end'), true);
   assert.equal(rustRegex('end\\z').test('the end\n'), false);
   assert.equal(rustRegex('\\A> You').test('> You are'), true);
   assert.equal(rustRegex('\\A> You').test('x\n> You'), false);
   assert.equal(rustRegex('\\p{Alphabetic}+ing\\b').test('Thinking about'), true);
   assert.throws(() => rustRegex('a(?i)b'), /inside the pattern/);
-  assert.throws(() => rustRegex('(?x)a b'), /not supported/);
+  assert.throws(() => rustRegex('(?U)a+'), /not supported/);
 });
 
 test('a manifest is checked before use', () => {

@@ -1,8 +1,8 @@
 {
  "repository": "https://github.com/herdrdev/herdr",
  "path": "distribution/agent-detection",
- "commit": "ee5bfb5041bb3e4a49d591c72308aae3c81ecdde",
- "date": "2026-10-29",
+ "commit": "fc0f99a5c54e40e60270c4f91c20ebaef03bb924",
+ "date": "2026-12-05",
  "license": "Apache-2.0",
  "changes": "Converted by somora from herdr's TOML manifests to JSON (one file per agent); the rules themselves are unchanged. somora's own additions live apart in ../somora-rules/.",
  "agents": [
@@ -113,8 +113,8 @@
   },
   {
    "id": "copilot",
-   "version": "2026.08.29.1",
-   "rules": 3
+   "version": "2026.12.05.2",
+   "rules": 4
   }
  ]
 }

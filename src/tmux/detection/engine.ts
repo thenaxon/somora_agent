@@ -88,24 +88,53 @@ export const ENGINE_VERSION = 3;
 
 // ─── Rust regex → JavaScript ────────────────────────────────────────
 
+/** Rust's `x` flag, which JavaScript lacks: whitespace and `#` comments
+ *  (to the end of the line) are not part of the pattern, inside
+ *  character classes too; `\ ` and `\#` are a literal space and `#`. */
+export function stripVerbose(src: string): string {
+  let out = '';
+  for (let i = 0; i < src.length; i += 1) {
+    const ch = src[i]!;
+    if (ch === '\\') {
+      const next = src[i + 1];
+      if (next === ' ') out += '\\x20';
+      else if (next === '#') out += '#';
+      else if (next !== undefined) out += ch + next;
+      else out += ch;
+      i += 1;
+    } else if (ch === '#') {
+      const nl = src.indexOf('\n', i);
+      if (nl < 0) break;
+      i = nl;
+    } else if (!/\s/.test(ch)) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
 /** Translate a Rust `regex` pattern to a JavaScript RegExp (unicode
  *  mode). Covers what herdr's manifests use: leading inline flags
- *  `(?ims)`, `\x{…}`, `\A`, `\z`, `\p{…}`. Throws on what it cannot
+ *  `(?imsx)`, `\x{…}`, `\A`, `\z`, `\p{…}`. Throws on what it cannot
  *  translate faithfully. */
 export function rustRegex(pattern: string): RegExp {
   let src = pattern;
   let flags = 'u';
+  let verbose = false;
   const lead = /^\(\?([a-zA-Z]+)\)/.exec(src);
   if (lead) {
     for (const f of lead[1]!) {
       if (f === 'i' || f === 'm' || f === 's') {
         if (!flags.includes(f)) flags += f;
+      } else if (f === 'x') {
+        verbose = true;
       } else {
         throw new Error(`inline flag "${f}" is not supported`);
       }
     }
     src = src.slice(lead[0].length);
   }
+  if (verbose) src = stripVerbose(src);
   if (/\(\?[a-zA-Z]+[):]/.test(src)) throw new Error('inline flags inside the pattern are not supported');
   if (/\\[QEhHKG]/.test(src)) throw new Error('escape not supported in JavaScript');
   // Walk the pattern so escapes are rewritten only where they are escapes.
