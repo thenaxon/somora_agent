@@ -21,6 +21,7 @@
 import { mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { homedir } from 'node:os';
 import { logger } from '../server/logger.ts';
 import type { NormalizedEvent } from '../types/events.ts';
 import type { ToolDefinition } from '../tools/types.ts';
@@ -68,6 +69,9 @@ interface CodexCliMeta {
    *  thread/resume as `model` (no rethread needed with the app-server)
    *  and surfaced as an engine_meta marker. */
   codexRecordedModel?: string;
+  /** The working folder the thread last ran in (thread/resume for a
+   *  compaction by hand passes it again). */
+  codexCwd?: string;
   /** Fingerprint of the dynamic tool catalog the thread was started
    *  with. Codex keeps a thread's tools for its lifetime — `thread/resume`
    *  and `thread/fork` both ignore a new `dynamicTools` list (verified
@@ -318,8 +322,17 @@ export const codexCliEngine: AgentEngine = {
         hint: 'run `somora codex login` (or `codex login`) — the turn will fail on authentication',
       });
     }
+    // The app-server process runs in somora's own folder; the THREAD gets
+    // the session's working folder (the agent's workspace, or the pinned
+    // project's folder), as grok-cli and agy-cli do. Codex names the
+    // thread's cwd to the model as its current directory: with the private
+    // folder there, gpt-6.1-sol and -terra wrote "your working folder"
+    // files into ~/.somora/codex-home/workspace (2026-12-14). Codex's own
+    // tools are off and project docs are not read, so the cwd changes
+    // nothing else.
     const workspace = join(somoraCodexHome(), 'workspace');
     mkdirSync(workspace, { recursive: true });
+    const threadCwd = input.workdir ?? process.env.SOMORA_WORKSPACE ?? homedir();
     const launch = resolveCodexLaunch();
 
     const queue = new EventQueue();
@@ -809,7 +822,7 @@ export const codexCliEngine: AgentEngine = {
 
         const baseThreadParams = {
           model: resolvedModel.modelId,
-          cwd: workspace,
+          cwd: threadCwd,
           approvalPolicy: 'never',
           sandbox: 'danger-full-access',
           config: threadConfig,
@@ -1022,6 +1035,7 @@ export const codexCliEngine: AgentEngine = {
             engine: ENGINE,
             codexSessionId: id,
             codexRecordedModel: resolvedModel.modelId,
+            codexCwd: threadCwd,
             codexToolsFingerprint: toolsFingerprint,
             ...(advance ? { engineLastSeen: withLastSeenTs(freshMeta, ENGINE, ts()) } : {}),
           };
@@ -1086,7 +1100,7 @@ export async function compactCodexThread(args: {
         threadId: meta.codexSessionId,
         excludeTurns: true,
         model: meta.codexRecordedModel ?? args.resolvedModel.modelId,
-        cwd: workspace,
+        cwd: typeof meta.codexCwd === 'string' ? meta.codexCwd : workspace,
         approvalPolicy: 'never',
         sandbox: 'danger-full-access',
         personality: 'none',
