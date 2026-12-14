@@ -16,7 +16,8 @@ let seq = 0;
 
 /** `somora:card/home-cinema/HC-12` → its project and id, else null. */
 export function parseCardUrl(url: string): { project: string; id: string } | null {
-  const m = /^somora:card\/([a-z0-9][a-z0-9-]*)\/([A-Z][A-Z0-9]{0,5}-[0-9]+)$/.exec(url);
+  // The server's grammar: slugs /^[a-z0-9_-]+$/ (src/projects/types.ts), ids PREFIX-N.
+  const m = /^somora:card\/([a-z0-9_-]+)\/([A-Z][A-Z0-9]{0,5}-[1-9][0-9]{0,5})$/.exec(url);
   return m ? { project: m[1]!, id: m[2]! } : null;
 }
 

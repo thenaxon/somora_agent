@@ -23,6 +23,7 @@ const { archiveSession } = await import('../../storage/sessions.ts');
 const { writeProject } = await import('../store.ts');
 const { cardTick, configureCardAuto, deriveState, NEEDS_YOU_NOTICE_MS, onCardTurnSettled, reconcileCardsAfterRestart, runScheduler, usedFromRows, bareToolName } = await import('./auto.ts');
 const { configureCardRuntime, flushUsed, startCard } = await import('./service.ts');
+const { appendCardEvent } = await import('./store.ts');
 
 const home = process.env.SOMORA_HOME;
 assert.ok(home && !home.endsWith('/.somora'), 'needs a throwaway SOMORA_HOME');
@@ -164,6 +165,14 @@ const G = '/projects/gamma/cards';
   assert.equal(r.json.card.column, 'ready');
   assert.equal(r.json.card.order, 0, 'at the top of Ready');
   assert.deepEqual(r.json.card.requestedFrom, { agent: 'bo', session: 'chat-7' });
+  // A refusal recorded earlier (its cause fixed outside the card): asked
+  // for again while the agent is busy, it no longer holds the card back.
+  await appendCardEvent('gamma', want, { ts: new Date().toISOString(), by: 'somora', round: 0, type: 'start_failed', error: 'agent was missing' });
+  notices.set(`card:error:gamma/${want}`, { title: '', text: '', url: '' });
+  const again = await req('POST', `${G}/${want}/start`, { by: { agent: 'bo', session: 'chat-7' } });
+  assert.equal(again.json.queued, true);
+  assert.equal((await card('gamma', want)).history.at(-1).type, 'queued');
+  assert.ok(!notices.has(`card:error:gamma/${want}`));
   const s = (await card('gamma', busyId)).card.run.session;
   await req('POST', `${G}/${busyId}/submit`, { by: { agent: 'ada', session: s }, summary: 'ok' });
   assert.deepEqual(await runScheduler(), [want], 'the wanted card goes before the one that waited longer');
@@ -263,9 +272,11 @@ const G = '/projects/gamma/cards';
   const cutRun = (await card('alpha', cut)).card.run;
   const goneRun = (await card('gamma', gone)).card.run;
   // One whose order never reached its session (it was queued when somora went down).
-  const lostOrder = (await req('POST', '/projects/gamma/cards', { title: 'Order lost', column: 'ready', execution: { agent: 'bo' } })).json.card.id as string;
+  const lostOrder = (await req('POST', '/projects/gamma/cards', { title: 'Order lost', column: 'ready', execution: { agent: 'bo' }, instructions: 'claimed rule', description: 'claimed text' })).json.card.id as string;
   await runScheduler();
   const loRun = (await card('gamma', lostOrder)).card.run;
+  // Edited after the claim: the resend is the card as it is now, in one version.
+  await req('PATCH', `${G}/${lostOrder}`, { instructions: 'edited rule', description: 'edited text' });
   rows.set(`bo/${loRun.session}`, []);
   alive.delete(`ada/${goneRun.session}`);
   await archiveSession('ada', goneRun.session).catch(() => undefined);
@@ -282,6 +293,9 @@ const G = '/projects/gamma/cards';
   assert.equal(turns.length, before + 1, 'the lost order is sent again');
   assert.equal(turns.at(-1)!.session, loRun.session);
   assert.match(turns.at(-1)!.text, /^\[card .* · round 1\]/);
+  assert.match(turns.at(-1)!.text, /edited rule/);
+  assert.match(turns.at(-1)!.text, /edited text/);
+  assert.doesNotMatch(turns.at(-1)!.text, /claimed (rule|text)/);
   // Clean up: these hold their agent's folder.
   await req('POST', `${A}/${cut}/submit`, { by: { agent: 'ada', session: cutRun.session }, summary: 'x' });
   await req('POST', `${A}/${cut}/move`, { column: 'done' });

@@ -237,6 +237,7 @@ export type CardEventInfo = { ts: string; by: string; round: number } & (
   | { type: 'edited'; fields: string[] }
   | { type: 'started'; agent: string; session: string; execution: CardExecutionInfo; instructions: { project?: string; card?: string }; doneWhen?: string; freshSession: boolean }
   | { type: 'start_failed'; error: string }
+  | { type: 'queued'; behind: string }
   | { type: 'turn_error'; error: string }
   | { type: 'resumed' }
   | { type: 'lost'; error: string }

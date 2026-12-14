@@ -150,7 +150,8 @@ somora lets tmux pass a pane's output to a small filter that keeps
 only these reports, one file per pane in `~/.cache/somora-tmux/` on the
 machine the pane runs on, and reads the last of them with every look.
 The filter starts with the first look at a session and needs `perl`
-there; without it the screen alone decides, as before.
+there; without it the screen alone decides, as before. A pane that
+already pipes its output elsewhere gets no filter.
 
 | Agent | Reports |
 |---|---|
@@ -164,7 +165,8 @@ from either side, so a dialog only somora's rules know is not taken for
 a ready prompt. `rule` is then `program_status`, with the dialog
 (`program_status:startup/update`) or what a blocked state waits for
 (`program_status:permission`). Before `start` launches an agent the
-earlier reports of that pane are dropped; `kill` removes the file.
+earlier reports of that pane are dropped; `kill` removes the session's
+files.
 
 somora never answers a dialog by itself, startup dialogs included:
 `start` and `prompt` stop at it and report `blocked`, and the agent
@@ -200,7 +202,9 @@ tmux({ action: "explain", name: "review-1" })
 //            version, path, title, program_status, matched_rules, rules_checked }
 ```
 
-`program_status` is the agent's own last report, or `null`.
+`program_status` is the last report from the pane, `{ state, app,
+kind?, id? }` with `state` `working`, `blocked` or `idle`, or `null`.
+It counts only when `app` is the agent in the pane.
 `path` is your rule file when one is in use. When no agent is
 recognised, `explain` is `{ agent: null, processes, note }`: the
 processes in the pane and why none counts.
@@ -570,7 +574,8 @@ wait at a dialog.
 | `tmux-detection/<agent>.json` | Your own detection rules for an agent. |
 
 The agents' own state reports are kept beside the pane, in
-`~/.cache/somora-tmux/<session>.<pane>.status` on the machine it runs on.
+`~/.cache/somora-tmux/<session>.<pane id>.status` on the machine it
+runs on, for example `build-1.%12.status`.
 
 ## Troubleshooting
 

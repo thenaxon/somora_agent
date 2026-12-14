@@ -384,7 +384,7 @@ marks everything in it as read.
 | A tool server or a model has been unreachable for a day | It answers again. |
 | A Sentinel check stopped (errors, or its script copy changed) or used up its wakes for the day | The trigger is resumed and checks again, or is deleted. |
 | `subagents.tools.deny` names a tool somora does not have | The entry is fixed. |
-| A board card is ready for review, stuck, needs you, cannot start or lost its session; **Open card** shows it on its board | The card moves on (done, sent back, started, handed in). |
+| A board card is ready for review, stuck, needs you, cannot start, had a turn fail, was not resumed after a restart or lost its session; **Open card** shows it on its board | The card moves on (done, sent back, started, handed in). |
 
 One thing is one entry. More failures of the same thing only change
 its `since … · n×` line. An entry that resolved itself stays a day,

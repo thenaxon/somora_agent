@@ -520,7 +520,7 @@ interrupted. Whoever waited for them is told.
 
 | `server.resumeAfterRestart` | Who is woken after a restart |
 |---|---|
-| `requested` (default) | The session that asked for the restart, or caused it from its own turn. |
+| `requested` (default) | The session that asked for the restart, or caused it from its own turn, and the sessions of board cards in progress ([Projects](projects.md#after-a-restart)). |
 | `all` | Also every other turn the restart cut, unless another agent waits for it. |
 | `off` | Nobody. Cut turns are only marked. |
 

@@ -188,6 +188,10 @@ configured or the tool is not a coding agent somora knows.
 
 ## The board
 
+The board, its card view and the card notices are in the web client's
+**Projects** window on the desktop. The mobile app and the TUI show no
+board; there you ask an agent (`card_list`, `card_get`, `card_start`).
+
 Every project has a board with five columns:
 
 | Column | Meaning |
@@ -255,9 +259,12 @@ project without one counts as its own folder.
 - A card whose model somora has marked unavailable waits in *Ready*
   until the mark runs out (`fallback.retryUnavailableMinutes`), then
   starts.
+- The first card in *Ready* that waits for its model keeps its place:
+  later cards of the same agent and folder show "queued behind" it.
 - A start from *Ready* that is refused, for example a builder card
   without a builder, stays in *Ready* with the reason and a notice. It
-  is not tried again until you change or move the card.
+  is not tried again until you change or move the card, or press
+  **Start** on it.
 
 ### What a card shows
 
@@ -295,13 +302,15 @@ When somora starts, every card *In progress* is checked:
 
 - A round whose turn the restart cut goes on: the card session gets
   "somora restarted, carry on", and the history says `resumed`.
-- A round whose order never reached its session is sent again.
+- A round whose order never reached its session is sent again, with
+  the card as it is now: a change made in between goes with it.
 - A card whose session is gone (deleted or archived) shows an error
   with a notice. Move it back to *Ready* to start it again.
 
-The first two follow `server.resumeAfterRestart` and the guard against
-a session that keeps restarting somora, like every other resume. When
-they hold a card back, it shows an error with the reason instead.
+A card in progress counts as asked for: the first two happen with the
+default `server.resumeAfterRestart: requested` too. `off` holds them
+back, and so does the guard against a session that keeps restarting
+somora. A card held back shows an error with the reason instead.
 
 ### tmux sessions and handed-out work
 
@@ -484,8 +493,8 @@ session to your work. To delete one, remove the file yourself:
 | `/projekt`, `/project` in the slash popup | Suggests `unlink` first, then the projects. |
 | Project column in the Sessions window | The pinned project per session, in its color. |
 | **Projects** window (desktop tile and start menu) | Every project, filtered by entity and text, archived ones on request. **Overview**: edit name, entity, description, working folder, color, tags, pointers (add, label, reorder, remove), card prefix and card defaults; **New project**; **Archive** and **Restore**; the sessions the project is pinned to, each with **open**. **Board**: the five columns; drag cards between them, **+** in *Ideas* and *Ready* for a new card, the state on each card, a filter **Needs me** and per agent. |
-| Card view (click a card) | Title, state with its reason, execution, working instructions in a frame of their own, done-when, description; **Start** in *Ideas* and *Ready*, **Mark done** and **Send back with notes** in *Review*, **Move to Ready** in *Ideas*, **Open session** once started, **Open tmux** while a tmux session of the card is there, **Archive**; the card's tmux sessions and the work it handed out; notes and the history by round, with **Used** on each hand-in. The board follows changes live. |
-| Inbox notices | "HC-12 ready for review", "HC-12 is stuck", "HC-12 needs you", "HC-12 cannot start", "HC-12 lost its session". **Open card** shows the card on its board. Each goes away when the card moves on. |
+| Card view (click a card) | Title, state with its reason, execution, working instructions in a frame of their own, done-when, description; **Start** in *Ideas* and *Ready*, **Mark done** and **Send back with notes** in *Review*, **Move to Ready** in *Ideas*, **Back to Ready** in *In progress* (it starts again once its agent is free; a running turn is not stopped), **Open session** once started, **Open tmux** while a tmux session of the card is there, **Archive**; the card's tmux sessions and the work it handed out; notes and the history by round, with **Used** on each hand-in. The board follows changes live. |
+| Inbox notices | "HC-12 ready for review", "HC-12 is stuck", "HC-12 needs you", "HC-12 cannot start", "HC-12: a turn failed", "HC-12 was not resumed", "HC-12 lost its session". **Open card** shows the card on its board. Each goes away when the card moves on. |
 
 The chip updates right away on every client when a pin is set or cleared
 by a command, the switcher or a route. A pin the agent sets with

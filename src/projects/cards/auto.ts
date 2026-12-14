@@ -98,7 +98,7 @@ export function readyError(history: CardEvent[]): string | null {
   let err: string | null = null;
   for (const ev of history) {
     if (ev.type === 'start_failed') err = ev.error;
-    else if (ev.type === 'moved' || ev.type === 'edited' || ev.type === 'created' || ev.type === 'unarchived' || ev.type === 'sent_back' || ev.type === 'started') err = null;
+    else if (ev.type === 'moved' || ev.type === 'edited' || ev.type === 'created' || ev.type === 'unarchived' || ev.type === 'sent_back' || ev.type === 'started' || ev.type === 'queued') err = null;
   }
   return err;
 }

@@ -2588,13 +2588,13 @@ A card as the routes return it:
 
 | `state.kind` | Further fields | When |
 |---|---|---|
-| `queued` | `behind`: a card id | In `ready`; its agent finishes that card in the same folder first. |
+| `queued` | `behind`: a card id | In `ready`; the card ahead of it for the same agent and folder (at work, or first in `ready` waiting for its model). |
 | `waiting_quota` | `model`, `until` | In `ready`; the model is marked unavailable until then. |
 | `running` | `since?` | A turn runs in the card session. |
-| `needs_you` | `reason` | A question waits for the person in the card session, or a tmux session created from it waits for an approval. |
-| `idle` | `waitingFor?` | Nothing runs; `waitingFor` names tmux sessions or agents the card's agent started and waits for. |
+| `needs_you` | `reason` | A question waits for the person in the card session, a tmux session created from it waits for an approval, or an agent it handed work to asks a question in its own session. |
+| `idle` | `waitingFor?` | Nothing runs; `waitingFor` is one string naming the tmux sessions or agents the card's agent started and waits for (`"tmux build-1, build-2"`). |
 | `stuck` | `reason` | Ended twice without a hand-in, the second time after a reminder. |
-| `error` | `reason` | A refused start, a failed turn, or a lost card session. |
+| `error` | `reason` | A refused start, no agent set any more (in `ready`), a failed turn, or a lost card session. |
 
 #### `GET /projects/:slug/cards`
 
@@ -2625,6 +2625,7 @@ first card. `includeArchived=true` adds archived cards.
 | `edited` | `fields` |
 | `started` | `agent`, `session`, `execution`, `instructions` (`{project?, card?}`), `doneWhen?`, `freshSession` |
 | `start_failed` | `error`: the turn did not start, or a start from `ready` was refused |
+| `queued` | `behind`: asked to start while its agent works on that card in the same folder; it waits at the top of `ready` (an earlier refusal no longer holds it back) |
 | `turn_error` | `error`: a turn in the card session ended with an engine error |
 | `recovered` | none: a turn ran fine after a failed one |
 | `reminded` | none: a turn ended without a hand-in; the agent was reminded |
@@ -2657,7 +2658,8 @@ Once the card has a session, the answer also has `tmux` and `handoffs`
 
 Changes `title`, `description`, `execution` (`null` clears it),
 `instructions` or `doneWhen` (`null` or `""` clears). Returns `{card}`.
-A running round keeps what it started with.
+A running round keeps what it started with. `400` when the card is in
+`ready` and the change leaves it without an agent.
 
 #### `POST /projects/:slug/cards/:id/move`
 
@@ -2670,7 +2672,8 @@ is free in the project's working folder.
 #### `POST /projects/:slug/cards/:id/send-back`
 
 `{notes}`, required. From `review` back to `ready`; the notes go into
-the history and into the order of the next round.
+the history and into the order of the next round. `400` when no agent
+is set on the card or the project.
 
 #### `POST /projects/:slug/cards/:id/note`
 

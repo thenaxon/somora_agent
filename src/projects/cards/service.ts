@@ -789,6 +789,9 @@ export async function startCard(slug: string, id: string, by: CardActor, config:
       const next: Card = { ...card, column: 'ready', order: 0, updated: ts, ...(requestedFrom ? { requestedFrom } : {}) };
       await writeCard(slug, next);
       if (card.column !== 'ready') await record(slug, next, { ts, by: actorName(by), round: card.round, type: 'moved', from: card.column, to: 'ready' });
+      // Asked for explicitly: a refusal recorded before no longer holds it back.
+      await record(slug, next, { ts, by: actorName(by), round: card.round, type: 'queued', behind: occupant.id });
+      resolveNotices(slug, id, ['error']);
       logger.info({ msg: 'cards.queued', project: slug, id, agent, behind: occupant.id });
       runtime.changed(slug, id);
       return { queued: true, card: next, agent, behind: occupant.id };
@@ -929,6 +932,8 @@ export async function claimedOf(slug: string, card: Card): Promise<Claimed | nul
   });
   if (at < 0) return null;
   const started = all[at]!;
+  // The card as it is now, title to working instructions in one version:
+  // an edit since the claim goes with it (the card shows changedSinceStart).
   return {
     project,
     card,

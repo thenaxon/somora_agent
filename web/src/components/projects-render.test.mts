@@ -150,6 +150,7 @@ t('stateBadge: what a card front says', () => {
   const until = new Date(2026, 11, 14, 16, 40).toISOString();
   assert(stateBadge({ kind: 'waiting_quota', model: 'astra', until }, false)!.text === 'waiting for astra until 16:40', 'quota');
   assert(stateBadge({ kind: 'needs_you', reason: 'tmux b waits' }, false)!.title === 'tmux b waits', 'reason as tooltip');
+  assert(stateBadge({ kind: 'needs_you', reason: 'asks' }, true)!.text === 'needs you', 'needs you wins over the live running flag');
   assert(stateBadge({ kind: 'idle', waitingFor: 'tmux build-1' }, false)!.text === 'waiting for tmux build-1', 'waiting');
   assert(stateBadge({ kind: 'running' }, false) === null, 'a stale running state without the live stream says nothing');
   assert(stateBadge({ kind: 'stuck', reason: 'x' }, false)!.text === 'stuck', 'stuck');
@@ -168,6 +169,9 @@ t('usedLine and parseCardUrl', () => {
   assert(line === '3 turns, 10 min · codex/astra ×2, x/y · 12k in / 3k out · tmux: b1 (opencode ds) · handed to: bob', line);
   assert(j(parseCardUrl('somora:card/home-cinema/HC-12')) === j({ project: 'home-cinema', id: 'HC-12' }), 'parsed');
   assert(parseCardUrl('https://example.com') === null, 'other links stay links');
+  assert(j(parseCardUrl('somora:card/home_cinema/HC-12')) === j({ project: 'home_cinema', id: 'HC-12' }), 'underscore');
+  assert(j(parseCardUrl('somora:card/-x/HC-1')) === j({ project: '-x', id: 'HC-1' }), 'leading hyphen');
+  assert(parseCardUrl('somora:card/a/b/HC-1') === null, 'no slash in a slug');
 });
 
 t('ProjectBoard renders its loading state', () => {

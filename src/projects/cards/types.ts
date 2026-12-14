@@ -152,6 +152,9 @@ export type CardEvent = { ts: string; by: string; round: number } & (
       freshSession: boolean;
     }
   | { type: 'start_failed'; error: string }
+  /** Asked to start while its agent works on another card in the folder:
+   *  it waits at the top of Ready (an earlier refusal no longer stands). */
+  | { type: 'queued'; behind: string }
   /** somora restarted while the round ran; the card session goes on. */
   | { type: 'resumed' }
   /** The card session is gone (deleted or archived) — the round cannot go on. */

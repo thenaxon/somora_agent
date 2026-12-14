@@ -223,7 +223,9 @@ export function ProjectsWindow({
   const dirty = selected === 'new' ? Boolean(draft?.name.trim()) : ops.length > 0;
 
   const select = (slug: string | null): boolean => {
-    if (slug !== selected && dirty && !window.confirm('Discard the unsaved changes?')) return false;
+    // The project shown already: nothing to switch, its draft stays.
+    if (slug === selected) return true;
+    if (dirty && !window.confirm('Discard the unsaved changes?')) return false;
     setError(null);
     setNotice(null);
     setSelected(slug);

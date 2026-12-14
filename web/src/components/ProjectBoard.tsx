@@ -133,7 +133,8 @@ const hhmm = (iso: string): string => new Date(iso).toTimeString().slice(0, 5);
  *  reason for the tooltip. `running` comes from the live stream when the
  *  board has one (the state is as of the last fetch). */
 export function stateBadge(state: CardStateInfo | null, running: boolean): { text: string; color: string; title: string } | null {
-  if (running) return { text: `running${state?.kind === 'running' && state.since ? ` ${ago(state.since)}` : ''}`, color: 'var(--ok)', title: 'The agent is at work on it' };
+  // A question or an approval waiting during the turn still needs the person.
+  if (running && state?.kind !== 'needs_you') return { text: `running${state?.kind === 'running' && state.since ? ` ${ago(state.since)}` : ''}`, color: 'var(--ok)', title: 'The agent is at work on it' };
   if (!state || state.kind === 'running') return null;
   switch (state.kind) {
     case 'queued':
@@ -646,7 +647,7 @@ function CardPanel({
                 </button>
               )}
               {card.column === 'in_progress' && (
-                <button type="button" style={btn(false, busy)} disabled={busy} title="Stop waiting for it: back to Ready (stop a running turn in its session first)"
+                <button type="button" style={btn(false, busy)} disabled={busy} title="Back to Ready: it starts again once its agent is free (a running turn is not stopped: stop it in its session first)"
                   onClick={() => { if (window.confirm(`Move ${id} back to Ready? A running turn is not stopped by this.`)) void run(() => api.moveCard(project.slug, id, 'ready')); }}>
                   <Undo2 size={13} /> Back to Ready
                 </button>
@@ -798,6 +799,8 @@ function HistoryRow({ ev }: { ev: CardEventInfo }) {
       );
     case 'start_failed':
       return line('Start failed', ev.error, 'var(--danger)');
+    case 'queued':
+      return line(`Queued behind ${ev.behind}`);
     case 'turn_error':
       return line('The turn ended with an error', ev.error, 'var(--danger)');
     case 'recovered':
