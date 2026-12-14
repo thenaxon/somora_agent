@@ -91,14 +91,18 @@ providers:
   openai:
     engine: codex-cli
     models:
-      - id: gpt-6.1-sol
+      - id: gpt-6.2-sol
         alias: sol
-        contextWindow: 258400            # the Codex session window, not the API one
+        contextWindow: 475000            # the Codex session window, not the API one
         capabilities: [text, image, pdf, reasoning]
+        reasoning:
+          levels: { "off": low }         # no current Codex model takes `minimal`
       - id: gpt-6-luna
         alias: luna
         contextWindow: 258400
         capabilities: [text, image, pdf, reasoning]
+        reasoning:
+          levels: { "off": low }
 
   # xAI via the Grok CLI, bundled with somora. A SuperGrok or Premium
   # subscription signs it in with `somora grok login`; no API key. Images

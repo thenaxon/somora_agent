@@ -37,11 +37,12 @@ export const CODEX_PRESET: ProviderPreset = {
   key: 'openai',
   engine: 'codex-cli',
   models: [
-    { id: 'gpt-6-astra', alias: 'astra', contextWindow: 258400, capabilities: FULL, note: 'frontier model', reasoning: { levels: { off: 'low', high: 'xhigh' } } },
-    { id: 'gpt-6.1-sol', alias: 'sol', contextWindow: 258400, capabilities: FULL, note: 'strong all-rounder', reasoning: { levels: { high: 'xhigh' } } },
+    // No current Codex model takes `minimal` (somora's default for `off`):
+    // every one maps `off` to `low`. gpt-5.5 is retired for ChatGPT accounts.
+    { id: 'gpt-6.3-astra', alias: 'astra', contextWindow: 258400, capabilities: FULL, note: 'frontier model', reasoning: { levels: { off: 'low', high: 'xhigh' } } },
+    { id: 'gpt-6.2-sol', alias: 'sol', contextWindow: 475000, capabilities: FULL, note: 'strong all-rounder', reasoning: { levels: { off: 'low', high: 'xhigh' } } },
     { id: 'gpt-6.1-terra', alias: 'terra', contextWindow: 475000, capabilities: FULL, note: 'balanced', reasoning: { levels: { off: 'low', high: 'xhigh' } } },
-    { id: 'gpt-6-luna', alias: 'luna', contextWindow: 258400, capabilities: FULL, note: 'fast and cheap — good for background work' },
-    { id: 'gpt-5.5', alias: 'gpt55', contextWindow: 258400, capabilities: FULL, note: 'previous generation' },
+    { id: 'gpt-6-luna', alias: 'luna', contextWindow: 258400, capabilities: FULL, note: 'fast and cheap — good for background work', reasoning: { levels: { off: 'low' } } },
   ],
 };
 

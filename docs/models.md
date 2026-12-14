@@ -125,18 +125,18 @@ providers:
   openai:
     engine: codex-cli
     models:
-      - id: gpt-6-astra
+      - id: gpt-6.3-astra
         alias: astra
         contextWindow: 258400          # what codex reports as modelContextWindow
         capabilities: [text, image, pdf, reasoning]
         reasoning:
-          levels: { "off": low, high: xhigh }   # Astra has no `minimal`: map `off` explicitly; `max` deliberately not a default
-      - id: gpt-6.1-sol
+          levels: { "off": low, high: xhigh }   # no `minimal`: map `off` explicitly; `max` deliberately not a default
+      - id: gpt-6.2-sol
         alias: sol
-        contextWindow: 258400          # the codex session window, NOT the 1.05M API window
+        contextWindow: 475000          # the codex session window, NOT the API window
         capabilities: [text, image, pdf, reasoning]
         reasoning:
-          levels: { high: xhigh }      # optional: /thinking high → codex xhigh
+          levels: { "off": low, high: xhigh }   # optional: /thinking high → codex xhigh
       - id: gpt-6.1-terra
         alias: terra
         contextWindow: 475000          # what codex reports for 6.1 Terra
@@ -147,10 +147,8 @@ providers:
         alias: luna
         contextWindow: 258400
         capabilities: [text, image, pdf, reasoning]
-      - id: gpt-5.5
-        alias: gpt55
-        contextWindow: 258400
-        capabilities: [text, image, pdf, reasoning]
+        reasoning:
+          levels: { "off": low }
 ```
 
 The aliases above are named after the family (`astra`, `sol`, `terra`,
@@ -160,22 +158,23 @@ move along.
 
 | Model | contextWindow | Notes | Checked |
 |---|---|---|---|
-| `gpt-6-astra` | 258400 | For the hardest problems. Runs in Code Mode only, like the 5.6 family. Effort words are `low`, `medium`, `high`, `xhigh`, `max`. There is no `minimal`, so map `off` as in the block above. | full check |
-| `gpt-6.1-sol` | 258400 | Flagship: complex coding, research, deepest reasoning. The current Sol. | in use |
+| `gpt-6.3-astra` | 258400 | For the hardest problems. The current Astra. Runs in Code Mode only, like every current Codex model. Effort words are `low`, `medium`, `high`, `xhigh`, `max`, plus `ultra` and `persistent`. There is no `minimal`, so map `off` as in the block above. | full check |
+| `gpt-6.2-astra`, `gpt-6-astra` | 258400 | The previous Astras. | full check |
+| `gpt-6.2-sol` | 475000 | Flagship: complex coding, research, deepest reasoning. The current Sol. Codex reports a 475000 window for it. | full check |
+| `gpt-6.1-sol` | 475000 | The previous Sol. | full check |
 | `gpt-6-sol` | 258400 | The first GPT-6 Sol, followed by 6.1. | in use |
 | `gpt-6-luna` | 258400 | Fast and cheap: extraction, classification, volume. The current Luna. | in use |
 | `gpt-5.6-sol` | 258400 | The previous Sol. | full check |
 | `gpt-6.1-terra` | 475000 | The current Terra, the workhorse between Sol and Luna. Codex reports a 475000 window for it. It refuses `minimal` with HTTP 400, so map `off: low` as in the block above. | in use |
 | `gpt-5.6-terra` | 258400 | The previous Terra. OpenAI positions it as GPT-5.5 class at lower cost. | full check |
 | `gpt-5.6-luna` | 258400 | The previous Luna. | full check |
-| `gpt-5.5` | 258400 | Still listed by Codex. The one model here that does not run in Code Mode only. Terra is the equivalent at lower cost. | full check |
-| `gpt-5.4-mini`, `gpt-5.3-codex` | none | Retired for ChatGPT accounts. Codex answers with an error, which shows as a failed turn or a crashed compaction worker. Remove them. | retired |
+| `gpt-5.5`, `gpt-5.4-mini`, `gpt-5.3-codex` | none | Retired for ChatGPT accounts. Codex answers with an error, which shows as a failed turn or a crashed compaction worker. Remove them. | retired |
 
 ### The Codex context window
 
 Codex runs a session against a window it sets itself and reports on
 every turn as `modelContextWindow`: 258,400 for most models it offers
-and 475,000 for `gpt-6.1-terra`, while the API window of the same models
+and 475,000 for Sol and Terra (`gpt-6.2-sol`, `gpt-6.1-sol`, `gpt-6.1-terra`), while the API window of the same models
 is larger. Configure the number Codex reports for each model, not the
 number from the model card.
 
@@ -230,11 +229,11 @@ The tools of the shared list `toolCatalog` ([Tools](tools.md#always-in-the-list-
 turn. The rest is deferred and found through Codex tool search. The
 developer instructions list their names.
 
-**Code Mode.** The GPT-5.6 family and GPT-6 are `code_mode_only`. The
+**Code Mode.** Every current Codex model is `code_mode_only`. The
 model writes a JavaScript cell that calls `tools.somora.<tool>(...)`
 and finds deferred tools through `ALL_TOOLS`. Codex runs the cell,
 somora runs the tools. The cell has no `require`, `process`, `fetch` or
-filesystem. `gpt-5.5` calls the same tools directly.
+filesystem.
 `somora codex debug models` shows the `tool_mode` of each model.
 
 ## Grok subscription
@@ -722,7 +721,7 @@ providers:
 
 | Field | Default | openai-compatible | claude-cli | codex-cli | grok-cli | agy-cli |
 |---|---|---|---|---|---|---|
-| `contextWindow` | required | compaction trigger, worker choice, display. Use the server's limit. | worker choice, display. The native window is right. | worker choice, display. Use the window Codex reports for the model: 258400, or 475000 for `gpt-6.1-terra`. | display. Grok reports the window itself, and that number is shown. | worker choice, display. agy reports no window: use 512000. |
+| `contextWindow` | required | compaction trigger, worker choice, display. Use the server's limit. | worker choice, display. The native window is right. | worker choice, display. Use the window Codex reports for the model: 258400, or 475000 for Sol and Terra. | display. Grok reports the window itself, and that number is shown. | worker choice, display. agy reports no window: use 512000. |
 | `capabilities` | `[text]` | `image` and `pdf` gate attachments, `reasoning` decides whether a thinking level is sent | same | same | same | same |
 | `alias` | none | short name for `model:` in `agent.yaml`, letters, digits, `-` and `_` | same | same | same | same |
 | `reasoning.default` | unset | the thinking level used when session and agent set none, in somora's words; sent explicitly and shown as the model's default | same | same | same | same |
@@ -793,8 +792,8 @@ update.
 | Symptom | Cause and fix |
 |---|---|
 | `400 ContextWindowExceededError` before somora compacts | `contextWindow` is above the server's limit. Set it to the server's `--context-length` or `--max-model-len`. |
-| The header says the context is over full on a Codex model | `contextWindow` is not the window Codex reports: 258400, or 475000 for `gpt-6.1-terra`. |
-| A Codex turn fails at once, or a compaction worker crashes | The model id is retired. Remove `gpt-5.4-mini` and `gpt-5.3-codex`. |
+| The header says the context is over full on a Codex model | `contextWindow` is not the window Codex reports: 258400, or 475000 for Sol and Terra. |
+| A Codex turn fails at once, or a compaction worker crashes | The model id is retired. Remove `gpt-5.5`, `gpt-5.4-mini` and `gpt-5.3-codex`. |
 | A chat row says the model rejected the reasoning effort | The model does not know the word. Map the level in `reasoning.levels`. The log line is `engine.reasoning_effort_rejected`. |
 | Every thinking level gives the same amount of reasoning | A router drops `reasoning_effort`. Allow the parameter in the router. |
 | `/thinking off` still reasons | `off` is unmapped and the model thinks by default, or the model treats `none` as full reasoning. Map `off` for that family. |
