@@ -17,6 +17,7 @@ import { logger } from '../../server/logger.ts';
 import { sessionMetaStore } from '../../storage/sessions.ts';
 import { focusProject } from '../../projects/focus.ts';
 import { validatePathRef, inferPathType } from '../../projects/scheme.ts';
+import { applyProjectOps, ProjectOpSchema, validateCardDefaults } from '../../projects/ops.ts';
 import {
   deleteProjectFile,
   listProjects,
@@ -325,136 +326,13 @@ export const projectCreate: ToolDefinition<z.infer<typeof CreateInput>> = {
 
 // ─── project_update ──────────────────────────────────────────────────
 
-// UpdateOp union. Lives only in this file because it's tool-API surface,
-// not stored — the on-disk shape is always the frontmatter snapshot.
-const SetFieldOp = z.object({
-  op: z.literal('set_field'),
-  field: z.enum(['name', 'description', 'color', 'expires', 'workdir']),
-  value: z.string().nullable(),
-});
-const AddPathOp = z.object({
-  op: z.literal('add_path'),
-  ref: z.string().min(1),
-  label: z.string().min(1).optional(),
-});
-const RemovePathOp = z.object({
-  op: z.literal('remove_path'),
-  ref: z.string().min(1),
-});
-const SetTagsOp = z.object({
-  op: z.literal('set_tags'),
-  tags: z.array(z.string().min(1)),
-});
-const ArchiveOp = z.object({
-  op: z.literal('archive'),
-  reason: z.string().optional(),
-});
-const UnarchiveOp = z.object({
-  op: z.literal('unarchive'),
-});
-
-const UpdateOpSchema = z.discriminatedUnion('op', [
-  SetFieldOp,
-  AddPathOp,
-  RemovePathOp,
-  SetTagsOp,
-  ArchiveOp,
-  UnarchiveOp,
-]);
-type UpdateOp = z.infer<typeof UpdateOpSchema>;
-
+// The ops are shared with PATCH /projects/:slug (src/projects/ops.ts).
 const UpdateInput = z
   .object({
     slug: z.string().regex(PROJECT_SLUG_RE).describe('Slug of the project to update.'),
-    ops: z.array(UpdateOpSchema).min(1).describe('Mutations to apply, in order. Transactional.'),
+    ops: z.array(ProjectOpSchema).min(1).describe('Mutations to apply, in order. Transactional.'),
   })
   .strict();
-
-function applyOps(
-  current: ProjectFrontmatter,
-  ops: UpdateOp[],
-  ctx: ToolContext,
-): ProjectFrontmatter {
-  // Work on a shallow clone so a mid-op failure leaves the caller's
-  // copy untouched (we re-throw and skip the write).
-  const next: ProjectFrontmatter = {
-    ...current,
-    tags: [...current.tags],
-    paths: current.paths.map((p) => ({ ...p })),
-  };
-  for (const op of ops) {
-    switch (op.op) {
-      case 'set_field': {
-        if (op.field === 'name') {
-          if (op.value === null || op.value.trim().length === 0) {
-            throw new Error("set_field name: value must be a non-empty string");
-          }
-          next.name = op.value;
-        } else if (op.field === 'description') {
-          if (op.value === null) {
-            delete next.description;
-          } else {
-            next.description = op.value;
-          }
-        } else if (op.field === 'workdir') {
-          if (op.value === null || op.value.trim().length === 0) {
-            delete next.workdir;
-          } else {
-            next.workdir = op.value.trim();
-          }
-        } else if (op.field === 'color') {
-          if (op.value === null) {
-            delete next.color;
-          } else {
-            next.color = op.value;
-          }
-        } else if (op.field === 'expires') {
-          next.expires = op.value;
-        }
-        break;
-      }
-      case 'add_path': {
-        const result = validatePathRef(op.ref, ctx.config);
-        if (!result.ok) throw new Error(`add_path '${op.ref}': ${result.error}`);
-        if (next.paths.some((p) => p.ref === op.ref)) {
-          throw new Error(`add_path: ref '${op.ref}' already in paths`);
-        }
-        next.paths.push({ ref: op.ref, ...(op.label ? { label: op.label } : {}) });
-        break;
-      }
-      case 'remove_path': {
-        const idx = next.paths.findIndex((p) => p.ref === op.ref);
-        if (idx < 0) {
-          const known = next.paths.map((p) => p.ref).join(', ') || '(none)';
-          throw new Error(`remove_path: no path with ref '${op.ref}' to remove (available: ${known})`);
-        }
-        next.paths.splice(idx, 1);
-        break;
-      }
-      case 'set_tags': {
-        // Replaces the full tags array — semantic equivalent to a set
-        // operation. Per-tag add/remove ops would be possible but the
-        // common use-case is "update the tag list to X" so a single
-        // replace covers it cleaner.
-        next.tags = [...op.tags];
-        break;
-      }
-      case 'archive': {
-        next.archived = true;
-        next.archivedAt = nowIso();
-        if (op.reason !== undefined) next.archiveReason = op.reason;
-        break;
-      }
-      case 'unarchive': {
-        next.archived = false;
-        delete next.archivedAt;
-        delete next.archiveReason;
-        break;
-      }
-    }
-  }
-  return next;
-}
 
 export const projectUpdate: ToolDefinition<z.infer<typeof UpdateInput>> = {
   name: 'project_update',
@@ -471,17 +349,21 @@ export const projectUpdate: ToolDefinition<z.infer<typeof UpdateInput>> = {
     '  ] }\n' +
     '\n' +
     'Supported ops (each `op` value has its own required fields — see the input schema):\n' +
-    '  - set_field { field: name|description|color|expires, value: string|null }\n' +
+    '  - set_field { field: name|description|color|expires|workdir, value: string|null }\n' +
     '      value=null clears optional fields (cannot clear name).\n' +
+    '  - set_entity { entity: string } — one of entity_list.\n' +
     '  - add_path { ref: string, label?: string }\n' +
     '      `ref` is scheme-inferred: `https://…` / `~/abs` or `/abs` / `<resource>:/path`.\n' +
     '  - remove_path { ref: string } — removes by ref match.\n' +
+    '  - set_path_label { ref: string, label: string|null } — rename a pointer.\n' +
+    '  - move_path { ref: string, index: number } — reorder (0 = first).\n' +
     '  - set_tags { tags: string[] } — replaces the full tag array.\n' +
+    '  - set_card_defaults { defaults: {agent?, model?, mode?: self|tmux|builder, tool?, toolModel?, builder?, instructions?} | null }\n' +
+    '      what the project\'s board cards use when they say nothing themselves; replaces the whole set, null clears.\n' +
     '  - archive { reason?: string } — soft-delete.\n' +
     '  - unarchive { } — restore.\n' +
     '\n' +
-    'Entity cannot be mutated (delete and recreate to move between entities). ' +
-    'Slug cannot be renamed in v1 (would break session links).',
+    'The slug cannot be renamed (sessions refer to it).',
   inputSchema: UpdateInput,
   jsonSchema: {
     type: 'object',
@@ -508,6 +390,16 @@ export const projectUpdate: ToolDefinition<z.infer<typeof UpdateInput>> = {
             },
             {
               type: 'object',
+              description: 'Move the project to another entity (one of entity_list).',
+              properties: {
+                op: { const: 'set_entity' },
+                entity: { type: 'string' },
+              },
+              required: ['op', 'entity'],
+              additionalProperties: false,
+            },
+            {
+              type: 'object',
               description: 'Append a pointer to the paths array. `ref` is scheme-inferred (URL / local / resource).',
               properties: {
                 op: { const: 'add_path' },
@@ -525,6 +417,53 @@ export const projectUpdate: ToolDefinition<z.infer<typeof UpdateInput>> = {
                 ref: { type: 'string' },
               },
               required: ['op', 'ref'],
+              additionalProperties: false,
+            },
+            {
+              type: 'object',
+              description: 'Set or clear (null or empty) the label of the pointer with this ref.',
+              properties: {
+                op: { const: 'set_path_label' },
+                ref: { type: 'string' },
+                label: { type: ['string', 'null'] },
+              },
+              required: ['op', 'ref', 'label'],
+              additionalProperties: false,
+            },
+            {
+              type: 'object',
+              description: 'Move the pointer with this ref to position `index` (0 = first).',
+              properties: {
+                op: { const: 'move_path' },
+                ref: { type: 'string' },
+                index: { type: 'integer', minimum: 0 },
+              },
+              required: ['op', 'ref', 'index'],
+              additionalProperties: false,
+            },
+            {
+              type: 'object',
+              description:
+                "Defaults for the cards of this project's board: responsible agent, its model, how cards are worked on " +
+                '(self = the agent itself, tmux = it drives a coding agent `tool` with `toolModel`, builder = it hands the order ' +
+                'to the builder agent `builder`), and working instructions for every card. Replaces the whole set; null clears it.',
+              properties: {
+                op: { const: 'set_card_defaults' },
+                defaults: {
+                  type: ['object', 'null'],
+                  properties: {
+                    agent: { type: ['string', 'null'] },
+                    model: { type: ['string', 'null'], description: 'Model alias or provider/id.' },
+                    mode: { enum: ['self', 'tmux', 'builder', null] },
+                    tool: { type: ['string', 'null'], description: 'tmux only: opencode, codex, claude, pi, …' },
+                    toolModel: { type: ['string', 'null'], description: 'tmux only: the model inside that tool.' },
+                    builder: { type: ['string', 'null'], description: 'builder only: a builder agent.' },
+                    instructions: { type: ['string', 'null'] },
+                  },
+                  additionalProperties: false,
+                },
+              },
+              required: ['op', 'defaults'],
               additionalProperties: false,
             },
             {
@@ -570,7 +509,11 @@ export const projectUpdate: ToolDefinition<z.infer<typeof UpdateInput>> = {
     if (!current) {
       throw new Error(`project '${input.slug}' does not exist`);
     }
-    const next = applyOps(current, input.ops, ctx);
+    const next = applyProjectOps(current, input.ops, ctx.config, nowIso);
+    if (input.ops.some((o) => o.op === 'set_card_defaults')) {
+      const bad = await validateCardDefaults(next.cardDefaults, ctx.config);
+      if (bad) throw new Error(bad);
+    }
     next.updated = nowIso();
     await writeProject(next);
     logger.info({

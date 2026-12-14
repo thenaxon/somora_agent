@@ -13,8 +13,9 @@ every turn, so you do not have to say "look here" again.
   the system prompt of that session.
 - **A working directory per session.** A project can name a folder.
   Relative paths and shell commands of the session then run there.
-- **The agent keeps the files.** You describe the project in the chat;
-  the agent creates and updates the file with its project tools.
+- **The agent keeps the files, or you do.** You describe the project in
+  the chat and the agent creates and updates the file with its project
+  tools, or you edit it in the Projects window of the web client.
 - **Nothing moves.** A project only points. Your files stay where they
   are, and the agent opens them with its normal tools.
 
@@ -94,6 +95,13 @@ updated: 2026-05-13T09:42:00Z
 expires: null
 archived: false
 workdir: ~/code/home-cinema
+cardDefaults:
+  agent: ada
+  model: astra
+  mode: tmux
+  tool: opencode
+  toolModel: deepseek/deepseek-v4-flash
+  instructions: Run the tests before handing in.
 paths:
   - ref: ~/code/home-cinema/
     label: Sourcecode
@@ -156,6 +164,24 @@ the pin restores the agent's workspace. Set the folder with
 
 > **Note:** A builder session keeps its pin while a turn runs there.
 > Unpinning or switching is refused until the turn is over.
+
+## Card defaults
+
+`cardDefaults` says who works on a card of this project and how, when
+the card itself does not say:
+
+| Field | Meaning |
+|---|---|
+| `agent` | The responsible agent. |
+| `model` | Its model: an alias or `provider/id`. Empty means the agent's own. |
+| `mode` | `self`: the agent works itself. `tmux`: it drives a coding agent in tmux. `builder`: it hands the order to a builder agent. |
+| `tool`, `toolModel` | With `tmux`: the coding agent (`opencode`, `codex`, `claude`, `pi`, …) and the model inside it, named as that coding agent names it. |
+| `builder` | With `builder`: the builder agent. |
+| `instructions` | Free text for every card of the project, for example "run the tests before handing in". A card's own instructions come after it and take precedence. |
+
+Every field is optional. A write is refused when the agent or builder
+does not exist, the builder is not of kind `builder`, the model is not
+configured or the tool is not a coding agent somora knows.
 
 ## Pinning a project
 
@@ -235,15 +261,19 @@ none:
 | `op` | Fields | Effect |
 |---|---|---|
 | `set_field` | `field`, `value` | Sets `name`, `description`, `color`, `expires` or `workdir`. `value: null` clears the field. `name` cannot be cleared. |
+| `set_entity` | `entity` | Moves the project to another configured entity. |
 | `add_path` | `ref`, `label` (optional) | Adds a pointer. Refused when the `ref` is already listed. |
 | `remove_path` | `ref` | Removes the pointer with exactly this `ref`. |
+| `set_path_label` | `ref`, `label` | Sets the label of a pointer. `null` removes it. |
+| `move_path` | `ref`, `index` | Moves a pointer to position `index`, `0` being the first. |
 | `set_tags` | `tags` | Replaces all tags. |
+| `set_card_defaults` | `defaults` | Replaces the [card defaults](#card-defaults). `null` clears them. |
 | `archive` | `reason` (optional) | Archives the project. |
 | `unarchive` | none | Restores it. |
 
-Slug and entity cannot be changed. To change one, delete the file and
-create the project again. Sessions that had it pinned lose the project
-context.
+The slug cannot be changed, because sessions refer to it. To change it,
+delete the file and create the project again. Sessions that had it
+pinned lose the project context.
 
 ## Archiving and deleting
 
@@ -282,13 +312,16 @@ session to your work. To delete one, remove the file yourself:
 | Switcher | Projects grouped by entity, a search box, and **Unlink** for the pinned one. |
 | `/projekt`, `/project` in the slash popup | Suggests `unlink` first, then the projects. |
 | Project column in the Sessions window | The pinned project per session, in its color. |
+| **Projects** window (desktop tile and start menu) | Every project, filtered by entity and text, archived ones on request. Edit name, entity, description, working folder, color, tags, pointers (add, label, reorder, remove) and card defaults; **New project**; **Archive** and **Restore**; the sessions the project is pinned to, each with **open**. |
 
 The chip updates right away on every client when a pin is set or cleared
 by a command, the switcher or a route. A pin the agent sets with
 `project_focus` shows up when its turn ends.
 
-Creating and editing happens in the chat, through the agent. The web
-client only shows and switches. The mobile app has no project controls.
+Changes in the Projects window are saved with **Save**, as one list of
+operations: the server checks all of them and writes nothing when one
+is refused, and the window shows its reason. The mobile app has no
+project controls.
 
 ## What projects do not do
 
@@ -336,6 +369,7 @@ In scripts and tool errors the list is named `config.projects.entities`.
 | `archiveReason` | no | string | Set by `archive` when a reason is given. |
 | `paths` | no | list of `{ref, label?}` | The pointers. Default `[]`. |
 | `workdir` | no | string | Working directory, absolute or `~/...`. |
+| `cardDefaults` | no | object | See [Card defaults](#card-defaults). |
 
 ## Tools
 
@@ -357,6 +391,7 @@ feature is enabled.
 |---|---|---|
 | `GET` | `/projects/feature` | `{enabled, entityCount}`. Always answers `200`. |
 | `GET` | `/projects/entities` | The entities. |
+| `GET` | `/projects/card-options` | The execution modes and the coding agents somora knows for tmux. |
 | `GET` | `/projects` | Lists projects. Query: `entity`, `tag`, `includeArchived=true`. |
 | `GET` | `/projects/:slug` | One project in full. |
 | `POST` | `/projects` | Creates a project. `slug`, `name` and `entity` are required. |

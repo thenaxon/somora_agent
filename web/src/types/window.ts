@@ -16,6 +16,7 @@ export type WindowKind =
   | 'tools'
   | 'images'
   | 'team'
+  | 'projects'
   | 'agent-config'
   | 'browser-list'
   | 'browser'

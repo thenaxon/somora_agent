@@ -7,7 +7,7 @@
 
 import { AGENT_RENAMED_EVENT } from './RenameAgent';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Bell, BookOpen, Globe, ImagePlus, MessagesSquare, Mic, ScrollText, Square, Terminal, Users, Wrench } from 'lucide-react';
+import { Bell, BookOpen, FolderKanban, Globe, ImagePlus, MessagesSquare, Mic, ScrollText, Square, Terminal, Users, Wrench } from 'lucide-react';
 import { DesktopIcons, type DesktopIcon } from './DesktopIcons';
 import { AgentTile } from './AgentTile';
 import { AgentContextMenu } from './AgentContextMenu';
@@ -30,6 +30,7 @@ import { SentinelWindow } from './SentinelWindow';
 import { WikiWindow } from './WikiWindow';
 import { ToolsWindow } from './ToolsWindow';
 import { TeamWindow } from './TeamWindow';
+import { ProjectsWindow } from './ProjectsWindow';
 import { AgentConfigWindow } from './AgentConfigWindow';
 import { ExternalAgentPanel } from './ExternalAgentPanel';
 import { MediaWindow } from './MediaWindow';
@@ -43,6 +44,7 @@ import { useLoopState } from '../hooks/useLoopState';
 import { useWindowManager } from '../hooks/useWindowManager';
 import { useActivityStream } from '../hooks/useActivityStream';
 import { useWikiEnabled } from '../hooks/useWikiEnabled';
+import { useProjectsEnabled } from '../hooks/useProjectsEnabled';
 import { useMediaEnabled } from '../hooks/useMediaEnabled';
 import { useBrowsers } from './BrowserProvider';
 import { useVoiceEnabled } from '../hooks/useVoiceEnabled';
@@ -69,6 +71,7 @@ export function Desktop() {
   }, [wm]);
   const streamingKeys = useStreamingKeys();
   const wikiEnabled = useWikiEnabled();
+  const projectsEnabled = useProjectsEnabled();
   const media = useMediaEnabled();
   const voice = useVoiceEnabled();
   const browserState = useBrowsers();
@@ -165,6 +168,7 @@ export function Desktop() {
       if (w.kind === 'tools') return ['tools'];
       if (w.kind === 'images') return ['images'];
       if (w.kind === 'team') return ['team'];
+      if (w.kind === 'projects') return ['projects'];
       return [];
     }),
   );
@@ -191,6 +195,10 @@ export function Desktop() {
     { id: 'app:sentinel', label: 'sentinel', glyph: <Bell size={14} />, tileGlyph: <Bell size={26} />, active: activeApps.has('sentinel'), open: () => wm.openSentinelList() },
     { id: 'app:tools', label: 'abilities', glyph: <Wrench size={14} />, tileGlyph: <Wrench size={26} />, active: activeApps.has('tools'), open: () => wm.openTools() },
     { id: 'app:team', label: 'team', glyph: <Users size={14} />, tileGlyph: <Users size={26} />, active: activeApps.has('team'), open: () => wm.openTeam() },
+    // Projects (docs/projects.md) — only when projects.enabled.
+    ...(projectsEnabled
+      ? [{ id: 'app:projects', label: 'projects', glyph: <FolderKanban size={14} />, tileGlyph: <FolderKanban size={26} />, active: activeApps.has('projects'), open: () => wm.openProjects() }]
+      : []),
     { id: 'app:logs', label: 'log', glyph: <ScrollText size={14} />, tileGlyph: <ScrollText size={26} />, active: activeApps.has('logs'), open: () => wm.openLogs() },
     // Realtime voice — only when a provider is configured AND at least
     // one agent may be called.
@@ -587,6 +595,35 @@ export function Desktop() {
                 onResize={wm.resize}
               >
                 <ToolsWindow />
+              </Window>
+            );
+          }
+          if (win.kind === 'projects') {
+            return (
+              <Window
+                key={win.id}
+                win={win}
+                focused={wm.focusedId === win.id}
+                onFocus={wm.focus}
+                onClose={wm.close}
+                onMinimize={wm.minimize}
+                onToggleMaximize={wm.toggleMaximize}
+                onMove={wm.move}
+                onResize={wm.resize}
+              >
+                <ProjectsWindow
+                  onOpenChat={(agent, sessionId) => {
+                    const agentInfo = agents.find((a) => a.name === agent);
+                    wm.openChat({
+                      agentName: agent,
+                      sessionId,
+                      agentLabel: agent,
+                      ...(agentInfo?.role ? { agentMeta: agentInfo.role.toLowerCase() } : {}),
+                      ...(agentInfo?.icon ? { agentIcon: agentInfo.icon } : {}),
+                      ...(agentInfo?.kind === 'builder' ? { size: BUILDER_WINDOW_SIZE } : {}),
+                    });
+                  }}
+                />
               </Window>
             );
           }

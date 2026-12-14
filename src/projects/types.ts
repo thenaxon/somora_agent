@@ -33,6 +33,33 @@ export const ProjectPathSchema = z.object({
 });
 export type ProjectPath = z.infer<typeof ProjectPathSchema>;
 
+/** How a card is worked on (private/projects-board-design.md §5):
+ *  the agent itself, coding agents it drives in tmux, or a builder it
+ *  hands the order to. */
+export const CARD_EXECUTION_MODES = ['self', 'tmux', 'builder'] as const;
+export type CardExecutionMode = (typeof CARD_EXECUTION_MODES)[number];
+
+/**
+ * What a card of this project uses when it says nothing itself: the
+ * responsible agent, its model, the execution mode with tool and tool
+ * model (tmux) or builder, and working instructions that apply to every
+ * card of the project ("in this repo always run npm test first"). A
+ * card's own instructions come after these and take precedence.
+ */
+export const CardDefaultsSchema = z.object({
+  agent: z.string().min(1).optional(),
+  model: z.string().min(1).optional(),
+  mode: z.enum(CARD_EXECUTION_MODES).optional(),
+  /** tmux only: the coding agent, e.g. opencode, codex, claude, pi. */
+  tool: z.string().min(1).optional(),
+  /** tmux only: the model inside that coding agent. */
+  toolModel: z.string().min(1).optional(),
+  /** builder only: the builder agent the order goes to. */
+  builder: z.string().min(1).optional(),
+  instructions: z.string().min(1).optional(),
+});
+export type CardDefaults = z.infer<typeof CardDefaultsSchema>;
+
 /** Frontmatter shape persisted in the project .md file. */
 export const ProjectFrontmatterSchema = z.object({
   /** Slug = filename without extension. Mirrored in the frontmatter for
@@ -69,5 +96,7 @@ export const ProjectFrontmatterSchema = z.object({
    * Absolute or `~/…`.
    */
   workdir: z.string().min(1).optional(),
+  /** Defaults for the cards of this project's board. */
+  cardDefaults: CardDefaultsSchema.optional(),
 });
 export type ProjectFrontmatter = z.infer<typeof ProjectFrontmatterSchema>;

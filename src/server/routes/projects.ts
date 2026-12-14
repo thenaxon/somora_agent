@@ -8,7 +8,10 @@ import { loadPersona } from '../../persona/loader.ts';
 import { focusProject } from '../../projects/focus.ts';
 import { validatePathRef } from '../../projects/scheme.ts';
 import { listProjects, projectExists, readProject, writeProject } from '../../projects/store.ts';
-import { PROJECT_SLUG_RE, ProjectFrontmatterSchema } from '../../projects/types.ts';
+import { applyProjectOps, ProjectOpSchema, validateCardDefaults } from '../../projects/ops.ts';
+import { CARD_EXECUTION_MODES, CardDefaultsSchema, PROJECT_SLUG_RE, ProjectFrontmatterSchema, type CardDefaults } from '../../projects/types.ts';
+import { knownAgents } from '../../tmux/detection/manifests.ts';
+import { z } from 'zod';
 import { resolveSessionId, sessionMetaStore } from '../../storage/sessions.ts';
 import { logger } from '../logger.ts';
 import { config } from '../server-state.ts';
@@ -57,6 +60,15 @@ export function registerProjectRoutes(app: Hono, routeDeps: ProjectRoutesDeps): 
     return c.json({ entities: config.projects?.entities ?? [] });
   });
 
+  // What the card-defaults form offers: the execution modes and the
+  // coding agents somora recognises in tmux (bundled + override
+  // manifests). Agents and models come from GET /agents and GET /models.
+  app.get('/projects/card-options', async (c) => {
+    const gate = requireProjectsEnabled(c);
+    if (gate) return gate;
+    return c.json({ modes: [...CARD_EXECUTION_MODES], tools: knownAgents().map((a) => a.id).sort() });
+  });
+
   app.get('/projects', async (c) => {
     const gate = requireProjectsEnabled(c);
     if (gate) return gate;
@@ -98,6 +110,7 @@ export function registerProjectRoutes(app: Hono, routeDeps: ProjectRoutesDeps): 
       expires?: string | null;
       paths?: Array<{ ref: string; label?: string }>;
       workdir?: string;
+      cardDefaults?: unknown;
     };
     const body = (await c.req.json().catch(() => ({}))) as CreateBody;
     if (!body.slug || !body.name || !body.entity) {
@@ -124,6 +137,14 @@ export function registerProjectRoutes(app: Hono, routeDeps: ProjectRoutesDeps): 
       const r = validatePathRef(p.ref, config);
       if (!r.ok) return c.json({ error: r.error }, 400);
     }
+    let cardDefaults: CardDefaults | undefined;
+    if (body.cardDefaults !== undefined && body.cardDefaults !== null) {
+      const d = CardDefaultsSchema.safeParse(body.cardDefaults);
+      if (!d.success) return c.json({ error: `cardDefaults: ${d.error.issues[0]?.message ?? 'invalid'}` }, 400);
+      const bad = await validateCardDefaults(d.data, config);
+      if (bad) return c.json({ error: bad }, 400);
+      cardDefaults = Object.keys(d.data).length > 0 ? d.data : undefined;
+    }
     const now = new Date().toISOString();
     const project = ProjectFrontmatterSchema.parse({
       slug: body.slug,
@@ -138,6 +159,7 @@ export function registerProjectRoutes(app: Hono, routeDeps: ProjectRoutesDeps): 
       archived: false,
       paths,
       ...(typeof body.workdir === 'string' && body.workdir.trim() ? { workdir: body.workdir.trim() } : {}),
+      ...(cardDefaults ? { cardDefaults } : {}),
     });
     await writeProject(project);
     logger.info({
@@ -157,96 +179,23 @@ export function registerProjectRoutes(app: Hono, routeDeps: ProjectRoutesDeps): 
     if (!PROJECT_SLUG_RE.test(slug)) {
       return c.json({ error: `invalid slug '${slug}'` }, 400);
     }
-    const body = (await c.req.json().catch(() => ({}))) as {
-      ops?: Array<Record<string, unknown>>;
-    };
+    const body = (await c.req.json().catch(() => ({}))) as { ops?: unknown };
     if (!Array.isArray(body.ops) || body.ops.length === 0) {
       return c.json({ error: 'body field "ops" must be a non-empty array' }, 400);
     }
-    // Delegate to the same applyOps logic used by the tool. We re-import
-    // here rather than re-implementing — the projects/tools.ts module
-    // doesn't currently export applyOps publicly, so we re-validate via
-    // the project_update Zod schema directly. Simpler path: just invoke
-    // the registry tool. But we don't have ctx here. Build a minimal
-    // one — projects logic only needs config.
+    const parsed = z.array(ProjectOpSchema).safeParse(body.ops);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return c.json({ error: `ops${issue?.path.length ? `[${issue.path.join('.')}]` : ''}: ${issue?.message ?? 'invalid'}` }, 400);
+    }
+    // The same ops as the project_update tool (src/projects/ops.ts).
     try {
       const current = await readProject(slug);
       if (!current) return c.json({ error: `project '${slug}' not found` }, 404);
-
-      // We mirror the tool's applyOps inline since exporting it would
-      // create a circular dep (tools → projects → tools). Keeping the
-      // logic in two places is a maintenance smell — if it grows past
-      // this we should refactor applyOps into src/projects/. For v1,
-      // both versions are tight and obvious.
-      const next = { ...current, tags: [...current.tags], paths: current.paths.map((p) => ({ ...p })) };
-      for (const opRaw of body.ops) {
-        const opName = String(opRaw.op);
-        switch (opName) {
-          case 'set_field': {
-            const field = String(opRaw.field);
-            const value = opRaw.value as string | null;
-            if (!['name', 'description', 'color', 'expires', 'workdir'].includes(field)) {
-              return c.json({ error: `set_field: unknown field '${field}'` }, 400);
-            }
-            if (field === 'name') {
-              if (typeof value !== 'string' || value.trim().length === 0) {
-                return c.json({ error: 'set_field name: value must be non-empty string' }, 400);
-              }
-              next.name = value;
-            } else if (field === 'workdir') {
-              if (value === null || String(value).trim() === '') delete next.workdir;
-              else next.workdir = String(value).trim();
-            } else if (field === 'description') {
-              if (value === null) delete next.description;
-              else next.description = String(value);
-            } else if (field === 'color') {
-              if (value === null) delete next.color;
-              else next.color = String(value);
-            } else if (field === 'expires') {
-              next.expires = value;
-            }
-            break;
-          }
-          case 'add_path': {
-            const ref = String(opRaw.ref ?? '');
-            const label = opRaw.label as string | undefined;
-            const result = validatePathRef(ref, config);
-            if (!result.ok) return c.json({ error: `add_path '${ref}': ${result.error}` }, 400);
-            if (next.paths.some((p) => p.ref === ref)) {
-              return c.json({ error: `add_path: ref '${ref}' already in paths` }, 400);
-            }
-            next.paths.push({ ref, ...(label ? { label } : {}) });
-            break;
-          }
-          case 'remove_path': {
-            const ref = String(opRaw.ref ?? '');
-            const idx = next.paths.findIndex((p) => p.ref === ref);
-            if (idx < 0) return c.json({ error: `remove_path: no path with ref '${ref}'` }, 400);
-            next.paths.splice(idx, 1);
-            break;
-          }
-          case 'set_tags': {
-            if (!Array.isArray(opRaw.tags)) {
-              return c.json({ error: 'set_tags: tags must be an array' }, 400);
-            }
-            next.tags = (opRaw.tags as unknown[]).map((t) => String(t));
-            break;
-          }
-          case 'archive': {
-            next.archived = true;
-            next.archivedAt = new Date().toISOString();
-            if (opRaw.reason !== undefined) next.archiveReason = String(opRaw.reason);
-            break;
-          }
-          case 'unarchive': {
-            next.archived = false;
-            delete next.archivedAt;
-            delete next.archiveReason;
-            break;
-          }
-          default:
-            return c.json({ error: `unknown op '${opName}'` }, 400);
-        }
+      const next = applyProjectOps(current, parsed.data, config, () => new Date().toISOString());
+      if (parsed.data.some((o) => o.op === 'set_card_defaults')) {
+        const bad = await validateCardDefaults(next.cardDefaults, config);
+        if (bad) return c.json({ error: bad }, 400);
       }
       next.updated = new Date().toISOString();
       await writeProject(next);
@@ -254,8 +203,8 @@ export function registerProjectRoutes(app: Hono, routeDeps: ProjectRoutesDeps): 
         msg: 'project.updated',
         via: 'http',
         slug,
-        opCount: body.ops.length,
-        opTypes: body.ops.map((o) => String(o.op)),
+        opCount: parsed.data.length,
+        opTypes: parsed.data.map((o) => o.op),
       });
       return c.json({ project: next });
     } catch (err) {

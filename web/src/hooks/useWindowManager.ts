@@ -358,6 +358,28 @@ export function useWindowManager() {
     setFocusedId(id);
   }, [windows, zCounter, focus]);
 
+  /** Open or focus the Projects window. Singleton. */
+  const openProjects = useCallback(() => {
+    const existing = windows.find((w) => w.kind === 'projects');
+    if (existing) {
+      focus(existing.id);
+      return;
+    }
+    const pos = randomPos(1080, 780, zCounter + 1);
+    const id = `projects-${Date.now()}`;
+    const next: WindowState = {
+      id,
+      kind: 'projects',
+      title: 'Projects',
+      icon: '📁',
+      ...pos,
+      minimized: false,
+    };
+    setWindows((ws) => [...ws, next]);
+    setZCounter((z) => z + 1);
+    setFocusedId(id);
+  }, [windows, zCounter, focus]);
+
   const openImages = useCallback(() => {
     const existing = windows.find((w) => w.kind === 'images');
     if (existing) {
@@ -820,6 +842,7 @@ export function useWindowManager() {
     openWiki,
     openTools,
     openTeam,
+    openProjects,
     openAgentConfig,
     openImages,
     setWikiSlug,

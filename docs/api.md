@@ -2453,6 +2453,17 @@ The fixed list of entities a project can belong to, from
                 { "slug": "acme", "label": "acme" } ] }
 ```
 
+### `GET /projects/card-options`
+
+What a project's card defaults may name besides agents (`GET /agents`)
+and models (`GET /models`): the execution modes and the coding agents
+somora recognises in tmux.
+
+```json
+{ "modes": ["self", "tmux", "builder"],
+  "tools": ["claude", "codex", "opencode", "pi"] }
+```
+
 ### `GET /projects`
 
 The projects.
@@ -2473,7 +2484,9 @@ The projects.
       "archived": false,
       "paths": [ { "ref": "~/code/home-cinema", "label": "Source code" },
                  { "ref": "https://example.com/plans" } ],
-      "workdir": "~/code/home-cinema" } ] }
+      "workdir": "~/code/home-cinema",
+      "cardDefaults": { "agent": "ada", "mode": "self",
+                        "instructions": "Run the tests before handing in." } } ] }
 ```
 
 ### `GET /projects/:slug`
@@ -2493,11 +2506,12 @@ Creates a project.
 | `description`, `color`, `tags`, `expires` | no | Free fields. `expires` is a date string or `null`. |
 | `paths` | no | `[{ref, label?}]`. A `ref` is `https://…`, `~/path`, `/path`, or `<resource>:/path` with a resource from the config. |
 | `workdir` | no | The project's working folder. A session that pins the project works there. |
+| `cardDefaults` | no | `{agent?, model?, mode?, tool?, toolModel?, builder?, instructions?}`, see [Projects → Card defaults](projects.md#card-defaults). |
 
 | Status | Body |
 |---|---|
 | `201` | `{project}` |
-| `400` | A required field is missing, the slug is malformed, the entity is unknown or a `ref` is not valid. The error lists what is available. |
+| `400` | A required field is missing, the slug is malformed, the entity is unknown, a `ref` is not valid, or a card default names an agent, builder, model or tool that does not exist. The error lists what is available. |
 | `409` | A project with that slug exists. |
 
 ### `PATCH /projects/:slug`
@@ -2517,12 +2531,16 @@ if one fails, nothing is written.
 | `set_field` | `field` (`name`, `description`, `color`, `expires`, `workdir`), `value` (string or `null`) | Sets the field. `null` clears it. `name` cannot be cleared. |
 | `add_path` | `ref`, `label?` | Adds a path. Checked as in `POST /projects`. `400` when it is already there. |
 | `remove_path` | `ref` | Removes the path with exactly that `ref`. `400` when it is not there. |
+| `set_path_label` | `ref`, `label` (string or `null`) | Sets or removes the label of a path. |
+| `move_path` | `ref`, `index` | Moves a path to position `index` (`0` = first; past the end = last). |
+| `set_entity` | `entity` | Moves the project to another entity from `GET /projects/entities`. |
 | `set_tags` | `tags` | Replaces all tags. |
+| `set_card_defaults` | `defaults` (object or `null`) | Replaces the card defaults; empty fields are dropped, `null` clears them. Checked as in `POST /projects`. |
 | `archive` | `reason?` | Hides the project. |
 | `unarchive` | none | Brings it back. |
 
-Returns `{project}`. `400` for a bad operation, `404` for an unknown
-project. Slug and entity cannot be changed.
+Returns `{project}`. `400` for a bad operation (the error names it),
+`404` for an unknown project. The slug cannot be changed.
 
 ### `GET /agents/:agent/sessions/:session/project`
 

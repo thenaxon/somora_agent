@@ -112,6 +112,20 @@ export interface ProjectPathInfo {
   label?: string;
 }
 
+export type CardExecutionMode = 'self' | 'tmux' | 'builder';
+
+/** What a card of the project's board uses when it says nothing itself
+ *  (private/projects-board-design.md §2). */
+export interface CardDefaultsInfo {
+  agent?: string;
+  model?: string;
+  mode?: CardExecutionMode;
+  tool?: string;
+  toolModel?: string;
+  builder?: string;
+  instructions?: string;
+}
+
 export interface ProjectInfo {
   slug: string;
   name: string;
@@ -126,6 +140,32 @@ export interface ProjectInfo {
   created: string;
   updated: string;
   expires?: string | null;
+  workdir?: string;
+  cardDefaults?: CardDefaultsInfo;
+}
+
+/** One change for PATCH /projects/:slug (the same ops as project_update). */
+export type ProjectOp =
+  | { op: 'set_field'; field: 'name' | 'description' | 'color' | 'expires' | 'workdir'; value: string | null }
+  | { op: 'set_entity'; entity: string }
+  | { op: 'add_path'; ref: string; label?: string }
+  | { op: 'remove_path'; ref: string }
+  | { op: 'set_path_label'; ref: string; label: string | null }
+  | { op: 'move_path'; ref: string; index: number }
+  | { op: 'set_tags'; tags: string[] }
+  | { op: 'set_card_defaults'; defaults: CardDefaultsInfo | null }
+  | { op: 'archive'; reason?: string }
+  | { op: 'unarchive' };
+
+export interface ProjectCreateBody {
+  slug: string;
+  name: string;
+  entity: string;
+  description?: string;
+  workdir?: string;
+  tags?: string[];
+  paths?: ProjectPathInfo[];
+  cardDefaults?: CardDefaultsInfo;
 }
 
 export interface SessionProjectResponse {
@@ -243,6 +283,14 @@ export interface SessionSamplingInfo {
   /** Only the openai-compatible engine honours sampling params;
    *  false = the values are stored but dormant on the active engine. */
   engineSupportsSampling: boolean;
+}
+
+/** POST/PATCH a project route; a refusal throws the server's message. */
+async function sendProjectJson(method: string, path: string, body: unknown): Promise<{ project: ProjectInfo }> {
+  const res = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = (await res.json().catch(() => ({}))) as { project?: ProjectInfo; error?: string };
+  if (!res.ok || !data.project) throw new Error(data.error ?? `${method} ${path} ${res.status}`);
+  return { project: data.project };
 }
 
 async function getJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -1396,6 +1444,19 @@ export const api = {
     const data = (await res.json()) as { projects?: ProjectInfo[] };
     return data.projects ?? [];
   },
+
+  /** What the card-defaults form offers: execution modes and the coding
+   *  agents somora recognises in tmux. */
+  projectCardOptions: () => getJson<{ modes: CardExecutionMode[]; tools: string[] }>('/projects/card-options'),
+
+  /** Create a project. Throws the server's own message (unknown entity,
+   *  bad path, slug taken, unknown agent …). */
+  createProject: (body: ProjectCreateBody) =>
+    sendProjectJson('POST', '/projects', body).then((r) => r.project),
+
+  /** Apply changes to a project, all or nothing. */
+  patchProject: (slug: string, ops: ProjectOp[]) =>
+    sendProjectJson('PATCH', `/projects/${encodeURIComponent(slug)}`, { ops }).then((r) => r.project),
 
   /** Read the current focus for a session. Returns slug=null when no
    *  pin is set OR when the feature is disabled. */

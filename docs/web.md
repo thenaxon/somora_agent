@@ -788,6 +788,7 @@ These features have their own pages. In short:
 | Window | What it is |
 |---|---|
 | **abilities** | A matrix of tools and skills per agent, plus the health of external MCP servers. A switch takes effect on the agent's next turn. On `codex-cli` the chat shows a `tools changed` marker. The dream tools and the wiki writing tools follow the agent's dreams switch instead; a note in their group says so. |
+| **projects** | Shown with projects enabled. Every project with its pointers, working folder, card defaults and the sessions it is pinned to; edit and save, create, archive. See [Projects → In the clients](projects.md#web). |
 | **team** | Drag agents onto their superior, edit titles and rules, and preview the `# Your team` block every agent gets. Saved to `~/.somora/team.yaml`. |
 | **sentinel** | The triggers that wake agents on their own, with history and a test button. A check trigger also shows its checks and wakes, the last check, the decision model's answer (item by item for a check with `perItem`, with each item's answer in the history), its script (read only), and a dry run in place. |
 | **browser** | One row per agent window of the shared browser. A row opens the live view with tabs, address bar and take-over buttons. A waiting handoff also shows as an **Open browser** notice in its chat. |
@@ -878,7 +879,8 @@ controls on this page:
 | `PUT /agents/<a>/sessions/<s>/model` | Model switch |
 | `GET /agents/:agent/persona`, `PUT /agents/:agent/dreams`, `PUT /agents/:agent/a2a` | Agent window, its dreams and A2A switches |
 | `GET /agents/:agent/sessions/:session/export?format=…` | Session export |
-| `GET /sessions` | Sessions window |
+| `GET /sessions` | Sessions window; pinned sessions in the Projects window |
+| `GET /projects`, `GET /projects/entities`, `GET /projects/card-options`, `POST /projects`, `PATCH /projects/:slug` | Projects window |
 | `GET /activity/stream` | Status and unread dots |
 | `POST /sessions/:agent/:session/seen` | Marks a session as seen |
 | `GET /dream-states` | Pulse glow and badges |

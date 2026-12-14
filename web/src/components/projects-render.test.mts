@@ -1,0 +1,97 @@
+// Projects window: the pure helpers (draft → server ops, slug, pointer
+// kind, card defaults) and a render smoke.
+// Run: npm test web/src/components/projects-render.test.mts
+//
+// renderToString runs no effects, so the window shows its loading state;
+// that still catches broken imports, JSX and hook order.
+import React from 'react';
+import { renderToString } from 'react-dom/server';
+import { draftFrom, normDefaults, pointerKind, projectDiffOps, ProjectsWindow, slugFromName, newRowKey } from './ProjectsWindow';
+import type { ProjectInfo } from '../lib/api';
+
+let ok = 0;
+let bad = 0;
+const t = (name: string, fn: () => void) => {
+  try { fn(); ok++; console.log('  ok  ', name); }
+  catch (e) { bad++; console.error('  FAIL', name, '->', (e as Error).message); }
+};
+function assert(cond: boolean, msg: string): void { if (!cond) throw new Error(msg); }
+const j = (x: unknown) => JSON.stringify(x);
+
+const server: ProjectInfo = {
+  slug: 'kino', name: 'Kino', entity: 'privat', description: 'Beamer', tags: ['hw'],
+  paths: [{ ref: '~/a', label: 'A' }, { ref: '~/b' }, { ref: 'https://x.org' }],
+  archived: false, created: 'c', updated: 'u', workdir: '~/code/kino',
+  cardDefaults: { agent: 'ada', mode: 'self' },
+};
+
+t('an untouched draft gives no ops', () => assert(projectDiffOps(server, draftFrom(server)).length === 0, j(projectDiffOps(server, draftFrom(server)))));
+
+t('fields, entity, tags', () => {
+  const d = { ...draftFrom(server), name: ' Heimkino ', entity: 'acme', description: '', workdir: '', tags: ['hw', ' wip', ''] };
+  const ops = projectDiffOps(server, d);
+  assert(j(ops) === j([
+    { op: 'set_field', field: 'name', value: 'Heimkino' },
+    { op: 'set_entity', entity: 'acme' },
+    { op: 'set_field', field: 'description', value: null },
+    { op: 'set_field', field: 'workdir', value: null },
+    { op: 'set_tags', tags: ['hw', 'wip'] },
+  ]), j(ops));
+});
+
+t('pointer label, removal, addition, changed ref and order', () => {
+  const d = draftFrom(server);
+  d.paths[0]!.label = '';                 // ~/a loses its label
+  d.paths[1]!.ref = '~/b2';               // ~/b becomes ~/b2 (remove + add)
+  d.paths.splice(2, 1);                   // url removed
+  d.paths.unshift({ key: newRowKey(), ref: '~/new', label: 'New' });
+  d.paths.push({ key: newRowKey(), ref: '  ', label: 'ignored' });
+  const ops = projectDiffOps(server, d);
+  assert(j(ops) === j([
+    { op: 'remove_path', ref: '~/b' },
+    { op: 'remove_path', ref: 'https://x.org' },
+    { op: 'add_path', ref: '~/new', label: 'New' },
+    { op: 'set_path_label', ref: '~/a', label: null },
+    { op: 'add_path', ref: '~/b2' },
+    { op: 'move_path', ref: '~/new', index: 0 },
+    { op: 'move_path', ref: '~/a', index: 1 },
+    { op: 'move_path', ref: '~/b2', index: 2 },
+  ]), j(ops));
+});
+
+t('only a reorder → only moves', () => {
+  const d = draftFrom(server);
+  d.paths.reverse();
+  const ops = projectDiffOps(server, d);
+  assert(ops.every((o) => o.op === 'move_path') && ops.length === 3, j(ops));
+});
+
+t('card defaults: tool fields only for tmux, empty → null', () => {
+  assert(j(normDefaults({ agent: ' ada ', mode: 'self', tool: 'opencode', builder: 'bob' })) === j({ agent: 'ada', mode: 'self' }), 'self drops tool and builder');
+  assert(j(normDefaults({ mode: 'tmux', tool: 'opencode', toolModel: 'deepseek/x', builder: 'bob' })) === j({ mode: 'tmux', tool: 'opencode', toolModel: 'deepseek/x' }), 'tmux keeps tool');
+  assert(normDefaults({ agent: '', instructions: '  ' }) === null, 'nothing → null');
+  const d = { ...draftFrom(server), cardDefaults: { agent: 'ada', mode: 'tmux' as const, tool: 'codex', instructions: 'All on xhigh.' } };
+  assert(j(projectDiffOps(server, d)) === j([{ op: 'set_card_defaults', defaults: { agent: 'ada', mode: 'tmux', tool: 'codex', instructions: 'All on xhigh.' } }]), j(projectDiffOps(server, d)));
+  const cleared = { ...draftFrom(server), cardDefaults: {} };
+  assert(j(projectDiffOps(server, cleared)) === j([{ op: 'set_card_defaults', defaults: null }]), 'cleared');
+});
+
+t('slugFromName', () => {
+  assert(slugFromName('Heimkino Wohnzimmer') === 'heimkino-wohnzimmer', slugFromName('Heimkino Wohnzimmer'));
+  assert(slugFromName('Über Größe & Café!') === 'ueber-groesse-cafe', slugFromName('Über Größe & Café!'));
+});
+
+t('pointerKind', () => {
+  assert(pointerKind('~/x') === 'local' && pointerKind('/etc') === 'local', 'local');
+  assert(pointerKind('https://a.b') === 'url' && pointerKind('gdrive://f') === 'url', 'url');
+  assert(pointerKind('gpu-box:/home/x') === 'resource', 'resource');
+  assert(pointerKind('notes.md') === '?', 'unknown');
+});
+
+t('ProjectsWindow renders its loading state', () => {
+  const html = renderToString(React.createElement(ProjectsWindow, {}));
+  assert(html.includes('Loading'), html.slice(0, 200));
+});
+
+console.log(`\n${ok} ok, ${bad} failed`);
+if (bad > 0) process.exit(1);
