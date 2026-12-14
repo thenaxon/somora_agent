@@ -37,6 +37,13 @@ check('unknown folder refused', /neither an existing folder/.test(await err('per
 check('existing target refused', /already exists/.test(await err('personen/anna', 'infrastruktur/geraete/reolink-kameras')));
 check('missing source refused', /does not exist/.test(await err('personen/bert', 'personen/berta')));
 check('bad path refused', /not a wiki path/.test(await err('personen/anna', 'personen/Anna Neu')));
+{
+  // A source outside the wiki (a Lucid finding's path comes from the model).
+  const outside = join(wikiAbs, '..', 'diary.md');
+  await writeFile(outside, 'private\n');
+  check('source outside the wiki refused', /invalid wiki path|leaves the wiki/.test(await err('../diary', 'personen/diary')));
+  check('the outside file is untouched', (await readFile(outside, 'utf8')) === 'private\n' && !(await stat(join(wikiAbs, 'personen/diary.md')).then(() => true, () => false)));
+}
 check('rename within a folder', (await movePage({ wikiAbs, language: 'de', from: 'personen/anna', to: 'personen/anna-klein' })).to === 'personen/anna-klein');
 console.log(`move page: ${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

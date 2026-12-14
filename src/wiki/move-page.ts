@@ -12,6 +12,7 @@ import type { WikiLanguage } from './language.ts';
 import { buildWikiMap } from './map.ts';
 import { relinkWiki } from './migration/execute.ts';
 import { loadStructureFile } from './structure-file.ts';
+import { wikiFile } from '../dream/wiki-file.ts';
 import { buildWikiPage, parseWikiPage } from './templates.ts';
 
 export interface MoveResult {
@@ -29,8 +30,11 @@ export async function movePage(args: { wikiAbs: string; language: WikiLanguage; 
   if (!from || !to) throw new Error('move: both paths are required');
   if (from === to) throw new Error('move: source and target are the same');
   if (!/^[a-z0-9][a-z0-9-]*(\/[a-z0-9][a-z0-9-]*)*$/i.test(to)) throw new Error(`move: '${to}' is not a wiki path (lowercase, kebab-case, folders with /)`);
-  const fromAbs = join(args.wikiAbs, `${from}.md`);
-  const toAbs = join(args.wikiAbs, `${to}.md`);
+  // Both ends through the dream actions' path check: a Lucid finding's
+  // source comes from the model, and `../x` used to copy a file from
+  // outside the wiki in and delete the original (review 2026-11-30, C1).
+  const fromAbs = wikiFile(args.wikiAbs, from);
+  const toAbs = wikiFile(args.wikiAbs, to);
   if (!(await stat(fromAbs).then((s) => s.isFile(), () => false))) throw new Error(`move: page '${from}' does not exist`);
   if (await stat(toAbs).then(() => true, () => false)) throw new Error(`move: a page already exists at '${to}'`);
   const folder = to.includes('/') ? to.slice(0, to.lastIndexOf('/')) : '';
