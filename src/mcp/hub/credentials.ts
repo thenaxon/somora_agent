@@ -102,8 +102,11 @@ export class OAuthRefreshProvider implements CredentialProvider {
         join(process.env.CLAUDE_CONFIG_DIR ?? join(process.env.SOMORA_HOME ?? join(homedir(), '.somora'), 'claude-home'), '.credentials.json'),
     );
     // The lock is per FILE, not per key: two keys in one file are
-    // rewritten through the same read-modify-write.
-    this.lockPath = `${this.file}.${this.keys()[0]}.refresh.lock`;
+    // rewritten through the same read-modify-write. (The name used to
+    // carry the key, so two servers sharing a credential file refreshed
+    // at once and one could write back the other's rotated-away token —
+    // review 2026-11-30, C8.)
+    this.lockPath = `${this.file}.refresh.lock`;
   }
 
   /** Candidate keys, in preference order. */
@@ -376,7 +379,8 @@ export class OAuthRefreshProvider implements CredentialProvider {
       // File vanished — recreate with just what mutate() adds.
     }
     mutate(doc);
-    const tmp = `${this.file}.hubtmp.${process.pid}`;
+    // Unique per write: two rewrites in one process must not share it.
+    const tmp = `${this.file}.hubtmp.${process.pid}.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 8)}`;
     await writeFile(tmp, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 });
     await rename(tmp, this.file);
   }
