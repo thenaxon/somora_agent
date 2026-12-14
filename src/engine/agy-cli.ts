@@ -295,6 +295,41 @@ export function renderAgyAttachments(attachments: readonly ResolvedAttachment[])
   return parts.join('\n\n');
 }
 
+/**
+ * The quota message agy logged, or null. When a Google AI quota runs out
+ * in the middle of a turn, agy's stream carries only empty `error_message`
+ * steps and the process then hangs instead of ending with a result; the
+ * reason is in its log only ("transport error (ResourceExhausted, HTTP
+ * 429): Individual quota reached. … Resets in 4h43m53s.: RESOURCE_
+ * EXHAUSTED"). Measured 2026-11-30 with agy 1.5.19 (review S1).
+ */
+export function agyQuotaFromLog(text: string): string | null {
+  if (!/RESOURCE_EXHAUSTED|ResourceExhausted/.test(text)) return null;
+  const m = /HTTP 429\):\s*(.+?)\.:\s*RESOURCE_EXHAUSTED/.exec(text);
+  return m ? m[1]!.trim() : 'quota exhausted (HTTP 429 RESOURCE_EXHAUSTED)';
+}
+
+/** What agy wrote to its log since `offset` (the size at turn start;
+ *  from the beginning when the file got shorter), at most the last 64 KB. */
+function readLogSince(path: string, offset: number): string {
+  try {
+    const buf = readFileSync(path);
+    const from = buf.length >= offset ? offset : 0;
+    const text = buf.subarray(from).toString('utf8');
+    return text.length > 65_536 ? text.slice(-65_536) : text;
+  } catch {
+    return '';
+  }
+}
+
+function fileSize(path: string): number {
+  try {
+    return statSync(path).size;
+  } catch {
+    return 0;
+  }
+}
+
 /** Remove what agy keeps for one conversation (≈450 KB each). */
 export function deleteAgyConversation(conversationId: string, home = somoraAgyHome()): void {
   if (!/^[0-9a-f-]{36}$/i.test(conversationId)) return;
@@ -605,6 +640,12 @@ export const agyCliEngine: AgentEngine = {
     parts.push(input.userMessage);
     const promptText = parts.join('\n\n---\n\n');
 
+    // agy's log for this session: where a quota running out mid-turn
+    // shows. Only what this turn adds is read.
+    const turnLog = join(agyDataDir(), 'log', `somora-${key}.log`);
+    mkdirSync(dirname(turnLog), { recursive: true });
+    const logStart = fileSize(turnLog);
+    const readTurnLog = () => readLogSince(turnLog, logStart);
     const args = [
       '--agent', agentName,
       '--input-format', 'stream-json',
@@ -613,6 +654,7 @@ export const agyCliEngine: AgentEngine = {
       ...(input.resolvedModel.modelId ? ['--model', input.resolvedModel.modelId] : []),
       ...agyCliReasoningArgs(input.thinking, input.resolvedModel.model),
       ...(resumeId ? ['--conversation', resumeId] : []),
+      '--log-file', turnLog,
     ];
     const cwd = agyWorkspaceDir();
     const proc = new AgyProcess(launch.bin, args, cwd, agyChildEnv());
@@ -660,6 +702,12 @@ export const agyCliEngine: AgentEngine = {
         const frame = await proc.next(window);
         if (frame === null) {
           if (proc.isClosed || aborting) break;
+          const quota = agyQuotaFromLog(readTurnLog());
+          if (quota) {
+            result = { status: 'ERROR', error: quota };
+            proc.interrupt();
+            break;
+          }
           loopErrored = true;
           yield { kind: 'error', ts: Date.now(), engine: ENGINE, message: `agy produced no events for ${window}ms — aborting turn` };
           break;
@@ -742,6 +790,18 @@ export const agyCliEngine: AgentEngine = {
                 ...(before ? { tokensBefore: before } : {}),
               },
             };
+            continue;
+          }
+          // An error step carries no text; a used-up quota is in the log,
+          // and agy would then hang instead of ending (review S1).
+          if (s.step_type === 'error_message') {
+            const quota = agyQuotaFromLog(readTurnLog());
+            if (quota) {
+              logger.warn({ msg: 'engine.agy_quota_mid_turn', engine: ENGINE, agent: input.agent, session: input.session, quota });
+              result = { status: 'ERROR', error: quota };
+              proc.interrupt();
+              break;
+            }
             continue;
           }
           // user_input, system_message and agy's hidden steps ("unknown": a

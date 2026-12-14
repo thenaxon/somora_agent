@@ -15,6 +15,7 @@ process.env.HOME = fakeUserHome;
 
 const {
   agyCliEngine,
+  agyQuotaFromLog,
   agyOneShot,
   compactAgySession,
   sweepAgyHome,
@@ -178,6 +179,7 @@ test("somora's agy home: own HOME for the child, the later login wins both ways,
 const FAKE_AGY = `#!/usr/bin/env node
 import { appendFileSync, readFileSync, existsSync } from 'node:fs';
 const log = process.env.FAKE_AGY_LOG;
+if (process.argv.includes('--version')) { process.stdout.write('1.5.19-fake\\n'); process.exit(0); }
 let stdin = '';
 process.stdin.on('data', (c) => (stdin += c));
 process.stdin.on('end', () => {
@@ -185,6 +187,16 @@ process.stdin.on('end', () => {
   const agentFile = process.env.HOME + '/.gemini/config/agents/' + process.argv[agentIdx + 1] + '.md';
   appendFileSync(log, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), home: process.env.HOME, stdin, agentFile: existsSync(agentFile) ? readFileSync(agentFile, 'utf8') : null }) + '\\n');
   const lines = readFileSync(process.env.FAKE_AGY_SCRIPT, 'utf8').split('\\n').filter(Boolean);
+  if (lines[0] === 'QUOTA_HANG') {
+    // As agy 1.5.19 did on 2026-11-30: the reason only in the log, an
+    // empty error step in the stream, then no result and no exit.
+    const logFile = process.argv[process.argv.indexOf('--log-file') + 1];
+    appendFileSync(logFile, 'E1130 13:25:21.237411 2229 errorreport.go:282] agent executor error: generating and executing: transport error (ResourceExhausted, HTTP 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h43m53s.: RESOURCE_EXHAUSTED (code 429): Individual quota reached.\\n');
+    for (const l of lines.slice(1)) process.stdout.write(l + '\\n');
+    process.on('SIGINT', () => process.exit(1));
+    setInterval(() => {}, 1000);
+    return;
+  }
   if (lines[0] === 'WAIT_FOR_SIGINT') {
     process.stdout.write(lines[1] + '\\n');
     process.on('SIGINT', () => { process.stdout.write(lines[2] + '\\n'); process.exit(1); });
@@ -459,3 +471,25 @@ test('the daily sweep removes what was unused for 30 days, at most once a day', 
   assert.equal(existsSync(join(agents, 'mine.md')), true, 'only somora\'s own agent files');
   assert.equal(sweepAgyHome(Date.now(), home), null, 'once a day');
 });
+
+test('a quota running out mid-turn ends the turn at once with Google\'s message, not after the idle window', async () => {
+  setupFake([
+    'QUOTA_HANG',
+    ev({ event: 'init', conversation_id: CID, init: {} }),
+    step(0, { state: 'DONE', step_type: 'user_input' }),
+    step(1, { state: 'DONE', step_type: 'error_message' }),
+  ].join('\n'));
+  const t0 = Date.now();
+  const events = await collect(agyCliEngine.runTurn(turnInput(memoryMetaStore(), { idleTimeoutMs: 60_000 } as never)));
+  assert.ok(Date.now() - t0 < 10_000, `took ${Date.now() - t0} ms`);
+  const err = events.find((e) => e.kind === 'error') as Extract<NormalizedEvent, { kind: 'error' }>;
+  assert.match(err.message, /^agy: Individual quota reached\. .*Resets in 4h43m53s$/);
+  assert.equal((err as { providerError?: boolean }).providerError, true, 'the fallback model may answer');
+});
+
+test('agyQuotaFromLog reads the reason, and nothing from an ordinary log', () => {
+  assert.equal(agyQuotaFromLog('I1130 ok\n'), null);
+  assert.equal(agyQuotaFromLog('E… transport error (ResourceExhausted, HTTP 429): Individual quota reached. Resets in 2h.: RESOURCE_EXHAUSTED (code 429): …'), 'Individual quota reached. Resets in 2h');
+  assert.match(agyQuotaFromLog('RESOURCE_EXHAUSTED somewhere')!, /quota exhausted/);
+});
+
