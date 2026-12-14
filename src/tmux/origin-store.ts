@@ -39,6 +39,9 @@ export interface TmuxOrigin {
   /** Per-create opt-out for the attention watcher (create with
    *  `attention: false`). Missing = attention enabled (the default). */
   attention?: boolean;
+  /** The board card whose session created it (`project/ID`), so the
+   *  card lists it and the tmux window names the card. */
+  card?: { project: string; id: string };
   /** ISO timestamp of when the origin was recorded. */
   createdAt: string;
 }
@@ -82,6 +85,7 @@ export function recordTmuxOrigin(args: {
   session?: string;
   kind?: string;
   attention?: boolean;
+  card?: { project: string; id: string };
 }): void {
   const store = read();
   const remote = args.target && args.target !== 'local' ? args.target : undefined;
@@ -92,6 +96,7 @@ export function recordTmuxOrigin(args: {
     ...(args.session ? { session: args.session } : {}),
     ...(args.kind ? { kind: args.kind } : {}),
     ...(args.attention === false ? { attention: false } : {}),
+    ...(args.card ? { card: args.card } : {}),
     createdAt: new Date().toISOString(),
   };
   write(store);

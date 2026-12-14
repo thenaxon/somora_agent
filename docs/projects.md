@@ -268,7 +268,7 @@ A card shows its state as a badge, worked out by the server each time:
 | queued behind HC-11 | *Ready* | Its agent finishes HC-11 in the same folder first. |
 | waiting for astra until 16:40 | *Ready* | Its model is marked unavailable. |
 | running 12 min | *In progress* | A turn runs in the card session. |
-| needs you | *In progress* | A question waits for your answer in the card session, or a tmux session the card's agent started waits for an approval. After a minute it is also a notice. |
+| needs you | *In progress* | A question waits for your answer in the card session, a tmux session the card's agent started waits for an approval, or a builder or helper it handed work to asks you something in its own session. After a minute it is also a notice. |
 | waiting for tmux build-1 | *In progress* | The agent waits for tmux sessions or a builder it started. It is woken when they finish. |
 | idle | *In progress* | Nothing runs, nothing is waited for. |
 | stuck | *In progress* | See below. |
@@ -302,6 +302,23 @@ When somora starts, every card *In progress* is checked:
 The first two follow `server.resumeAfterRestart` and the guard against
 a session that keeps restarting somora, like every other resume. When
 they hold a card back, it shows an error with the reason instead.
+
+### tmux sessions and handed-out work
+
+The card view lists what the card's agent started:
+
+- **tmux sessions** created from the card session, with their coding
+  agent and what they do: working, done, waiting for an approval (with
+  the rule that saw it), ended. **Open tmux** in the card's header
+  opens the one waiting for an approval, else the newest; **Open** on a
+  row opens that one. Sessions on an SSH resource are listed without
+  a button.
+- **Handed to**: work given to a builder or another agent, with its
+  state (queued, working, asks a question, reported back) and **Open
+  session** for the session it runs in.
+
+The tmux window names the card a session belongs to ("from ada · card
+HC-12").
 
 ### What ran
 
@@ -467,7 +484,7 @@ session to your work. To delete one, remove the file yourself:
 | `/projekt`, `/project` in the slash popup | Suggests `unlink` first, then the projects. |
 | Project column in the Sessions window | The pinned project per session, in its color. |
 | **Projects** window (desktop tile and start menu) | Every project, filtered by entity and text, archived ones on request. **Overview**: edit name, entity, description, working folder, color, tags, pointers (add, label, reorder, remove), card prefix and card defaults; **New project**; **Archive** and **Restore**; the sessions the project is pinned to, each with **open**. **Board**: the five columns; drag cards between them, **+** in *Ideas* and *Ready* for a new card, the state on each card, a filter **Needs me** and per agent. |
-| Card view (click a card) | Title, state with its reason, execution, working instructions in a frame of their own, done-when, description; **Start** in *Ideas* and *Ready*, **Mark done** and **Send back with notes** in *Review*, **Move to Ready** in *Ideas*, **Open session** once started, **Archive**; notes and the history by round, with **Used** on each hand-in. The board follows changes live. |
+| Card view (click a card) | Title, state with its reason, execution, working instructions in a frame of their own, done-when, description; **Start** in *Ideas* and *Ready*, **Mark done** and **Send back with notes** in *Review*, **Move to Ready** in *Ideas*, **Open session** once started, **Open tmux** while a tmux session of the card is there, **Archive**; the card's tmux sessions and the work it handed out; notes and the history by round, with **Used** on each hand-in. The board follows changes live. |
 | Inbox notices | "HC-12 ready for review", "HC-12 is stuck", "HC-12 needs you", "HC-12 cannot start", "HC-12 lost its session". **Open card** shows the card on its board. Each goes away when the card moves on. |
 
 The chip updates right away on every client when a pin is set or cleared

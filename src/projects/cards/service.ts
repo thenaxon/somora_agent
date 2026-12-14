@@ -232,6 +232,20 @@ export async function allLiveCards(): Promise<Array<{ project: ProjectFrontmatte
   return out;
 }
 
+/** The card whose session this is (a card session in progress), for
+ *  tmux sessions started from it. Null for any other session. */
+export async function cardOfSession(agent: string, session: string): Promise<{ project: string; id: string } | null> {
+  if (!/_card-/.test(session)) return null;
+  try {
+    for (const e of await allLiveCards()) {
+      if (e.card.run?.agent === agent && e.card.run.session === session) return { project: e.project.slug, id: e.card.id };
+    }
+  } catch {
+    /* a label only */
+  }
+  return null;
+}
+
 /** The card this agent works on in this folder right now, if any. */
 export async function occupantOf(agent: string, folder: string, exceptId?: string): Promise<{ slug: string; id: string } | null> {
   for (const e of await allLiveCards()) {

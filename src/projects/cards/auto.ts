@@ -47,6 +47,8 @@ export interface CardProbe {
   tmuxRunning: string[];
   /** Work handed out from the session and not back yet (builders, helpers, asks): to whom. */
   delegated: string[];
+  /** Of those, the ones with a question to the person open in their own session. */
+  delegatedAsking: string[];
 }
 
 export interface CardAutoRuntime {
@@ -65,7 +67,7 @@ export interface CardAutoRuntime {
   settleDelayMs: number;
 }
 
-const IDLE_PROBE: CardProbe = { busy: false, question: false, tmuxBlocked: [], tmuxRunning: [], delegated: [] };
+const IDLE_PROBE: CardProbe = { busy: false, question: false, tmuxBlocked: [], tmuxRunning: [], delegated: [], delegatedAsking: [] };
 
 let rt: CardAutoRuntime = {
   config: () => ({}) as Config,
@@ -152,6 +154,7 @@ export function deriveState(i: StateInput): CardState | null {
   const trouble = roundTrouble(i.history, card.run.agent);
   if (p.question) return { kind: 'needs_you', reason: 'a question waits for your answer in the card session' };
   if (p.tmuxBlocked.length) return { kind: 'needs_you', reason: `tmux ${p.tmuxBlocked.join(', ')} waits for an approval` };
+  if (p.delegatedAsking.length) return { kind: 'needs_you', reason: `${p.delegatedAsking.join(', ')} asks a question in its session` };
   if (p.busy) return { kind: 'running', ...(p.activeSince ? { since: new Date(p.activeSince).toISOString() } : {}) };
   if (trouble.error) return { kind: 'error', reason: trouble.error };
   if (trouble.stuck) return { kind: 'stuck', reason: trouble.stuck };

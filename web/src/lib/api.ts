@@ -189,6 +189,35 @@ export type CardStateInfo =
   | { kind: 'stuck'; reason: string }
   | { kind: 'error'; reason: string };
 
+/** A tmux session started from a card's session. */
+export interface CardTmuxInfo {
+  name: string;
+  /** The SSH resource it runs on; absent = this machine. */
+  target?: string;
+  kind?: string;
+  /** Last seen by the attention watcher: at work, done, waiting for an approval. */
+  state: 'running' | 'ready' | 'blocked' | null;
+  rule?: string;
+  taskSince?: string;
+  createdAt: string;
+  /** Still exists; null when not checked (remote). */
+  alive: boolean | null;
+}
+
+/** Work a card's session handed to another agent. */
+export interface CardHandoffInfo {
+  id: string;
+  agent: string;
+  session: string;
+  builder: boolean;
+  state: string;
+  preview: string;
+  since: string;
+  finishedAt?: string;
+  /** A question to the person is open in that session. */
+  asking: boolean;
+}
+
 /** What ran in a round, collected by the server on hand-in. */
 export interface CardUsedInfo {
   turns: number;
@@ -304,6 +333,8 @@ export interface TmuxSessionInfo {
     name: string;
     agent: string;
     session?: string;
+    /** The board card whose session started it. */
+    card?: { project: string; id: string };
     createdAt: string;
   };
 }
@@ -1558,7 +1589,8 @@ export const api = {
   /** The board of a project: its card prefix and cards. */
   projectCards: (slug: string, includeArchived = false) =>
     cardJson<{ prefix: string | null; cards: CardInfo[] }>('GET', `${cardsPath(slug)}${includeArchived ? '?includeArchived=true' : ''}`),
-  card: (slug: string, id: string) => cardJson<{ card: CardInfo; history: CardEventInfo[] }>('GET', cardsPath(slug, id)),
+  card: (slug: string, id: string) =>
+    cardJson<{ card: CardInfo; history: CardEventInfo[]; tmux?: CardTmuxInfo[]; handoffs?: CardHandoffInfo[] }>('GET', cardsPath(slug, id)),
   createCard: (slug: string, body: CardEditBody & { title: string; column?: CardColumn }) =>
     cardJson<{ card: CardInfo }>('POST', cardsPath(slug), body).then((r) => r.card),
   patchCard: (slug: string, id: string, body: CardEditBody) => cardJson<{ card: CardInfo }>('PATCH', cardsPath(slug, id), body).then((r) => r.card),

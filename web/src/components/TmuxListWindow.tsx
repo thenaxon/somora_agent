@@ -154,7 +154,7 @@ function SessionRow({
       </div>
       <div style={{ fontSize: 10, color: 'var(--text-3)' }}>
         {session.origin
-          ? `↳ from ${session.origin.agent}${session.origin.session ? ' · ' + session.origin.session : ''}`
+          ? `↳ from ${session.origin.agent}${session.origin.card ? ' · card ' + session.origin.card.id : session.origin.session ? ' · ' + session.origin.session : ''}`
           : '↳ orphan (created outside somora)'}
       </div>
     </div>

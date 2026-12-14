@@ -20,6 +20,8 @@ import {
   type CardExecutionInfo,
   type CardInfo,
   type CardStateInfo,
+  type CardHandoffInfo,
+  type CardTmuxInfo,
   type CardUsedInfo,
   type ModelOption,
   type ProjectInfo,
@@ -157,6 +159,31 @@ export function needsMe(card: CardInfo): boolean {
 }
 
 /** One line for what ran in a round. */
+/** What a card's tmux session is doing, in words. */
+export function tmuxStateText(t: CardTmuxInfo): { text: string; color: string } {
+  if (t.alive === false) return { text: 'ended', color: 'var(--text-3)' };
+  if (t.state === 'blocked') return { text: `waits for an approval${t.rule ? ` (${t.rule})` : ''}`, color: 'var(--warn)' };
+  if (t.state === 'running') return { text: 'working', color: 'var(--accent)' };
+  if (t.state === 'ready') return { text: 'done, waiting', color: 'var(--text-2)' };
+  return { text: 'not looked at yet', color: 'var(--text-3)' };
+}
+
+/** The tmux session "Open tmux" opens: on this machine and still there;
+ *  one that waits for an approval first, else the newest. */
+export function preferredTmux(list: CardTmuxInfo[]): CardTmuxInfo | null {
+  const open = list.filter((t) => !t.target && t.alive !== false);
+  return open.find((t) => t.state === 'blocked') ?? open.at(-1) ?? null;
+}
+
+/** What a handed-out piece of work is doing, in words. */
+export function handoffStateText(h: CardHandoffInfo): { text: string; color: string } {
+  if (h.asking) return { text: 'asks a question', color: 'var(--warn)' };
+  if (h.state === 'queued') return { text: 'queued', color: 'var(--text-2)' };
+  if (h.state === 'running') return { text: 'working', color: 'var(--accent)' };
+  if (h.state === 'done') return { text: 'reported back', color: 'var(--ok)' };
+  return { text: h.state, color: h.state === 'failed' ? 'var(--err)' : 'var(--text-3)' };
+}
+
 export function usedLine(u: CardUsedInfo): string {
   const parts: string[] = [];
   parts.push(`${u.turns} turn${u.turns === 1 ? '' : 's'}, ${Math.max(1, Math.round(u.durationMs / 60000))} min`);
@@ -183,6 +210,7 @@ export function ProjectBoard({
   models,
   tools,
   onOpenChat,
+  onOpenTmux,
   focus,
 }: {
   project: ProjectInfo;
@@ -190,6 +218,8 @@ export function ProjectBoard({
   models: ModelOption[];
   tools: string[];
   onOpenChat?: (agent: string, sessionId: string) => void;
+  /** Open a tmux session in its terminal window. */
+  onOpenTmux?: (name: string) => void;
   /** Open this card (an inbox notice's "Open card"). */
   focus?: { id: string; seq: number } | null;
 }) {
@@ -377,6 +407,7 @@ export function ProjectBoard({
           onClose={() => setOpenId(null)}
           onChanged={() => void load()}
           onOpenChat={onOpenChat}
+          onOpenTmux={onOpenTmux}
         />
       )}
     </div>
@@ -468,6 +499,7 @@ function CardPanel({
   onClose,
   onChanged,
   onOpenChat,
+  onOpenTmux,
 }: {
   id: string;
   project: ProjectInfo;
@@ -479,9 +511,12 @@ function CardPanel({
   onClose: () => void;
   onChanged: () => void;
   onOpenChat?: (agent: string, sessionId: string) => void;
+  onOpenTmux?: (name: string) => void;
 }) {
   const [card, setCard] = useState<CardInfo | null>(null);
   const [history, setHistory] = useState<CardEventInfo[]>([]);
+  const [tmux, setTmux] = useState<CardTmuxInfo[]>([]);
+  const [handoffs, setHandoffs] = useState<CardHandoffInfo[]>([]);
   const [draft, setDraft] = useState<CardDraft | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -494,6 +529,8 @@ function CardPanel({
       const r = await api.card(project.slug, id);
       setCard(r.card);
       setHistory(r.history);
+      setTmux(r.tmux ?? []);
+      setHandoffs(r.handoffs ?? []);
       if (resetDraft) setDraft(cardDraftFrom(r.card));
     } catch (e) {
       setError((e as Error).message);
@@ -505,6 +542,15 @@ function CardPanel({
   useEffect(() => {
     if (changeSeq > 0) void fetchCard(false);
   }, [changeSeq]);
+  // tmux sessions and handed-out work change without the card changing:
+  // look again now and then while it is in progress.
+  const inProgress = card?.column === 'in_progress';
+  useEffect(() => {
+    if (!inProgress) return;
+    const t = setInterval(() => void fetchCard(false), 15_000);
+    return () => clearInterval(t);
+  }, [inProgress, fetchCard]);
+  const openTmux = preferredTmux(tmux);
 
   const fallbackMode = project.cardDefaults?.mode;
   const patch = card && draft ? cardPatch(card, draft, fallbackMode) : {};
@@ -589,6 +635,11 @@ function CardPanel({
                   <MessageSquare size={13} /> Open session
                 </button>
               )}
+              {openTmux && onOpenTmux && (
+                <button type="button" data-testid="card-open-tmux" style={btn()} title={`Open tmux session ${openTmux.name}`} onClick={() => onOpenTmux(openTmux.name)}>
+                  <SquareTerminal size={13} /> Open tmux
+                </button>
+              )}
               {card.column !== 'in_progress' && (
                 <button type="button" style={btn(false, busy)} disabled={busy} onClick={() => void run(() => api.archiveCard(project.slug, id, !card.archived))}>
                   {card.archived ? <><ArchiveRestore size={13} /> Restore</> : <><Archive size={13} /> Archive</>}
@@ -623,6 +674,50 @@ function CardPanel({
           </div>
 
           <div style={{ padding: 12, overflowY: 'auto', flex: 1, minHeight: 0 }}>
+            {(tmux.length > 0 || handoffs.length > 0) && (
+              <div style={{ marginBottom: 14 }} data-testid="card-run">
+                {tmux.length > 0 && (
+                  <>
+                    <div style={label}>tmux sessions</div>
+                    {tmux.map((t) => {
+                      const st = tmuxStateText(t);
+                      return (
+                        <div key={`${t.target ?? ''}/${t.name}`} data-testid={`card-tmux-${t.name}`} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, padding: '3px 0' }}>
+                          <SquareTerminal size={13} style={{ color: 'var(--text-3)', flexShrink: 0 }} />
+                          <span style={mono}>{t.name}</span>
+                          {t.kind && <span style={{ color: 'var(--text-3)' }}>{t.kind}</span>}
+                          {t.target && <span style={{ color: 'var(--text-3)' }}>on {t.target}</span>}
+                          <span style={{ color: st.color }}>{st.text}</span>
+                          {!t.target && t.alive !== false && onOpenTmux && (
+                            <button type="button" style={{ ...btn(), marginLeft: 'auto', padding: '2px 8px' }} onClick={() => onOpenTmux(t.name)}>Open</button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </>
+                )}
+                {handoffs.length > 0 && (
+                  <>
+                    <div style={{ ...label, marginTop: tmux.length > 0 ? 10 : 0 }}>Handed to</div>
+                    {handoffs.map((h) => {
+                      const st = handoffStateText(h);
+                      return (
+                        <div key={h.id} data-testid={`card-handoff-${h.agent}`} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, padding: '3px 0' }}>
+                          {h.builder ? <Hammer size={13} style={{ color: 'var(--text-3)', flexShrink: 0 }} /> : <User size={13} style={{ color: 'var(--text-3)', flexShrink: 0 }} />}
+                          <span>{h.agent}</span>
+                          <span style={{ color: st.color }}>{st.text}</span>
+                          <span title={h.preview} style={{ color: 'var(--text-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, flex: 1 }}>{h.preview}</span>
+                          {onOpenChat && (
+                            <button type="button" style={{ ...btn(), padding: '2px 8px' }} onClick={() => onOpenChat(h.agent, h.session)}>Open session</button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </>
+                )}
+              </div>
+            )}
+
             <Field title="Title">
               <input data-testid="card-title" style={input} value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
             </Field>

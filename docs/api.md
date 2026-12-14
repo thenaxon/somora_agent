@@ -2638,6 +2638,21 @@ first card. `includeArchived=true` adds archived cards.
 | `sent_back` | `notes` |
 | `done`, `archived`, `unarchived` | none |
 
+Once the card has a session, the answer also has `tmux` and `handoffs`
+(both `[]` before):
+
+- `tmux`: the tmux sessions started from the card session, each
+  `{name, target?, kind?, state, rule?, taskSince?, createdAt, alive}`.
+  `state` is what the attention watcher saw last: `running`, `ready`,
+  `blocked` (waiting for an approval; `rule` names the detection rule)
+  or `null`. `alive` is `false` once the session is gone, `null` for
+  sessions on an SSH resource (not checked).
+- `handoffs`: work the card session handed to other agents (builders,
+  helpers, `agent_ask`), as long as the server still holds it, each
+  `{id, agent, session, builder, state, preview, since, finishedAt?,
+  asking}`. `asking` is `true` while a question to the person is open
+  in that agent's session; the card is then "needs you".
+
 #### `PATCH /projects/:slug/cards/:id`
 
 Changes `title`, `description`, `execution` (`null` clears it),
@@ -3218,7 +3233,8 @@ curl -H "Authorization: Bearer $KEY" $BASE/tmux/sessions
 
 Returns `{sessions: [{name, windows, activeCommand, activeTitle, createdEpoch, lastActivityEpoch, sessionId, origin?}]}`.
 The two `…Epoch` fields are in seconds. `origin` says which agent and
-session created the tmux session, when somora did.
+session created the tmux session, when somora did, with `card`
+(`{project, id}`) when that session was a board card's.
 
 ### `WS /tmux/attach?session=<name>`
 

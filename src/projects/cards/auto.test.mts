@@ -77,7 +77,7 @@ configureCardRuntime({
 });
 configureCardAuto({
   config: () => config,
-  probe: async (a, s) => ({ busy: false, question: false, tmuxBlocked: [], tmuxRunning: [], delegated: [], ...(probes.get(`${a}/${s}`) ?? {}) }),
+  probe: async (a, s) => ({ busy: false, question: false, tmuxBlocked: [], tmuxRunning: [], delegated: [], delegatedAsking: [], ...(probes.get(`${a}/${s}`) ?? {}) }),
   modelWait: async (agent, model) => {
     const until = modelMarks.get(model ?? 'astra');
     return until ? { model: model ?? 'astra', until } : null;
@@ -369,6 +369,11 @@ const G = '/projects/gamma/cards';
   const base = { id: 'X-1', title: 't', order: 0, created: ts, updated: ts, createdBy: 'human', archived: false, round: 0, description: '' };
   for (const column of ['ideas', 'review', 'done'] as const) assert.equal(deriveState({ card: { ...base, column }, history: [] }), null);
   assert.deepEqual(deriveState({ card: { ...base, column: 'ready' }, history: [] }), { kind: 'error', reason: 'no agent: pick one on the card or set a project default' });
+  // A builder the card handed work to asks a question: needs you, before "waiting for".
+  const running = { ...base, column: 'in_progress' as const, round: 1, run: { agent: 'ada', session: 's_card-x-1', startedAt: ts, specHash: 'h' } };
+  const p = { busy: false, question: false, tmuxBlocked: [], tmuxRunning: [], delegated: ['bob'], delegatedAsking: ['bob'] };
+  assert.deepEqual(deriveState({ card: running, history: [], probe: p }), { kind: 'needs_you', reason: 'bob asks a question in its session' });
+  assert.deepEqual(deriveState({ card: running, history: [], probe: { ...p, delegatedAsking: [] } }), { kind: 'idle', waitingFor: 'bob' });
 }
 
 console.log('auto.test: ok');

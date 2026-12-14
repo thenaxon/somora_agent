@@ -150,7 +150,14 @@ export function pointerKind(ref: string): 'local' | 'url' | 'resource' | '?' {
 
 // ── the window ────────────────────────────────────────────────────────
 
-export function ProjectsWindow({ onOpenChat }: { onOpenChat?: (agent: string, sessionId: string) => void }) {
+export function ProjectsWindow({
+  onOpenChat,
+  onOpenTmux,
+}: {
+  onOpenChat?: (agent: string, sessionId: string) => void;
+  /** Open a tmux session in its terminal window (a card's "Open tmux"). */
+  onOpenTmux?: (name: string) => void;
+}) {
   const [projects, setProjects] = useState<ProjectInfo[] | null>(null);
   const [entities, setEntities] = useState<ProjectEntityInfo[]>([]);
   const [agents, setAgents] = useState<AgentInfo[]>([]);
@@ -425,7 +432,7 @@ export function ProjectsWindow({ onOpenChat }: { onOpenChat?: (agent: string, se
               </div>
 
               {tab === 'board' && current && (
-                <ProjectBoard key={current.slug} project={current} agents={agents} models={models} tools={tools} onOpenChat={onOpenChat} focus={focusCard?.project === current.slug ? focusCard : null} />
+                <ProjectBoard key={current.slug} project={current} agents={agents} models={models} tools={tools} onOpenChat={onOpenChat} onOpenTmux={onOpenTmux} focus={focusCard?.project === current.slug ? focusCard : null} />
               )}
 
               {tab === 'overview' && <div style={{ padding: 12, overflowY: 'auto', flex: 1, minHeight: 0 }} data-testid="projects-form">

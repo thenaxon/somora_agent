@@ -188,6 +188,49 @@ let session = '';
   const types = json.history.map((e: any) => e.type);
   assert.deepEqual(types, ['created', 'started', 'edited', 'plan', 'note', 'submitted', 'used', 'sent_back', 'started']);
   assert.equal(json.history[4].by, 'human');
+  assert.deepEqual([json.tmux, json.handoffs], [[], []]);
+
+  // tmux sessions started from the card session, work handed to others: on the card.
+  const { recordTmuxOrigin } = await import('../../tmux/origin-store.ts');
+  const { openWork } = await import('../../server/work-ledger.ts');
+  const { cardOfSession } = await import('./service.ts');
+  const card = await cardOfSession('cd-chat', session);
+  assert.deepEqual(card, { project: 'home-cinema', id: 'HC-1' });
+  assert.equal(await cardOfSession('cd-chat', 'not-a-card-session'), null);
+  recordTmuxOrigin({ name: 'hc1-build', target: 'spark', agent: 'cd-chat', session, kind: 'opencode', card: card! });
+  recordTmuxOrigin({ name: 'elsewhere', target: 'spark', agent: 'cd-chat', session: 'other' });
+  openWork({ id: 'w-hc1', origin: { kind: 'agent', from: { agent: 'cd-chat', session } }, target: { agent: 'bob', session: 'build-1' }, requester: { agent: 'cd-chat', session }, text: 'Build the login form', waiting: false, wake: 'never' });
+  const d = (await req('GET', `${P}/HC-1`)).json;
+  assert.equal(d.tmux.length, 1);
+  assert.deepEqual({ ...d.tmux[0], createdAt: undefined }, { name: 'hc1-build', target: 'spark', kind: 'opencode', state: null, createdAt: undefined, alive: null });
+  assert.equal(d.handoffs.length, 1);
+  assert.deepEqual(
+    { agent: d.handoffs[0].agent, session: d.handoffs[0].session, builder: d.handoffs[0].builder, state: d.handoffs[0].state, preview: d.handoffs[0].preview, asking: d.handoffs[0].asking },
+    { agent: 'bob', session: 'build-1', builder: false, state: 'queued', preview: 'Build the login form', asking: false },
+  );
+  assert.deepEqual(d.card.state, { kind: 'idle', waitingFor: 'bob' }, 'waits for the handed-out work');
+
+  // The card session's own job (a video render) is no handoff.
+  openWork({ id: 'w-self', origin: { kind: 'wake', about: 'job', ref: 'v1' }, target: { agent: 'cd-chat', session }, requester: { agent: 'cd-chat', session }, text: 'render', waiting: false, wake: 'never' });
+  assert.equal((await req('GET', `${P}/HC-1`)).json.handoffs.length, 1, 'own job not listed');
+
+  // A question in bob's session counts for the card only when it came in this work's turn.
+  const { askQuestion } = await import('../../server/builder-questions.ts');
+  const { finishWork, markRunning } = await import('../../server/work-ledger.ts');
+  void askQuestion({ agent: 'bob', session: 'build-1', question: 'Left over from before?', options: [{ label: 'yes' }], multiple: false }).catch(() => undefined);
+  await new Promise((r) => setTimeout(r, 5));
+  markRunning('w-hc1');
+  let d2 = (await req('GET', `${P}/HC-1`)).json;
+  assert.equal(d2.handoffs[0].asking, false, 'asked before this work started');
+  assert.deepEqual(d2.card.state, { kind: 'idle', waitingFor: 'bob' });
+  void askQuestion({ agent: 'bob', session: 'build-1', question: 'Which colour?', options: [{ label: 'red' }], multiple: false }).catch(() => undefined);
+  d2 = (await req('GET', `${P}/HC-1`)).json;
+  assert.equal(d2.handoffs[0].asking, true);
+  assert.deepEqual(d2.card.state, { kind: 'needs_you', reason: 'bob asks a question in its session' });
+  const { pendingQuestion, answerQuestion } = await import('../../server/builder-questions.ts');
+  answerQuestion('bob', 'build-1', pendingQuestion('bob', 'build-1')!.id, { answers: ['red'] });
+  finishWork('w-hc1', { state: 'done' } as never);
+  finishWork('w-self', { state: 'done' } as never);
   await req('POST', `${P}/HC-1/submit`, { by: { agent: 'cd-chat', session }, summary: 'Fixed' });
 }
 

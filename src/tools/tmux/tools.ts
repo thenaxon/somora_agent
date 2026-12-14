@@ -33,6 +33,7 @@ import {
   tmuxRemoteSendKey,
 } from './remote.ts';
 import { getTmuxOrigin, listTmuxOrigins, originKey, recordTmuxOrigin, removeTmuxOrigin } from '../../tmux/origin-store.ts';
+import { cardOfSession } from '../../projects/cards/service.ts';
 import { shQuote as shellQuote } from '../../tmux/observe.ts';
 import {
   readAttentionMirror,
@@ -544,11 +545,13 @@ async function handle(input: z.infer<typeof TmuxInput>, ctx: { agent: string; se
       // the tool.
       {
         try {
+          const card = ctx.session ? await cardOfSession(ctx.agent, ctx.session) : null;
           recordTmuxOrigin({
             name,
             target,
             agent: ctx.agent,
             ...(ctx.session ? { session: ctx.session } : {}),
+            ...(card ? { card } : {}),
             ...(input.kind && input.kind !== 'shell' ? { kind: input.kind } : {}),
             ...(input.attention === false ? { attention: false } : {}),
           });

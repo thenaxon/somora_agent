@@ -33,7 +33,8 @@ import { readProject } from '../../projects/store.ts';
 import { PROJECT_SLUG_RE, type ProjectFrontmatter } from '../../projects/types.ts';
 import type { TurnOrigin } from '../../types/turn-origin.ts';
 import { cardTick, configureCardAuto, kickScheduler, onCardTurnSettled, statesFor, usedFromRows, type CardProbe } from '../../projects/cards/auto.ts';
-import type { CardState } from '../../projects/cards/types.ts';
+import type { CardHandoff, CardState, CardTmux } from '../../projects/cards/types.ts';
+import { listTmuxSessions } from '../../tmux/list.ts';
 import { modelForKind, resolveAnyRef } from '../../config/types.ts';
 import { loadPersona } from '../../persona/loader.ts';
 import { modelRef, modelUnavailable } from '../../engine/model-availability.ts';
@@ -44,7 +45,7 @@ import { openAsyncQuestion } from '../async-questions.ts';
 import { pendingQuestion } from '../builder-questions.ts';
 import type { Inbox } from '../inbox.ts';
 import { onTurnSettled, STOPPED_BY_USER } from '../start-turn.ts';
-import { listWork } from '../work-ledger.ts';
+import { listWork, type WorkItem } from '../work-ledger.ts';
 import { publishCardChange } from '../activity-stream.ts';
 import { logger } from '../logger.ts';
 import { config } from '../server-state.ts';
@@ -125,7 +126,12 @@ async function probe(agent: string, session: string): Promise<CardProbe> {
     if (st === 'blocked') tmuxBlocked.push(o.name);
     else if (st === 'running') tmuxRunning.push(o.name);
   }
-  const delegated = listWork({ requester: { agent, session }, states: ['queued', 'running'] }).map((w) => w.target.agent);
+  const out = delegations(agent, session, ['queued', 'running']);
+  const delegated = out.map((w) => w.target.agent);
+  const delegatedAsking: string[] = [];
+  for (const w of out) {
+    if (await askingFor(w)) delegatedAsking.push(w.target.agent);
+  }
   return {
     busy: lock.busy || lock.queueLength > 0,
     ...(lock.activeSince ? { activeSince: lock.activeSince } : {}),
@@ -133,7 +139,79 @@ async function probe(agent: string, session: string): Promise<CardProbe> {
     tmuxBlocked,
     tmuxRunning,
     delegated: [...new Set(delegated)],
+    delegatedAsking: [...new Set(delegatedAsking)],
   };
+}
+
+/** Work a card session handed to another agent: asks and helpers, not
+ *  its own jobs (a video render is work for the card session itself). */
+function delegations(agent: string, session: string, states?: WorkItem['state'][]): WorkItem[] {
+  return listWork({ requester: { agent, session }, ...(states ? { states } : {}) }).filter(
+    (w) => (w.origin.kind === 'agent' || w.origin.kind === 'subagent') && !(w.target.agent === agent && w.target.session === session),
+  );
+}
+
+/** The agent working on this item asks the person something, in this
+ *  item's turn: it runs, and the question came after it started (not a
+ *  question left from an earlier turn in that session). */
+async function askingFor(w: WorkItem): Promise<boolean> {
+  if (w.state !== 'running') return false;
+  const since = w.startedAt ?? w.enqueuedAt;
+  const live = pendingQuestion(w.target.agent, w.target.session);
+  if (live && live.askedAt >= since) return true;
+  const stored = await openAsyncQuestion(w.target.agent, w.target.session).catch(() => null);
+  return Boolean(stored && stored.askedAt >= since);
+}
+
+/** The tmux sessions started from a card session, as the card shows them. */
+async function cardTmux(agent: string, session: string): Promise<CardTmux[]> {
+  const mine = listTmuxOrigins().filter((o) => o.agent === agent && o.session === session);
+  if (mine.length === 0) return [];
+  const attention = readAttentionMirror();
+  const live = mine.some((o) => !o.target) ? new Map((await listTmuxSessions().catch(() => null))?.map((t) => [t.name, t] as const) ?? []) : null;
+  // The session the card started, not a later one under the same name:
+  // it was there when the origin was recorded (right after create).
+  const same = (o: (typeof mine)[number]): boolean => {
+    const t = live?.get(o.name);
+    if (!t) return false;
+    return t.createdEpoch === null || t.createdEpoch * 1000 <= Date.parse(o.createdAt) + 5_000;
+  };
+  return mine
+    .map((o): CardTmux => {
+      const a = attention[originKey(o.target, o.name)];
+      return {
+        name: o.name,
+        ...(o.target ? { target: o.target } : {}),
+        ...(o.kind ? { kind: o.kind } : {}),
+        state: a?.state ?? null,
+        ...(a?.state === 'blocked' && a.rule ? { rule: a.rule } : {}),
+        ...(a?.task_started_at ? { taskSince: new Date(a.task_started_at).toISOString() } : {}),
+        createdAt: o.createdAt,
+        alive: o.target ? null : live ? same(o) : null,
+      };
+    })
+    .sort((x, y) => x.createdAt.localeCompare(y.createdAt));
+}
+
+/** Work a card session handed to other agents (builders, helpers), as far as the work ledger still holds it. */
+async function cardHandoffs(agent: string, session: string): Promise<CardHandoff[]> {
+  const out: CardHandoff[] = [];
+  for (const w of delegations(agent, session)) {
+    const persona = await loadPersona(w.target.agent).catch(() => null);
+    const open = w.state === 'queued' || w.state === 'running';
+    out.push({
+      id: w.id,
+      agent: w.target.agent,
+      session: w.target.session,
+      builder: persona?.kind === 'builder',
+      state: w.state,
+      preview: w.preview,
+      since: new Date(w.startedAt ?? w.enqueuedAt).toISOString(),
+      ...(w.finishedAt ? { finishedAt: new Date(w.finishedAt).toISOString() } : {}),
+      asking: open && (await askingFor(w)),
+    });
+  }
+  return out;
 }
 
 /** The card's model (or the agent's own) is marked unavailable: until when. */
@@ -303,7 +381,9 @@ export function registerCardRoutes(app: Hono, deps: { inbox?: Inbox; tick?: bool
   app.get('/projects/:slug/cards/:id', (c) =>
     act(c, async (slug, id) => {
       const { card, history } = await getCard(slug, id);
-      return c.json({ card: await view(await projectOf(slug), card), history });
+      const run = card.run;
+      const [tmux, handoffs] = run ? await Promise.all([cardTmux(run.agent, run.session), cardHandoffs(run.agent, run.session)]) : [[], []];
+      return c.json({ card: await view(await projectOf(slug), card), history, tmux, handoffs });
     }),
   );
 

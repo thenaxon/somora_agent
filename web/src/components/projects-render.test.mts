@@ -9,7 +9,7 @@ import React from 'react';
 import { renderToString } from 'react-dom/server';
 import { draftFrom, normDefaults, pointerKind, projectDiffOps, ProjectsWindow, slugFromName, newRowKey } from './ProjectsWindow';
 import type { CardEventInfo, CardInfo, ProjectInfo } from '../lib/api';
-import { cardDraftFrom, cardPatch, columnCards, dropIndex, effectiveExecution, historyByRound, needsMe, normExecution, ProjectBoard, stateBadge, usedLine } from './ProjectBoard';
+import { cardDraftFrom, cardPatch, columnCards, dropIndex, effectiveExecution, handoffStateText, historyByRound, needsMe, normExecution, preferredTmux, ProjectBoard, stateBadge, tmuxStateText, usedLine } from './ProjectBoard';
 import { parseCardUrl } from '../lib/open-card';
 
 let ok = 0;
@@ -178,6 +178,26 @@ t('ProjectBoard renders its loading state', () => {
 t('ProjectsWindow renders its loading state', () => {
   const html = renderToString(React.createElement(ProjectsWindow, {}));
   assert(html.includes('Loading'), html.slice(0, 200));
+});
+
+t('tmux and handoff rows on a card', () => {
+  const at = '2026-12-14T10:00:00.000Z';
+  const a = { name: 'a', state: 'ready' as const, createdAt: at, alive: true };
+  const b = { name: 'b', state: 'blocked' as const, rule: 'permission_required', createdAt: at, alive: true };
+  const c = { name: 'c', state: 'running' as const, createdAt: at, alive: true };
+  const gone = { name: 'g', state: 'running' as const, createdAt: at, alive: false };
+  const remote = { name: 'r', target: 'spark', state: 'blocked' as const, createdAt: at, alive: null };
+  // The one waiting for an approval first; never a remote or ended one.
+  assert(preferredTmux([a, b, c])?.name === 'b');
+  assert(preferredTmux([a, c, gone])?.name === 'c');
+  assert(preferredTmux([remote, gone]) === null);
+  assert(tmuxStateText(b).text === 'waits for an approval (permission_required)');
+  assert(tmuxStateText(gone).text === 'ended');
+  assert(tmuxStateText(c).text === 'working');
+  const h = { id: 'w', agent: 'bob', session: 's', builder: true, state: 'running', preview: 'p', since: at, asking: false };
+  assert(handoffStateText(h).text === 'working');
+  assert(handoffStateText({ ...h, asking: true }).text === 'asks a question');
+  assert(handoffStateText({ ...h, state: 'done' }).text === 'reported back');
 });
 
 console.log(`\n${ok} ok, ${bad} failed`);

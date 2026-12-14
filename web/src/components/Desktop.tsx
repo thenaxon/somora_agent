@@ -630,6 +630,7 @@ export function Desktop() {
                       ...(agentInfo?.kind === 'builder' ? { size: BUILDER_WINDOW_SIZE } : {}),
                     });
                   }}
+                  onOpenTmux={(name) => wm.openTmuxTerm(name)}
                 />
               </Window>
             );

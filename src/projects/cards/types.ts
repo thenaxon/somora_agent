@@ -87,6 +87,39 @@ export interface CardUsed {
   delegated: Array<{ tool: string; to: string }>;
 }
 
+/** A tmux session started from the card's session (detail view). */
+export interface CardTmux {
+  name: string;
+  /** The SSH resource it runs on; absent = this machine. */
+  target?: string;
+  /** The coding agent declared at create (opencode, codex, claude, …). */
+  kind?: string;
+  /** What the attention watcher saw last: at work, done, waiting for an approval. */
+  state: 'running' | 'ready' | 'blocked' | null;
+  /** While blocked: the detection rule that matched. */
+  rule?: string;
+  /** When its current task started. */
+  taskSince?: string;
+  createdAt: string;
+  /** The tmux session still exists; null when not checked (remote). */
+  alive: boolean | null;
+}
+
+/** Work the card's session handed to another agent (detail view). */
+export interface CardHandoff {
+  id: string;
+  agent: string;
+  session: string;
+  /** The agent is a builder (kind: builder). */
+  builder: boolean;
+  state: string;
+  preview: string;
+  since: string;
+  finishedAt?: string;
+  /** A question to the person is open in that session. */
+  asking: boolean;
+}
+
 /**
  * The card's state right now (design §3.3), derived, never stored:
  * Ready — `queued` (its agent works another card in the same folder),
