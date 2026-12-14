@@ -5,7 +5,7 @@
 import type { Hono } from 'hono';
 import { detectMimeFromPath } from '../../multimodal/mime.ts';
 import { checkReadAllowed, expandHome, realpathSafeAncestor } from '../../tools/file/policy.ts';
-import { readFile as readFileFs, stat as statFs } from 'node:fs/promises';
+import { open as openFs, readFile as readFileFs, stat as statFs } from 'node:fs/promises';
 import { isAbsolute, normalize } from 'node:path';
 
 export function registerFilesRoutes(app: Hono): void {
@@ -109,11 +109,28 @@ export function registerFilesRoutes(app: Hono): void {
       }
       kind = 'text';
     }
-    const buf = await readFileFs(absolute);
+    // Only the head that can be shown is read: a UTF-8 character is at
+    // most 4 bytes, so 4 × the cap always covers it. Reading a multi-GB
+    // log whole to show its first 200k characters held it all in memory
+    // (review 2026-11-30, P2).
+    const maxBytes = FILEVIEW_HARD_CAP * 4;
+    let buf: Buffer;
+    if (st.size <= maxBytes) {
+      buf = await readFileFs(absolute);
+    } else {
+      const fh = await openFs(absolute, 'r');
+      try {
+        buf = Buffer.alloc(maxBytes);
+        const { bytesRead } = await fh.read(buf, 0, maxBytes, 0);
+        buf = buf.subarray(0, bytesRead);
+      } finally {
+        await fh.close();
+      }
+    }
     let content = buf.toString('utf8');
     let truncated = false;
     let truncatedReason: string | undefined;
-    if (content.length > FILEVIEW_HARD_CAP) {
+    if (content.length > FILEVIEW_HARD_CAP || st.size > buf.length) {
       content = content.slice(0, FILEVIEW_HARD_CAP) + '\n[…content truncated at 200k chars]';
       truncated = true;
       truncatedReason = `byte cap (${FILEVIEW_HARD_CAP} chars)`;
