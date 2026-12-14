@@ -21,7 +21,7 @@ const { setConfig } = await import('../../server/server-state.ts');
 const { registerCardRoutes } = await import('../../server/routes/cards.ts');
 const { archiveSession } = await import('../../storage/sessions.ts');
 const { writeProject } = await import('../store.ts');
-const { cardTick, configureCardAuto, deriveState, NEEDS_YOU_NOTICE_MS, onCardTurnSettled, reconcileCardsAfterRestart, runScheduler, usedFromRows } = await import('./auto.ts');
+const { cardTick, configureCardAuto, deriveState, NEEDS_YOU_NOTICE_MS, onCardTurnSettled, reconcileCardsAfterRestart, runScheduler, usedFromRows, bareToolName } = await import('./auto.ts');
 const { configureCardRuntime, flushUsed, startCard } = await import('./service.ts');
 
 const home = process.env.SOMORA_HOME;
@@ -362,6 +362,26 @@ const G = '/projects/gamma/cards';
   assert.equal(used.tokensOut, 70);
   assert.deepEqual(used.tmux, [{ name: 'build-1', tool: 'opencode', model: 'deepseek-v4-flash' }]);
   assert.deepEqual(used.delegated, [{ tool: 'builder_dispatch', to: 'bob' }]);
+
+  // As claude-cli and codex-cli record them (mcp__somora__…), and the
+  // coding agent started with `start` (seen live 2026-12-14: Used was empty).
+  const live = usedFromRows(
+    [
+      { kind: 'tool_call', ts: t + 1, engine: 'codex-cli', callId: 'd1', tool: 'mcp__somora__tmux', input: { action: 'start', name: 'cd-1', command: 'opencode --model lab/deepseek-v4-flash' } },
+      { kind: 'tool_call', ts: t + 2, engine: 'codex-cli', callId: 'd2', tool: 'mcp__somora__tmux', input: { action: 'prompt', name: 'cd-1', text: 'x' } },
+      { kind: 'tool_call', ts: t + 3, engine: 'codex-cli', callId: 'd3', tool: 'mcp__somora__tmux', input: { action: 'create', name: 'two', kind: 'codex' } },
+      { kind: 'tool_call', ts: t + 4, engine: 'codex-cli', callId: 'd4', tool: 'mcp__somora__tmux', input: { action: 'start', name: 'two', command: 'codex -m gpt-6.3-astra' } },
+      { kind: 'tool_call', ts: t + 5, engine: 'codex-cli', callId: 'd5', tool: 'mcp__somora__builder_dispatch', input: { builder: 'bob', task: 'x' } },
+    ] as unknown as NormalizedEvent[],
+    t,
+  );
+  assert.deepEqual(live.tmux, [
+    { name: 'cd-1', tool: 'opencode', model: 'lab/deepseek-v4-flash' },
+    { name: 'two', tool: 'codex', model: 'gpt-6.3-astra' },
+  ]);
+  assert.deepEqual(live.delegated, [{ tool: 'builder_dispatch', to: 'bob' }]);
+  assert.equal(bareToolName('mcp__somora__agent_ask'), 'agent_ask');
+  assert.equal(bareToolName('tmux'), 'tmux');
 }
 
 // ── states in Ideas, Review, Done: nothing to say ──────────────────

@@ -531,6 +531,14 @@ async function handle(input: z.infer<typeof TmuxInput>, ctx: { agent: string; se
     const run = runnerFor(target, ctx.agent);
 
     // create, and start in a session that does not exist yet.
+    // The coding agent the session is for: declared, or for `start` the
+    // program it launches (the card and the tmux window show it).
+    const declaredKind =
+      input.kind && input.kind !== 'shell'
+        ? input.kind
+        : input.action === 'start' && input.command
+          ? input.command.trim().split(/\s+/)[0]?.split('/').pop()
+          : undefined;
     const createSession = async (name: string): Promise<{ ok: true } | { ok: false; error: string }> => {
       const r =
         target === 'local'
@@ -552,7 +560,7 @@ async function handle(input: z.infer<typeof TmuxInput>, ctx: { agent: string; se
             agent: ctx.agent,
             ...(ctx.session ? { session: ctx.session } : {}),
             ...(card ? { card } : {}),
-            ...(input.kind && input.kind !== 'shell' ? { kind: input.kind } : {}),
+            ...(declaredKind ? { kind: declaredKind } : {}),
             ...(input.attention === false ? { attention: false } : {}),
           });
         } catch (err) {

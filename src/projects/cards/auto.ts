@@ -542,6 +542,14 @@ export async function reconcileCardsAfterRestart(
 
 // ── what ran ───────────────────────────────────────────────────────
 
+/** A tool's own name: claude-cli and codex-cli record somora's tools as
+ *  `mcp__somora__tmux`. */
+export function bareToolName(tool: string): string {
+  if (!tool.startsWith('mcp__')) return tool;
+  const at = tool.lastIndexOf('__');
+  return at > 3 ? tool.slice(at + 2) : tool;
+}
+
 const DELEGATING = new Set(['builder_dispatch', 'spawn_subagent', 'spawn_subagents', 'agent_ask']);
 
 /** The model a tmux command line names (`--model x`, `-m x`, `--model=x`). */
@@ -570,14 +578,21 @@ export function usedFromRows(rows: NormalizedEvent[], sinceMs: number): CardUsed
       used.tokensOut += u?.tokens_out ?? 0;
     } else if (ev.kind === 'tool_call') {
       const input = (ev.input ?? {}) as Record<string, unknown>;
-      if (ev.tool === 'tmux' && input.action === 'create') {
+      const name = bareToolName(ev.tool);
+      if (name === 'tmux' && (input.action === 'create' || input.action === 'start')) {
+        // `start` launches the coding agent (and creates the session if
+        // needed); a create followed by a start is one session.
         const cmd = typeof input.command === 'string' ? input.command : '';
-        const tool = cmd.trim().split(/\s+/)[0]?.split('/').pop();
+        const tool = (typeof input.kind === 'string' && input.kind !== 'shell' ? input.kind : undefined) ?? cmd.trim().split(/\s+/)[0]?.split('/').pop();
         const model = modelInCommand(cmd);
-        used.tmux.push({ name: typeof input.name === 'string' ? input.name : '(unnamed)', ...(tool ? { tool } : {}), ...(model ? { model } : {}) });
-      } else if (DELEGATING.has(ev.tool)) {
-        const to = [input.builder, input.agent, input.to].find((v): v is string => typeof v === 'string') ?? (ev.tool === 'builder_dispatch' ? 'builder' : 'helper');
-        used.delegated.push({ tool: ev.tool, to });
+        const sessionName = typeof input.name === 'string' ? input.name : '(unnamed)';
+        const entry = { name: sessionName, ...(tool ? { tool } : {}), ...(model ? { model } : {}) };
+        const at = used.tmux.findIndex((t) => t.name === sessionName);
+        if (at < 0) used.tmux.push(entry);
+        else if (cmd) used.tmux[at] = entry;
+      } else if (DELEGATING.has(name)) {
+        const to = [input.builder, input.agent, input.to].find((v): v is string => typeof v === 'string') ?? (name === 'builder_dispatch' ? 'builder' : 'helper');
+        used.delegated.push({ tool: name, to });
       }
     }
   }
