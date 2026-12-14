@@ -269,6 +269,39 @@ function sftpRename(
   return renameOverwrite(sftp as unknown as SftpRenameOps, from, to, ctx);
 }
 
+/**
+ * Replace a remote file's content atomically (tmp + rename) as an editor
+ * does: through a symlink onto its target, with the target's permission
+ * bits — the same rule as local.ts replaceFileContent (review 2026-11-30,
+ * C4/C5). `allowTarget` re-checks the write policy when a link points
+ * somewhere else.
+ */
+async function sftpReplace(
+  sftp: SFTPWrapper,
+  remotePath: string,
+  content: string,
+  ctx: RenameContext,
+  allowTarget: (target: string) => Promise<void>,
+): Promise<void> {
+  let dest = remotePath;
+  let mode: number | undefined;
+  const st = await sftpStat(sftp, remotePath);
+  if (st) {
+    dest = await new Promise<string>((res) => sftp.realpath(remotePath, (err, p) => res(err || !p ? remotePath : p)));
+    if (dest !== remotePath) await allowTarget(dest);
+    mode = st.mode & 0o7777;
+  }
+  const tmp = uniqueRemoteTmp(dest);
+  await sftpWriteFile(sftp, tmp, content);
+  if (mode !== undefined) {
+    await new Promise<void>((res, rej) => sftp.chmod(tmp, mode!, (err) => (err ? rej(err) : res()))).catch(async (err) => {
+      await cleanupTmp(sftp as unknown as SftpRenameOps, tmp);
+      throw err;
+    });
+  }
+  await sftpRename(sftp, tmp, dest, ctx);
+}
+
 function sftpStat(sftp: SFTPWrapper, path: string): Promise<Stats | null> {
   return new Promise((resolve) => {
     sftp.stat(path, (err, stats) => (err ? resolve(null) : resolve(stats)));
@@ -373,20 +406,24 @@ export async function remoteWrite(args: {
     if (args.mode === 'create' && exists) {
       throw new Error(`file_write: '${args.path}' already exists on '${args.resourceName}'`);
     }
+    const ctx = { op: 'file_write', resource: args.resourceName };
     if (args.mode === 'append' && exists) {
+      // A real append (SFTP open with append): two appenders both keep
+      // their line, where read + rewrite kept only the last (C2).
       const existing = (await sftpReadFile(sftp, remotePath)).toString('utf8');
-      const sep = existing.endsWith('\n') ? '' : '\n';
-      // Atomic via tmp+rename. Per-call unique tmp suffix — parallel
-      // writes to the same remote path would otherwise share the fixed
-      // `.somora-tmp` and one rename would race the other to ENOENT.
-      // Audit 2026-05-16.
-      const tmp = uniqueRemoteTmp(remotePath);
-      await sftpWriteFile(sftp, tmp, existing + sep + args.content);
-      await sftpRename(sftp, tmp, remotePath, { op: 'file_write', resource: args.resourceName });
+      const sep = existing.endsWith('\n') || existing.length === 0 ? '' : '\n';
+      await new Promise<void>((res, rej) => sftp.appendFile(remotePath, sep + args.content, (err) => (err ? rej(err) : res())));
+    } else if (args.mode === 'create') {
+      // Exclusive create: refused, not overwritten, when another caller
+      // made the file since the check above (C3).
+      try {
+        await new Promise<void>((res, rej) => sftp.writeFile(remotePath, args.content, { flag: 'wx' }, (err) => (err ? rej(err) : res())));
+      } catch (err) {
+        if ((await sftpStat(sftp, remotePath)) !== null) throw new Error(`file_write: '${args.path}' already exists on '${args.resourceName}'`);
+        throw err;
+      }
     } else {
-      const tmp = uniqueRemoteTmp(remotePath);
-      await sftpWriteFile(sftp, tmp, args.content);
-      await sftpRename(sftp, tmp, remotePath, { op: 'file_write', resource: args.resourceName });
+      await sftpReplace(sftp, remotePath, args.content, ctx, (t) => assertRemoteWriteAllowed(t, args.resourceName, args.resource));
     }
   });
 
@@ -430,9 +467,7 @@ export async function remotePatch(args: {
       true,
       `in '${args.path}' on '${args.resourceName}'`,
     );
-    const tmp = uniqueRemoteTmp(remotePath);
-    await sftpWriteFile(sftp, tmp, updated);
-    await sftpRename(sftp, tmp, remotePath, { op: 'file_patch', resource: args.resourceName });
+    await sftpReplace(sftp, remotePath, updated, { op: 'file_patch', resource: args.resourceName }, (t) => assertRemoteWriteAllowed(t, args.resourceName, args.resource));
     return { path: remotePath, bytes: Buffer.byteLength(updated, 'utf8'), ...described };
   });
 }

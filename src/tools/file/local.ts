@@ -3,7 +3,7 @@
 
 import { enforceVaultReadOnly } from './vault-lock.ts';
 import { spawn } from 'node:child_process';
-import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, open, readdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { logger } from '../../server/logger.ts';
 import {
@@ -30,6 +30,47 @@ function uniqueTmpPath(absolute: string): string {
   const ts = Date.now().toString(36);
   const rand = Math.random().toString(36).slice(2, 8);
   return `${absolute}.somora-tmp.${process.pid}.${ts}.${rand}`;
+}
+
+/**
+ * Replace a file's content atomically (tmp + rename) the way an editor
+ * does: through a symlink onto its target (renaming over the link used to
+ * replace the link and leave the target as it was), and with the target's
+ * permission bits (a new file gets the umask's, so a patched script lost
+ * its +x and a 0600 file became 0644 — review 2026-11-30, C4/C5).
+ */
+async function replaceFileContent(absolute: string, content: string): Promise<void> {
+  let dest = absolute;
+  let mode: number | undefined;
+  try {
+    dest = await realpath(absolute);
+    mode = (await stat(dest)).mode & 0o7777;
+  } catch {
+    // A new file: written where asked, with the default mode.
+  }
+  const tmp = uniqueTmpPath(dest);
+  await writeFile(tmp, content, 'utf8');
+  try {
+    if (mode !== undefined) await chmod(tmp, mode);
+    await rename(tmp, dest);
+  } catch (err) {
+    await unlink(tmp).catch(() => undefined);
+    throw err;
+  }
+}
+
+/** Does the file end with a newline? Reads only the last byte. */
+async function endsWithNewline(absolute: string): Promise<boolean> {
+  const fh = await open(absolute, 'r');
+  try {
+    const { size } = await fh.stat();
+    if (size === 0) return true;
+    const buf = Buffer.alloc(1);
+    await fh.read(buf, 0, 1, size - 1);
+    return buf[0] === 0x0a;
+  } finally {
+    await fh.close();
+  }
 }
 
 export interface ReadResult {
@@ -149,15 +190,25 @@ export async function localWrite(args: {
     throw new Error(`file_write: '${args.path}' already exists; use mode='overwrite' or 'append'`);
   }
   if (args.mode === 'append' && exists) {
-    const existing = await readFile(absolute, 'utf8');
-    const sep = existing.endsWith('\n') ? '' : '\n';
-    await writeFile(absolute, existing + sep + args.content, 'utf8');
+    // A real append (O_APPEND): two sessions appending to one log both
+    // keep their line, where read + rewrite kept only the last (C2).
+    const sep = (await endsWithNewline(absolute)) ? '' : '\n';
+    await appendFile(absolute, sep + args.content, 'utf8');
+  } else if (args.mode === 'create') {
+    // Exclusive create: a file another caller made between the check
+    // above and now is refused, not overwritten (C3).
+    try {
+      await writeFile(absolute, args.content, { encoding: 'utf8', flag: 'wx' });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
+        throw new Error(`file_write: '${args.path}' already exists; use mode='overwrite' or 'append'`);
+      }
+      throw err;
+    }
   } else {
     // Atomic write via tmp + rename — avoids torn writes if the process
     // dies mid-write.
-    const tmp = uniqueTmpPath(absolute);
-    await writeFile(tmp, args.content, 'utf8');
-    await rename(tmp, absolute);
+    await replaceFileContent(absolute, args.content);
   }
 
   const finalSize = (await stat(absolute)).size;
@@ -264,9 +315,7 @@ export async function localPatch(args: {
     `in '${args.path}'`,
   );
 
-  const tmp = uniqueTmpPath(absolute);
-  await writeFile(tmp, updated, 'utf8');
-  await rename(tmp, absolute);
+  await replaceFileContent(absolute, updated);
   if (described.strategy !== 'exact') {
     logger.info({ msg: 'tool.file_patch.tolerant_match', agent: args.agent, path: absolute, strategy: described.strategy });
   }
