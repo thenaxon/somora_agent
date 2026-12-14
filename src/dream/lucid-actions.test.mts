@@ -79,6 +79,23 @@ const r4 = await applyLucidFinding(mk(4, 'duplicate_page', ['wissen/a-release', 
 check('unite: merged body written, other archived, links and related repointed', r4.kind === 'applied' && (await readFile(join(wikiAbs, 'wissen/a-release.md'), 'utf8')).includes('Saturn-Cloud ergänzt') && !(await stat(join(wikiAbs, 'wissen/a.md')).then(() => true, () => false)) && (await stat(join(wikiAbs, 'logs/berichte/wissen--a.md')).then(() => true, () => false)) && (await readFile(join(wikiAbs, 'orte/x.md'), 'utf8')).includes('[[wissen/a-release]] und [[wissen/a-release|die Seite]]') && (await readFile(join(wikiAbs, 'orte/x.md'), 'utf8')).includes('- wissen/a-release'), JSON.stringify(r4));
 const r5 = await applyLucidFinding(mk(5, 'duplicate_page', ['wissen/a-release', 'wissen/a'], { kind: 'unite_pages', keep: 'wissen/a-release', drop: ['wissen/a'] }), { wikiAbs, language: 'de', ask: async () => '{}' });
 check('unite again → skipped, nothing left to unite', r5.kind === 'skipped');
+// A page to drop edited while the model writes the merged body: nothing is
+// written or deleted (review 2026-11-30, C7).
+{
+  await page('wissen/c-keep', '## Stand\nC. '.repeat(30));
+  await page('wissen/c', '## Stand\nC alt.\n');
+  const keepBefore = await readFile(join(wikiAbs, 'wissen/c-keep.md'), 'utf8');
+  const rc = await applyLucidFinding(mk(7, 'duplicate_page', ['wissen/c-keep', 'wissen/c'], { kind: 'unite_pages', keep: 'wissen/c-keep', drop: ['wissen/c'] }), {
+    wikiAbs,
+    language: 'de',
+    ask: async () => {
+      await new Promise((r) => setTimeout(r, 20));
+      await writeFile(join(wikiAbs, 'wissen/c.md'), '---\nslug: wissen/c\ntype: konzept\n---\n# c\n\nNeu eingetragen während der Antwort.\n');
+      return JSON.stringify({ body: '## Stand\nC. '.repeat(30) + '\nC alt.' });
+    },
+  });
+  check('unite: a page edited during the model call stops the unite, nothing lost', rc.kind === 'failed' && /changed on disk/.test(rc.error) && (await readFile(join(wikiAbs, 'wissen/c.md'), 'utf8')).includes('Neu eingetragen') && (await readFile(join(wikiAbs, 'wissen/c-keep.md'), 'utf8')) === keepBefore, JSON.stringify(rc));
+}
 const r6 = await applyLucidFinding(mk(6, 'duplicate_page', ['x', 'y'], { kind: 'unite_pages', keep: 'x', drop: ['y'] }), { wikiAbs });
 check('unite without a model → failed with a clear reason', r6.kind === 'failed' && /needs a model/.test(r6.error));
 

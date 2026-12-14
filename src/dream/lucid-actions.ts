@@ -171,13 +171,10 @@ async function applyUnitePages(fix: Extract<LucidFinding['fix'], { kind: 'unite_
   const keepFile = wikiFile(ctx.wikiAbs, fix.keep);
   const keepRaw = await readWithMtime(keepFile);
   if (!keepRaw) return { kind: 'skipped', reason: `surviving page ${fix.keep} does not exist` };
-  const drops: Array<{ path: string; raw: string }> = [];
+  const drops: Array<{ path: string; raw: string; mtimeMs: number }> = [];
   for (const d of fix.drop) {
-    try {
-      drops.push({ path: d, raw: await readFile(wikiFile(ctx.wikiAbs, d), 'utf8') });
-    } catch {
-      /* already gone */
-    }
+    const got = await readWithMtime(wikiFile(ctx.wikiAbs, d));
+    if (got) drops.push({ path: d, raw: got.text, mtimeMs: got.mtimeMs });
   }
   if (drops.length === 0) return { kind: 'skipped', reason: 'none of the other pages exists any more' };
   const reply = await ask({ system: uniteSystemPrompt(language), user: uniteUserMessage(fix.keep, keepRaw.text, drops) });
@@ -188,6 +185,14 @@ async function applyUnitePages(fix: Extract<LucidFinding['fix'], { kind: 'unite_
   page.body = body.startsWith('\n') ? body : `\n${body}`;
   page.frontmatter.updated = isoDate();
   page.frontmatter.sources = [...new Set([...(page.frontmatter.sources ?? []), ...drops.map((d) => `wiki:${d.path}`)])];
+  // The pages to drop were read before the model call (up to 240 s): one
+  // edited meanwhile would be deleted with the edit lost, from the wiki
+  // and the archive alike (review 2026-11-30, C7). Checked before
+  // anything is written, so a refused unite changes nothing.
+  for (const d of drops) {
+    const now = await stat(wikiFile(ctx.wikiAbs, d.path)).catch(() => null);
+    if (!now || now.mtimeMs !== d.mtimeMs) return { kind: 'failed', error: `${d.path} changed on disk while uniting — run it again` };
+  }
   const res = await writeIfMtimeUnchanged(keepFile, buildWikiPage(page), keepRaw.mtimeMs);
   if (res.kind !== 'written') return { kind: 'failed', error: `${fix.keep} changed on disk while uniting` };
   const renames = new Map<string, string>();
