@@ -258,6 +258,29 @@ export function holderOf(project: ProjectFrontmatter, card: Card): Assignee | nu
   return openItems(project, card)[0]?.holder ?? ownerOf(project, card);
 }
 
+/** The person ticked the last open checklist item and nothing moved the
+ *  card since: it waits for them to move it on (design §4), even when
+ *  its owner is an agent. */
+export function tickedOffByPerson(card: Card, history: CardEvent[]): boolean {
+  if (!card.checklist?.length || card.checklist.some((i) => !i.done)) return false;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const ev = history[i]!;
+    if (ev.type === 'checked') return ev.by === 'human';
+    if (ev.type === 'moved' || ev.type === 'done' || ev.type === 'sent_back' || ev.type === 'queued' || ev.type === 'unarchived' || ev.type === 'created' || ev.type === 'handed_over' || ev.type === 'started') return false;
+  }
+  return false;
+}
+
+/**
+ * Who holds the card now, with its history: `holderOf`, except that a
+ * card whose last open item the person ticked is theirs until it moves
+ * on. The one answer for the scheduler, the card's state and what the
+ * clients and tools are shown.
+ */
+export function holderNow(project: ProjectFrontmatter, card: Card, history: CardEvent[]): Assignee | null {
+  return tickedOffByPerson(card, history) ? { person: true } : holderOf(project, card);
+}
+
 /** `human` for the person, else the agent's name: as the history writes actors. */
 export function holderName(a: Assignee): string {
   return 'person' in a ? 'human' : a.agent;
@@ -1088,8 +1111,9 @@ export async function startCard(slug: string, id: string, by: CardActor, config:
     }
     // The holder starts (the relay): the card's agent, or the agent of the
     // first open checklist item, which works its items itself (self, its
-    // own model) when it is not the card's agent.
-    const holder = holderOf(project, card);
+    // own model) when it is not the card's agent. A card whose last item
+    // the person ticked is theirs until it moves on (holderNow).
+    const holder = holderNow(project, card, await readCardHistory(slug, id));
     if (holder && 'person' in holder) {
       const mine = openItems(project, card).filter((o) => isPerson(o.holder)).map((o) => o.item);
       throw new CardError(`card ${id} is held by the person${mine.length ? ` (open: ${itemList(mine)})` : ''} — no agent has anything to do on it now`, 409);

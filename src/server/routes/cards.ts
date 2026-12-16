@@ -22,7 +22,7 @@ import {
   findCardProject,
   flushUsed,
   getCard,
-  holderOf,
+  holderNow,
   moveCard,
   sendBack,
   setArchived,
@@ -30,11 +30,13 @@ import {
   startCard,
   submitCard,
 } from '../../projects/cards/service.ts';
-import { AssigneeSchema, CARD_COLUMNS, type Assignee, type Card, type CardActor } from '../../projects/cards/types.ts';
+import { AssigneeSchema, CARD_COLUMNS, type Assignee, type Card, type CardActor, type CardEvent } from '../../projects/cards/types.ts';
+import { DUE_FILTERS, OVERVIEW_SCOPES, overviewMatches, projectBadge } from '../../projects/cards/overview.ts';
 import { readProject } from '../../projects/store.ts';
 import { PROJECT_SLUG_RE, type ProjectFrontmatter } from '../../projects/types.ts';
 import type { TurnOrigin } from '../../types/turn-origin.ts';
-import { cardTick, configureCardAuto, kickScheduler, onCardTurnSettled, statesFor, usedFromRows, type CardProbe } from '../../projects/cards/auto.ts';
+import { cardTick, configureCardAuto, kickScheduler, liveCardStates, onCardTurnSettled, statesFor, usedFromRows, type CardProbe } from '../../projects/cards/auto.ts';
+import { readCardHistory } from '../../projects/cards/store.ts';
 import type { CardHandoff, CardState, CardTmux } from '../../projects/cards/types.ts';
 import { listTmuxSessions } from '../../tmux/list.ts';
 import { modelForKind, resolveAnyRef } from '../../config/types.ts';
@@ -125,15 +127,29 @@ export interface CardView extends Card {
   holder: Assignee | null;
 }
 
-function viewWith(project: ProjectFrontmatter, card: Card, state: CardState | null): CardView {
+function viewWith(project: ProjectFrontmatter, card: Card, state: CardState | null, history: CardEvent[]): CardView {
   const running = card.column === 'in_progress' && card.run ? getSessionLockStatus(card.run.agent, card.run.session).busy : false;
-  return { ...card, running, changedSinceStart: changedSinceStart(project, card), state, holder: holderOf(project, card) };
+  return { ...card, running, changedSinceStart: changedSinceStart(project, card), state, holder: holderNow(project, card, history) };
 }
 
-async function view(project: ProjectFrontmatter, card: Card): Promise<CardView> {
+async function view(project: ProjectFrontmatter, card: Card, history?: CardEvent[]): Promise<CardView> {
   const states = await statesFor(project.slug, [card]);
-  return viewWith(project, card, states.get(card.id) ?? null);
+  return viewWith(project, card, states.get(card.id) ?? null, history ?? (await readCardHistory(project.slug, card.id)));
 }
+
+/** A card of the cross-project overview: as on the board, plus its project. */
+export interface OverviewCardView extends CardView {
+  project: { slug: string; name: string; color?: string };
+}
+
+const OverviewQuery = z.object({
+  scope: z.enum(OVERVIEW_SCOPES).optional(),
+  holder: z.string().min(1).optional(),
+  project: z.string().min(1).optional(),
+  tag: z.string().min(1).optional(),
+  column: z.enum(CARD_COLUMNS).optional(),
+  due: z.enum(DUE_FILTERS).optional(),
+});
 
 /** What the server knows about a card session right now. */
 async function probe(agent: string, session: string): Promise<CardProbe> {
@@ -386,7 +402,8 @@ export function registerCardRoutes(app: Hono, deps: { inbox?: Inbox; tick?: bool
       const board = await boardOf(slug, { includeArchived: c.req.query('includeArchived') === 'true' });
       const project = await projectOf(slug);
       const states = await statesFor(slug, board.cards);
-      return c.json({ prefix: board.prefix, cards: board.cards.map((card) => viewWith(project, card, states.get(card.id) ?? null)) });
+      const cards = await Promise.all(board.cards.map(async (card) => viewWith(project, card, states.get(card.id) ?? null, await readCardHistory(slug, card.id))));
+      return c.json({ prefix: board.prefix, cards });
     }),
   );
 
@@ -405,7 +422,7 @@ export function registerCardRoutes(app: Hono, deps: { inbox?: Inbox; tick?: bool
       const { card, history } = await getCard(slug, id);
       const run = card.run;
       const [tmux, handoffs] = run ? await Promise.all([cardTmux(run.agent, run.session), cardHandoffs(run.agent, run.session)]) : [[], []];
-      return c.json({ card: await view(await projectOf(slug), card), history, tmux, handoffs });
+      return c.json({ card: await view(await projectOf(slug), card, history), history, tmux, handoffs });
     }),
   );
 
@@ -495,6 +512,37 @@ export function registerCardRoutes(app: Hono, deps: { inbox?: Inbox; tick?: bool
     }),
   );
 
+  // The cross-project overview (design §5.1): what concerns the person
+  // (scope=default) or every live card (scope=all), narrowed by holder,
+  // project, tag, column and due date. Each card as on the board, plus
+  // its project; in board order within a project, projects by name.
+  app.get('/cards', async (c) => {
+    const g = gate(c);
+    if (g) return g;
+    const parsed = OverviewQuery.safeParse(c.req.query());
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      return c.json({ error: `${issue?.path.join('.') || 'query'}: ${issue?.message ?? 'invalid'}` }, 400);
+    }
+    const q = parsed.data;
+    try {
+      const now = new Date();
+      const out: OverviewCardView[] = [];
+      for (const e of await liveCardStates()) {
+        if (q.project && e.project.slug !== q.project) continue;
+        const history = await readCardHistory(e.project.slug, e.card.id);
+        const v = viewWith(e.project, e.card, e.state, history);
+        if (!overviewMatches({ project: e.project, card: e.card, state: e.state, holder: v.holder }, q, now)) continue;
+        out.push({ ...v, project: projectBadge(e.project) });
+      }
+      out.sort((a, b) => a.project.name.localeCompare(b.project.name) || a.project.slug.localeCompare(b.project.slug) || a.order - b.order);
+      return c.json({ scope: q.scope ?? 'default', total: out.length, cards: out });
+    } catch (err) {
+      logger.error({ msg: 'cards.route_failed', path: c.req.path, err: (err as Error).message });
+      return c.json({ error: (err as Error).message }, 500);
+    }
+  });
+
   // A card by its id alone (`HC-12`): the prefix names the project.
   app.get('/cards/:id', async (c) => {
     const g = gate(c);
@@ -504,7 +552,7 @@ export function registerCardRoutes(app: Hono, deps: { inbox?: Inbox; tick?: bool
     if (!slug) return c.json({ error: `no project has cards named like '${id}'` }, 404);
     try {
       const { card, history } = await getCard(slug, id);
-      return c.json({ project: slug, card: await view(await projectOf(slug), card), history });
+      return c.json({ project: slug, card: await view(await projectOf(slug), card, history), history });
     } catch (err) {
       if (err instanceof CardError) return c.json({ error: err.message }, err.status);
       return c.json({ error: (err as Error).message }, 500);

@@ -80,9 +80,13 @@ function progressOf(checklist: Array<{ done?: unknown }> | undefined): string | 
 // ─── card_list ──────────────────────────────────────────────────────
 
 const ListInput = z.object({
-  project: z.string().min(1),
+  project: z.string().min(1).optional(),
   column: z.enum(COLUMNS).optional(),
   agent: z.string().min(1).optional(),
+  scope: z.enum(['default', 'all']).optional(),
+  holder: z.string().min(1).optional(),
+  tag: z.string().min(1).optional(),
+  due: z.enum(['overdue', 'today', 'week']).optional(),
 });
 
 interface CardLite {
@@ -100,47 +104,79 @@ interface CardLite {
   tags?: string[];
   due?: { at: string; warn?: { before: string } };
   starred?: boolean;
+  state?: { kind: string } | null;
+  project?: { slug: string; name: string };
 }
+
+/** One card as card_list shows it. */
+function liteRow(c: CardLite, withProject: boolean): Record<string, unknown> {
+  return {
+    id: c.id,
+    title: c.title,
+    ...(withProject && c.project ? { project: c.project.slug } : {}),
+    column: c.column,
+    ...(c.round > 0 ? { round: c.round } : {}),
+    ...(c.run ? { agent: c.run.agent, session: c.run.session } : c.execution?.agent ? { agent: c.execution.agent } : {}),
+    ...(c.execution?.mode ? { mode: c.execution.mode } : {}),
+    ...(c.running ? { running: true } : {}),
+    ...(withProject && c.state ? { state: c.state.kind } : {}),
+    ...(c.owner ? { owner: nameOf(c.owner) } : {}),
+    ...(c.holder ? { holder: nameOf(c.holder) } : {}),
+    ...(progressOf(c.checklist) ? { checklist: progressOf(c.checklist) } : {}),
+    ...(c.tags?.length ? { tags: c.tags } : {}),
+    ...(c.due ? { due: c.due } : {}),
+    ...(c.starred ? { starred: true } : {}),
+  };
+}
+
+const byAgent = (agent: string | undefined) => (c: CardLite): boolean =>
+  !agent || c.run?.agent === agent || c.execution?.agent === agent || nameOf(c.holder) === agent;
 
 export const cardList: ToolDefinition<z.infer<typeof ListInput>> = {
   name: 'card_list',
   description:
-    "List the cards on a project's board (columns ideas, ready, in_progress, review, done), optionally only one column or the cards of one agent. " +
+    "List cards. With a project: the cards on that project's board (columns ideas, ready, in_progress, review, done), optionally only one column or the cards of one agent. " +
+    'Without a project: the overview across all projects — by default what concerns the person (cards the person holds, cards in Review, cards that need the person, are stuck or failed, starred cards, ' +
+    'and all cards of projects shown in the overview); scope "all" for every live card. Filters: holder ("person" or an agent), tag, due (overdue, today, week), column. ' +
     'Returns id, title, column, round, the agent working it, whether a turn runs on it right now, and where set: ' +
-    'the owner and the current holder ("person" or an agent), checklist progress (2/3), tags, due date and star.',
+    'the owner and the current holder ("person" or an agent), checklist progress (2/3), tags, due date and star; in the overview also the project and the state.',
   inputSchema: ListInput,
   jsonSchema: {
     type: 'object',
     properties: {
-      project: { type: 'string', description: 'Project slug (project_list shows them).' },
+      project: { type: 'string', description: 'Project slug (project_list shows them). Leave out for the overview across all projects.' },
       column: { enum: [...COLUMNS], description: 'Only the cards in this column.' },
       agent: { type: 'string', description: "Only cards this agent works on, is set on (the card's own agent, not the project default) or holds now." },
+      scope: { enum: ['default', 'all'], description: '"default" = what concerns the person, "all" = every live card. Default: "default" without a project, "all" with one.' },
+      holder: { type: 'string', description: 'Only cards held now by "person" or by this agent.' },
+      tag: { type: 'string', description: 'Only cards with this tag.' },
+      due: { enum: ['overdue', 'today', 'week'], description: 'Only cards due: overdue (time passed), today, or this week (today and the six days after), in server local time.' },
     },
-    required: ['project'],
     additionalProperties: false,
   },
   toolset: 'cards',
   available,
   async handler(input) {
+    // The overview route: without a project, or with a project for a due
+    // date or a scope (every card of the project unless the scope says so).
+    if (!input.project || input.scope || input.due) {
+      const q = new URLSearchParams();
+      if (input.project) q.set('project', input.project);
+      const scope = input.scope ?? (input.project ? 'all' : undefined);
+      if (scope) q.set('scope', scope);
+      for (const k of ['holder', 'tag', 'due', 'column'] as const) if (input[k]) q.set(k, input[k]!);
+      const qs = q.toString();
+      const r = await call<{ scope: string; cards: CardLite[] }>('card_list', 'GET', `/cards${qs ? `?${qs}` : ''}`);
+      const cards = r.cards.filter(byAgent(input.agent)).map((c) => liteRow(c, true));
+      return { ...(input.project ? { project: input.project } : {}), scope: r.scope, total: cards.length, cards };
+    }
     const r = await call<{ prefix: string | null; cards: CardLite[] }>('card_list', 'GET', `/projects/${encodeURIComponent(input.project)}/cards`);
     const cards = r.cards
       .filter((c) => !input.column || c.column === input.column)
-      .filter((c) => !input.agent || c.run?.agent === input.agent || c.execution?.agent === input.agent || nameOf(c.holder) === input.agent)
-      .map((c) => ({
-        id: c.id,
-        title: c.title,
-        column: c.column,
-        ...(c.round > 0 ? { round: c.round } : {}),
-        ...(c.run ? { agent: c.run.agent, session: c.run.session } : c.execution?.agent ? { agent: c.execution.agent } : {}),
-        ...(c.execution?.mode ? { mode: c.execution.mode } : {}),
-        ...(c.running ? { running: true } : {}),
-        ...(c.owner ? { owner: nameOf(c.owner) } : {}),
-        ...(c.holder ? { holder: nameOf(c.holder) } : {}),
-        ...(progressOf(c.checklist) ? { checklist: progressOf(c.checklist) } : {}),
-        ...(c.tags?.length ? { tags: c.tags } : {}),
-        ...(c.due ? { due: c.due } : {}),
-        ...(c.starred ? { starred: true } : {}),
-      }));
+      .filter(byAgent(input.agent))
+      .filter((c) => !input.holder || (input.holder.trim().toLowerCase() === 'person' ? nameOf(c.holder) === 'person' : nameOf(c.holder) === input.holder.trim()))
+      .filter((c) => !input.tag || (c.tags ?? []).some((t) => t.toLowerCase() === input.tag!.toLowerCase()))
+      .map((c) => liteRow(c, false));
     return { project: input.project, prefix: r.prefix, total: cards.length, cards };
   },
 };

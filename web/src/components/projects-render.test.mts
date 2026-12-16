@@ -1,6 +1,7 @@
 // Projects window and board: the pure helpers (draft → server ops, slug,
-// pointer kind, card defaults, card edits, columns, history by round)
-// and render smokes.
+// pointer kind, card defaults, card edits, columns, history by round;
+// cards as todos: holder label, due badge, checklist progress, the todo
+// draft, overview filtering) and render smokes.
 // Run: npm test web/src/components/projects-render.test.mts
 //
 // renderToString runs no effects, so the window shows its loading state;
@@ -8,7 +9,13 @@
 import React from 'react';
 import { renderToString } from 'react-dom/server';
 import { draftFrom, normDefaults, pointerKind, projectDiffOps, ProjectsWindow, slugFromName, newRowKey } from './ProjectsWindow';
-import type { CardEventInfo, CardInfo, ProjectInfo } from '../lib/api';
+import type { CardEventInfo, CardInfo, OverviewCardInfo, ProjectInfo } from '../lib/api';
+import {
+  checklistBody, checklistProgress, DEFAULT_DUE_TIME, dueBadge, dueDate, dueFromDraft, dueMatches, filterOverview, holderLabel, isMine, leadTimeLabel,
+  moveRow, NO_OVERVIEW_FILTERS, overviewColumnCards, overviewColumns, overviewOptions, parseTags, todoDraftFrom, todoPatch,
+} from './card-todo';
+import { ProjectsOverview } from './ProjectsOverview';
+import { COLUMNS } from './ProjectBoard';
 import { cardDraftFrom, cardPatch, columnCards, dropIndex, effectiveExecution, handoffStateText, historyByRound, needsMe, normExecution, preferredTmux, ProjectBoard, stateBadge, tmuxStateText, usedLine } from './ProjectBoard';
 import { parseCardUrl } from '../lib/open-card';
 
@@ -202,6 +209,117 @@ t('tmux and handoff rows on a card', () => {
   assert(handoffStateText(h).text === 'working');
   assert(handoffStateText({ ...h, asking: true }).text === 'asks a question');
   assert(handoffStateText({ ...h, state: 'done' }).text === 'reported back');
+});
+
+// ── cards as todos ────────────────────────────────────────────────────
+
+t('showInOverview: a set_field op with a boolean', () => {
+  assert(draftFrom(server).showInOverview === false, 'off by default');
+  assert(j(projectDiffOps(server, { ...draftFrom(server), showInOverview: true })) === j([{ op: 'set_field', field: 'showInOverview', value: true }]), 'on');
+  const shown = { ...server, showInOverview: true };
+  assert(projectDiffOps(shown, draftFrom(shown)).length === 0, 'untouched');
+  assert(j(projectDiffOps(shown, { ...draftFrom(shown), showInOverview: false })) === j([{ op: 'set_field', field: 'showInOverview', value: false }]), 'off');
+});
+
+t('holder label: You or the agent; Mine is what you hold, Done left out', () => {
+  assert(holderLabel({ person: true }) === 'You', 'you');
+  assert(holderLabel({ agent: 'ada' }) === 'ada', 'agent');
+  assert(holderLabel(null) === null && holderLabel(undefined) === null, 'nobody');
+  assert(isMine({ ...card, holder: { person: true } }), 'held by you');
+  assert(!isMine({ ...card, holder: { person: true }, column: 'done' }), 'done is not');
+  assert(!isMine({ ...card, holder: { agent: 'ada' } }), "an agent's");
+  assert(stateBadge({ kind: 'yours' }, false)!.text === 'waiting for you', 'state yours');
+});
+
+t('checklist progress', () => {
+  assert(checklistProgress(undefined) === null && checklistProgress([]) === null, 'none');
+  const list = [{ id: 'c1', text: 'a', done: { at: 't', by: 'human' } }, { id: 'c2', text: 'b', done: { at: 't', by: 'ada' } }, { id: 'c3', text: 'c' }];
+  assert(checklistProgress(list) === '2/3', String(checklistProgress(list)));
+});
+
+t('due date: local, a date alone at the due time; the badge', () => {
+  assert(DEFAULT_DUE_TIME === '09:00', 'one constant');
+  const d = dueDate('2026-12-20')!;
+  assert(d.getHours() === 9 && d.getMinutes() === 0 && d.getDate() === 20, String(d));
+  assert(dueDate('2026-12-20T14:30')!.getHours() === 14, 'with a time');
+  assert(dueDate('soon') === null, 'not a date');
+  const now = new Date(2026, 11, 16, 10, 0);
+  assert(dueBadge(undefined, now) === null, 'no due date');
+  const past = dueBadge({ at: '2026-12-15' }, now)!;
+  assert(past.kind === 'overdue' && past.color === 'var(--danger)' && past.text.startsWith('overdue'), j(past));
+  const earlier = dueBadge({ at: '2026-12-16' }, now)!;
+  assert(earlier.kind === 'overdue', 'today 09:00 has passed at 10:00');
+  const today = dueBadge({ at: '2026-12-16T18:00' }, now)!;
+  assert(today.kind === 'today' && today.color === 'var(--warn)' && today.text === 'today 18:00', j(today));
+  const later = dueBadge({ at: '2026-12-24', warn: { before: '1d' } }, now)!;
+  assert(later.kind === 'later' && later.color === 'var(--text-2)', j(later));
+  assert(later.title.includes('warned 1 day earlier'), later.title);
+  assert(dueMatches({ at: '2026-12-22' }, 'week', now) && !dueMatches({ at: '2026-12-23' }, 'week', now), 'week: today and six days');
+  assert(dueMatches({ at: '2026-12-16T18:00' }, 'today', now) && !dueMatches({ at: '2026-12-16T18:00' }, 'overdue', now), 'today, not overdue');
+  assert(leadTimeLabel('3h') === '3 hours' && leadTimeLabel('1w') === '1 week' && leadTimeLabel('30m') === '30 minutes', 'lead times');
+});
+
+t('the todo draft: untouched gives nothing; owner, checklist, tags, due', () => {
+  const todo: CardInfo = {
+    ...card, owner: { person: true }, tags: ['admin'], due: { at: '2026-12-20T14:00', warn: { before: '3h' } },
+    checklist: [{ id: 'c1', text: 'Book', assignee: { agent: 'ada' } }, { id: 'c2', text: 'Sign', done: { at: 't', by: 'human' } }],
+  };
+  const d = todoDraftFrom(todo);
+  assert(j(todoPatch(todo, d)) === '{}', j(todoPatch(todo, d)));
+  assert(d.ownerIsYou && d.dueDate === '2026-12-20' && d.dueTime === '14:00' && d.warn && d.warnBefore === '3h', j(d));
+  assert(d.checklist[0]!.assignee === 'ada' && d.checklist[1]!.assignee === '', 'assignees');
+  // Reorder, a new item for you, an item text changed; owner to the agent.
+  const rows = moveRow(d.checklist, 1, 0).map((r) => (r.id === 'c1' ? { ...r, text: 'Book it ' } : r));
+  rows.push({ key: 'k', text: 'Pay', assignee: 'person' }, { key: 'e', text: '  ', assignee: '' });
+  const p = todoPatch(todo, { ...d, ownerIsYou: false, checklist: rows, tags: 'admin, home, admin, ', dueTime: '', warn: false });
+  assert(j(p) === j({
+    owner: null,
+    checklist: [{ id: 'c2', text: 'Sign' }, { id: 'c1', text: 'Book it', assignee: { agent: 'ada' } }, { text: 'Pay', assignee: { person: true } }],
+    tags: ['admin', 'home'],
+    due: { at: '2026-12-20' },
+  }), j(p));
+  // Everything cleared.
+  const cleared = todoPatch(todo, { ...d, checklist: [], tags: ' ', dueDate: '' });
+  assert(j(cleared) === j({ checklist: null, tags: null, due: null }), j(cleared));
+  // An old card: the person takes it, with a due date and the default warning.
+  const taken = todoPatch(card, { ...todoDraftFrom(card), ownerIsYou: true, dueDate: '2027-01-05', warn: true });
+  assert(j(taken) === j({ owner: { person: true }, due: { at: '2027-01-05', warn: { before: '1d' } } }), j(taken));
+  assert(j(dueFromDraft({ dueDate: '2027-01-05', dueTime: '08:30', warn: false, warnBefore: '1d' })) === j({ at: '2027-01-05T08:30' }), 'with a time');
+  assert(j(parseTags(' a, b ,,a')) === j(['a', 'b']), 'tags');
+  assert(j(checklistBody([{ key: 'x', text: ' t ', assignee: 'bo' }])) === j([{ text: 't', assignee: { agent: 'bo' } }]), 'body');
+  assert(j(moveRow([1, 2, 3], 0, 5)) === j([1, 2, 3]), 'out of range: unchanged');
+});
+
+t('overview: filters, options, columns', () => {
+  const now = new Date(2026, 11, 16, 10, 0);
+  const oc = (id: string, over: Partial<OverviewCardInfo>): OverviewCardInfo => ({ ...card, id, project: { slug: 'kino', name: 'Kino', color: '#2a9d8f' }, ...over });
+  const cards = [
+    oc('KI-1', { holder: { person: true }, tags: ['Admin'], due: { at: '2026-12-15' } }),
+    oc('KI-2', { holder: { agent: 'ada' }, column: 'review', due: { at: '2026-12-16T18:00' } }),
+    oc('HC-1', { holder: { agent: 'bob' }, project: { slug: 'home', name: 'Home' }, starred: true, column: 'ideas' }),
+    oc('HC-2', { holder: { agent: 'bob' }, project: { slug: 'home', name: 'Home' }, column: 'ready', due: { at: '2026-12-20' } }),
+  ];
+  const ids = (f: Partial<typeof NO_OVERVIEW_FILTERS>) => filterOverview(cards, { ...NO_OVERVIEW_FILTERS, ...f }, now).map((c) => c.id);
+  assert(ids({}).length === 4, 'no filters');
+  assert(j(ids({ holder: 'person' })) === j(['KI-1']), 'you');
+  assert(j(ids({ holder: 'bob' })) === j(['HC-1', 'HC-2']), 'an agent');
+  assert(j(ids({ project: 'home' })) === j(['HC-1', 'HC-2']), 'project');
+  assert(j(ids({ tag: 'admin' })) === j(['KI-1']), 'tag, any case');
+  assert(j(ids({ due: 'overdue' })) === j(['KI-1']), 'overdue');
+  assert(j(ids({ due: 'today' })) === j(['KI-2']), 'today');
+  assert(j(ids({ due: 'week' })) === j(['KI-2', 'HC-2']), 'week');
+  assert(j(ids({ holder: 'bob', due: 'week' })) === j(['HC-2']), 'combined');
+  const o = overviewOptions(cards);
+  assert(j(o.agents) === j(['ada', 'bob']) && j(o.projects.map((p) => p.name)) === j(['Home', 'Kino']) && j(o.tags) === j(['Admin']), j(o));
+  assert(j(overviewColumns(COLUMNS, { ideas: false, done: false }).map((c) => c.key)) === j(['ready', 'in_progress', 'review']), 'Ideas and Done hidden');
+  assert(j(overviewColumns(COLUMNS, { ideas: true, done: true }).map((c) => c.key)) === j(COLUMNS.map((c) => c.key)), 'shown');
+  const ready = [oc('A', { column: 'ready' }), oc('B', { column: 'ready', starred: true }), oc('C', { column: 'ready', due: { at: '2026-12-30' } }), oc('D', { column: 'ready', due: { at: '2026-12-18' } })];
+  assert(j(overviewColumnCards(ready, 'ready').map((c) => c.id)) === j(['D', 'C', 'B', 'A']), 'soonest due first, then starred');
+});
+
+t('ProjectsOverview renders its loading state', () => {
+  const html = renderToString(React.createElement(ProjectsOverview, { projects: [server], agents: [], models: [], tools: [] }));
+  assert(html.includes('Loading the overview'), html.slice(0, 200));
 });
 
 console.log(`\n${ok} ok, ${bad} failed`);

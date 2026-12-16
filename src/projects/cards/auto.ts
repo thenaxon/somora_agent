@@ -31,7 +31,7 @@ import {
   claimedOf,
   dispatchRound,
   effectiveSpec,
-  holderOf,
+  holderNow,
   noticeKey,
   ownerOf,
   specFor,
@@ -186,26 +186,13 @@ export function deriveState(i: StateInput): CardState | null {
 type Entry = { project: ProjectFrontmatter; folder: string; card: Card };
 const keyOf = (agent: string, folder: string): string => `${agent}\0${folder}`;
 
-/** The person ticked the last open checklist item and nothing moved the
- *  card since: it waits for them to move it on (design §4), even when
- *  its owner is an agent. */
-export function tickedOffByPerson(card: Card, history: CardEvent[]): boolean {
-  if (!card.checklist?.length || card.checklist.some((i) => !i.done)) return false;
-  for (let i = history.length - 1; i >= 0; i--) {
-    const ev = history[i]!;
-    if (ev.type === 'checked') return ev.by === 'human';
-    if (ev.type === 'moved' || ev.type === 'sent_back' || ev.type === 'queued' || ev.type === 'unarchived' || ev.type === 'created' || ev.type === 'handed_over' || ev.type === 'started') return false;
-  }
-  return false;
-}
-
 /** Who would start a card in Ready, with which model: its holder (the
  *  relay), with the card's execution only when that is the card's own agent.
  *  `person` when the person holds it; null when no agent is named. */
 function starterOf(project: ProjectFrontmatter, card: Card, history: CardEvent[]): { agent: string; model?: string } | 'person' | null {
-  const holder = holderOf(project, card);
+  const holder = holderNow(project, card, history);
   if (!holder) return null;
-  if ('person' in holder || tickedOffByPerson(card, history)) return 'person';
+  if ('person' in holder) return 'person';
   const owner = ownerOf(project, card);
   const spec = owner && 'agent' in owner && owner.agent === holder.agent ? effectiveSpec(project, card) : specFor(project, card, holder.agent);
   return { agent: holder.agent, ...(spec.execution.model ? { model: spec.execution.model } : {}) };
@@ -223,6 +210,19 @@ export async function statesFor(slug: string, cards: Card[]): Promise<Map<string
     const entry = all.find((e) => e.project.slug === slug && e.card.id === card.id);
     if (!entry) continue;
     out.set(card.id, await stateOfEntry(entry, queue));
+  }
+  return out;
+}
+
+/** Every live card of every project with its state, the queue worked
+ *  out once (the cross-project overview). */
+export async function liveCardStates(): Promise<Array<Entry & { state: CardState | null }>> {
+  const all = await allLiveCards();
+  const queue = await queueOrder(all);
+  const out: Array<Entry & { state: CardState | null }> = [];
+  for (const e of all) {
+    const state = e.card.column === 'ready' || e.card.column === 'in_progress' ? await stateOfEntry(e, queue) : null;
+    out.push({ ...e, state });
   }
   return out;
 }

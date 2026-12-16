@@ -7,11 +7,16 @@
 // there by being started — by itself from Ready when its agent is free
 // in its folder, with Start, or by "do HC-12" in a chat. In Review the
 // panel offers Mark done and Send back with notes. Each card shows the
-// state the server reports (queued, running, needs you, stuck …). The
-// board refetches when the server announces a card change.
+// state the server reports (queued, running, needs you, stuck …), who
+// holds it ("You" or an agent), its due date, tags, star and checklist
+// progress. The panel edits the todo fields too: owner, checklist (items
+// ticked at once through the check route), tags, due date with an early
+// warning, star. The board refetches when the server announces a card
+// change. CardFront and CardPanel serve the cross-project overview too
+// (ProjectsOverview.tsx).
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Archive, ArchiveRestore, CornerUpLeft, Hammer, MessageSquare, NotebookPen, Play, Plus, Save, SquareCheckBig, SquareTerminal, Undo2, User, X } from 'lucide-react';
+import { AlertTriangle, Archive, ArchiveRestore, ArrowDown, ArrowUp, CalendarClock, CornerUpLeft, Hammer, ListChecks, MessageSquare, NotebookPen, Play, Plus, Save, SquareCheckBig, SquareTerminal, Star, Trash2, Undo2, User, X } from 'lucide-react';
 import {
   api,
   type AgentInfo,
@@ -28,6 +33,19 @@ import {
 } from '../lib/api';
 import { useActivity } from './ActivityProvider';
 import { btn, ExecutionFields, Field, iconBtn, input, instructionsBox, label, mono, section } from './projects-ui';
+import {
+  checklistProgress,
+  dueBadge,
+  heldByYou,
+  holderLabel,
+  isMine,
+  LEAD_TIMES,
+  moveRow,
+  newChecklistKey,
+  todoDraftFrom,
+  todoPatch,
+  type TodoDraft,
+} from './card-todo';
 
 // ── pure helpers (exported for the render test) ───────────────────────
 
@@ -137,6 +155,8 @@ export function stateBadge(state: CardStateInfo | null, running: boolean): { tex
   if (running && state?.kind !== 'needs_you') return { text: `running${state?.kind === 'running' && state.since ? ` ${ago(state.since)}` : ''}`, color: 'var(--ok)', title: 'The agent is at work on it' };
   if (!state || state.kind === 'running') return null;
   switch (state.kind) {
+    case 'yours':
+      return { text: 'waiting for you', color: 'var(--accent)', title: 'You hold this card: it does not start by itself' };
     case 'queued':
       return { text: `queued behind ${state.behind}`, color: 'var(--text-3)', title: `Its agent finishes ${state.behind} in the same folder first` };
     case 'waiting_quota':
@@ -227,7 +247,7 @@ export function ProjectBoard({
   const activity = useActivity();
   const [cards, setCards] = useState<CardInfo[] | null>(null);
   const [showArchived, setShowArchived] = useState(false);
-  const [filter, setFilter] = useState<string>(''); // '' | 'review' | agent name
+  const [filter, setFilter] = useState<string>(''); // '' | 'review' | 'mine' | agent name
   const [openId, setOpenId] = useState<string | null>(focus?.id ?? null);
   useEffect(() => {
     if (focus) setOpenId(focus.id);
@@ -270,6 +290,7 @@ export function ProjectBoard({
   const visible = (cards ?? []).filter((c) => {
     if (filter === '') return true;
     if (filter === 'review') return needsMe(c);
+    if (filter === 'mine') return isMine(c);
     return effectiveExecution(c, project).agent === filter;
   });
 
@@ -318,6 +339,7 @@ export function ProjectBoard({
         <select data-testid="board-filter" style={{ ...input, width: 'auto', padding: '3px 6px', fontSize: 12 }} value={filter} onChange={(e) => setFilter(e.target.value)}>
           <option value="">All cards</option>
           <option value="review">Needs me</option>
+          <option value="mine">Mine</option>
           {agentNames.map((a) => <option key={a} value={a}>Agent: {a}</option>)}
         </select>
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--text-2)', cursor: 'pointer' }}>
@@ -415,39 +437,51 @@ export function ProjectBoard({
   );
 }
 
-function CardFront({
+/** A card on a board or in the overview. Drag props absent: not draggable. */
+export function CardFront({
   card,
   project,
   running,
   selected,
-  dropBefore,
+  dropBefore = false,
   onOpen,
   onDragStart,
   onDragEnd,
   onDragOverCard,
+  chip,
 }: {
   card: CardInfo;
   project: ProjectInfo;
   running: boolean;
   selected: boolean;
-  dropBefore: boolean;
+  dropBefore?: boolean;
   onOpen: () => void;
-  onDragStart: () => void;
-  onDragEnd: () => void;
-  onDragOverCard: (before: boolean) => void;
+  onDragStart?: () => void;
+  onDragEnd?: () => void;
+  onDragOverCard?: (before: boolean) => void;
+  /** Shown above the title: the project chip of the overview. */
+  chip?: React.ReactNode;
 }) {
   const ex = effectiveExecution(card, project);
   const ModeIcon = ex.mode ? MODE_ICON[ex.mode] : null;
+  const draggable = Boolean(onDragStart);
+  // Who holds it (the relay); the agent shows its model when it works the card itself.
+  const holder = card.holder === undefined ? (ex.agent ? { agent: ex.agent } : null) : card.holder;
+  const you = heldByYou({ holder });
+  const holderText = holderLabel(holder);
+  const ownAgent = holder && 'agent' in holder && holder.agent === ex.agent;
+  const due = dueBadge(card.due);
+  const progress = checklistProgress(card.checklist);
   return (
     <div
       data-testid={`board-card-${card.id}`}
-      draggable
-      onDragStart={(e) => { e.dataTransfer.setData('text/plain', card.id); e.dataTransfer.effectAllowed = 'move'; onDragStart(); }}
+      draggable={draggable}
+      onDragStart={draggable ? (e) => { e.dataTransfer.setData('text/plain', card.id); e.dataTransfer.effectAllowed = 'move'; onDragStart?.(); } : undefined}
       onDragEnd={onDragEnd}
-      onDragOver={(e) => {
+      onDragOver={onDragOverCard ? (e) => {
         const r = e.currentTarget.getBoundingClientRect();
         onDragOverCard(e.clientY < r.top + r.height / 2);
-      }}
+      } : undefined}
       onClick={onOpen}
       style={{
         background: 'var(--bg-2)', borderRadius: 7, padding: '6px 8px', cursor: 'pointer', fontSize: 12,
@@ -456,18 +490,32 @@ function CardFront({
         opacity: card.archived ? 0.55 : 1,
       }}
     >
+      {chip}
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <span style={{ ...mono, fontSize: 10, color: 'var(--text-3)' }}>{card.id}</span>
         {card.round >= 2 && <span style={{ ...mono, fontSize: 10, color: 'var(--warn)' }}>round {card.round}</span>}
         <span style={{ flex: 1 }} />
+        {card.starred && <span title="Starred" data-testid="card-front-star"><Star size={12} color="var(--warn)" fill="var(--warn)" /></span>}
         {card.instructions && <span title="Has working instructions"><NotebookPen size={12} color="var(--accent)" /></span>}
-        {ModeIcon && <span title={ex.mode}><ModeIcon size={12} color="var(--text-2)" /></span>}
+        {ModeIcon && !you && <span title={ex.mode}><ModeIcon size={12} color="var(--text-2)" /></span>}
       </div>
       <div style={{ color: 'var(--text-0)', fontWeight: 500, margin: '2px 0 4px', overflowWrap: 'anywhere' }}>{card.title}</div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
-        {ex.agent && (
-          <span style={{ ...mono, fontSize: 10, padding: '1px 5px', borderRadius: 4, background: 'var(--bg-3)', color: ex.fromProject.includes('agent') ? 'var(--text-3)' : 'var(--text-1)' }}>
-            {ex.agent}{ex.model ? ` · ${ex.model}` : ''}
+        {holderText && (
+          <span data-testid="card-front-holder" title={you ? 'You hold this card' : `${holderText} holds this card`}
+            style={{ ...mono, fontSize: 10, padding: '1px 5px', borderRadius: 4, background: you ? 'var(--accent)' : 'var(--bg-3)', color: you ? 'var(--bg-0)' : ownAgent && ex.fromProject.includes('agent') ? 'var(--text-3)' : 'var(--text-1)', fontWeight: you ? 600 : 400 }}>
+            {holderText}{ownAgent && ex.model ? ` · ${ex.model}` : ''}
+          </span>
+        )}
+        {due && (
+          <span data-testid={`card-front-due-${due.kind}`} title={due.title}
+            style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, border: `1px solid ${due.kind === 'later' ? 'var(--bg-3)' : due.color}`, color: due.color, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+            <CalendarClock size={10} /> {due.text}
+          </span>
+        )}
+        {progress && (
+          <span data-testid="card-front-progress" title="Checklist items ticked" style={{ ...mono, fontSize: 10, color: 'var(--text-2)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+            <ListChecks size={11} /> {progress}
           </span>
         )}
         {(() => {
@@ -483,13 +531,19 @@ function CardFront({
         {card.changedSinceStart && <span style={{ fontSize: 10, color: 'var(--warn)' }}>changed since start</span>}
         {card.archived && <span style={{ fontSize: 10, color: 'var(--text-3)' }}>archived</span>}
       </div>
+      {card.tags && card.tags.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3, marginTop: 4 }} data-testid="card-front-tags">
+          {card.tags.map((t) => <span key={t} style={{ fontSize: 10, padding: '0 5px', borderRadius: 8, background: 'var(--bg-1)', color: 'var(--text-2)', border: '1px solid var(--bg-3)' }}>#{t}</span>)}
+        </div>
+      )}
     </div>
   );
 }
 
 // ── the card panel ────────────────────────────────────────────────────
 
-function CardPanel({
+/** The side panel of a card, on a board or in the overview. */
+export function CardPanel({
   id,
   project,
   agents,
@@ -519,6 +573,7 @@ function CardPanel({
   const [tmux, setTmux] = useState<CardTmuxInfo[]>([]);
   const [handoffs, setHandoffs] = useState<CardHandoffInfo[]>([]);
   const [draft, setDraft] = useState<CardDraft | null>(null);
+  const [todo, setTodo] = useState<TodoDraft | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [sendBackOpen, setSendBackOpen] = useState(false);
@@ -532,7 +587,10 @@ function CardPanel({
       setHistory(r.history);
       setTmux(r.tmux ?? []);
       setHandoffs(r.handoffs ?? []);
-      if (resetDraft) setDraft(cardDraftFrom(r.card));
+      if (resetDraft) {
+        setDraft(cardDraftFrom(r.card));
+        setTodo(todoDraftFrom(r.card));
+      }
     } catch (e) {
       setError((e as Error).message);
     }
@@ -554,7 +612,7 @@ function CardPanel({
   const openTmux = preferredTmux(tmux);
 
   const fallbackMode = project.cardDefaults?.mode;
-  const patch = card && draft ? cardPatch(card, draft, fallbackMode) : {};
+  const patch = card && draft && todo ? { ...cardPatch(card, draft, fallbackMode), ...todoPatch(card, todo) } : {};
   const dirty = Object.keys(patch).length > 0;
 
   /** Run an action. Only Save replaces the draft; a note, a move or a
@@ -565,7 +623,10 @@ function CardPanel({
     try {
       const c = await fn();
       if (c) setCard(c);
-      if (c && saving) setDraft(cardDraftFrom(c));
+      if (c && saving) {
+        setDraft(cardDraftFrom(c));
+        setTodo(todoDraftFrom(c));
+      }
       after?.();
       await fetchCard(false);
       onChanged();
@@ -577,6 +638,21 @@ function CardPanel({
   };
 
   const { instructions: _pi, ...projectDefaults } = project.cardDefaults ?? {};
+  const updTodo = (p: Partial<TodoDraft>) => setTodo((t) => (t ? { ...t, ...p } : t));
+  /** Owner: You, or an agent ('' = the project's default agent). A card
+   *  you own names no agent; the agents work their checklist items. */
+  const setOwner = (value: string) => {
+    if (!draft) return;
+    if (value === '__you') {
+      updTodo({ ownerIsYou: true });
+      const { agent: _a, ...rest } = draft.execution;
+      setDraft({ ...draft, execution: rest });
+    } else {
+      updTodo({ ownerIsYou: false });
+      setDraft({ ...draft, execution: { ...draft.execution, agent: value || undefined } });
+    }
+  };
+  const agentNames = agents.map((a) => a.name).sort();
 
   return (
     <div
@@ -586,7 +662,7 @@ function CardPanel({
         borderLeft: '1px solid var(--bg-3)', boxShadow: '-8px 0 24px rgba(0,0,0,0.25)', display: 'flex', flexDirection: 'column', zIndex: 2,
       }}
     >
-      {!card || !draft ? (
+      {!card || !draft || !todo ? (
         <div style={{ padding: 16, color: 'var(--text-2)', display: 'flex', alignItems: 'flex-start', gap: 8 }}>
           <span style={{ flex: 1 }}>{error ?? 'Loading…'}</span>
           <button type="button" style={iconBtn} onClick={onClose} aria-label="close card"><X size={16} /></button>
@@ -604,6 +680,10 @@ function CardPanel({
               })()}
               {card.changedSinceStart && <span style={{ fontSize: 11, color: 'var(--warn)' }} title="This round runs with what the card said when it started">changed since start</span>}
               <span style={{ flex: 1 }} />
+              <button type="button" data-testid="card-star" style={iconBtn} disabled={busy} aria-pressed={Boolean(card.starred)} title={card.starred ? 'Unstar' : 'Star: it shows in the overview'}
+                onClick={() => void run(() => api.patchCard(project.slug, id, { starred: !card.starred }))}>
+                <Star size={16} color={card.starred ? 'var(--warn)' : 'var(--text-2)'} fill={card.starred ? 'var(--warn)' : 'none'} />
+              </button>
               <button type="button" style={iconBtn} onClick={onClose} aria-label="close card"><X size={16} /></button>
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
@@ -617,7 +697,7 @@ function CardPanel({
                   </button>
                 </>
               )}
-              {(card.column === 'ideas' || card.column === 'ready') && !card.archived && (
+              {(card.column === 'ideas' || card.column === 'ready') && !card.archived && !heldByYou(card) && (
                 <button type="button" data-testid="card-start" style={btn(true, busy)} disabled={busy} title="Start it now; if its agent works on another card in the same folder, it waits at the top of Ready"
                   onClick={() => void run(async () => {
                     const r = await api.startCard(project.slug, id);
@@ -722,10 +802,85 @@ function CardPanel({
             <Field title="Title">
               <input data-testid="card-title" style={input} value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
             </Field>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <Field title="Owner">
+                <select data-testid="card-owner" style={input} value={todo.ownerIsYou ? '__you' : (draft.execution.agent ?? '')} onChange={(e) => setOwner(e.target.value)}>
+                  <option value="__you">You</option>
+                  <option value="">{project.cardDefaults?.agent ? `${project.cardDefaults.agent} (project default)` : 'An agent (pick one under Execution)'}</option>
+                  {agentNames.filter((a) => a !== project.cardDefaults?.agent || draft.execution.agent === a).map((a) => <option key={a} value={a}>{a}</option>)}
+                </select>
+              </Field>
+              <Field title="Holder">
+                <div data-testid="card-holder" style={{ fontSize: 12, color: 'var(--text-1)', padding: '6px 0' }}>{holderLabel(card.holder) ?? '—'}</div>
+              </Field>
+            </div>
+
+            <div style={section} data-testid="card-checklist">
+              <div style={{ display: 'flex', alignItems: 'center', marginBottom: 6 }}>
+                <div style={{ ...label, marginBottom: 0 }}>Checklist</div>
+                {checklistProgress(card.checklist) && <span style={{ ...mono, fontSize: 11, color: 'var(--text-3)', marginLeft: 8 }}>{checklistProgress(card.checklist)}</span>}
+                <span style={{ flex: 1 }} />
+                <button type="button" data-testid="card-checklist-add" style={btn()} onClick={() => updTodo({ checklist: [...todo.checklist, { key: newChecklistKey(), text: '', assignee: '' }] })}>
+                  <Plus size={12} /> Item
+                </button>
+              </div>
+              {todo.checklist.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-3)' }}>No items. The card is passed along the open items: whoever the first one belongs to holds it.</div>}
+              {todo.checklist.map((r, i) => {
+                const saved = r.id ? card.checklist?.find((x) => x.id === r.id) : undefined;
+                const done = Boolean(saved?.done);
+                return (
+                  <div key={r.key} data-testid="card-checklist-row" style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6 }}>
+                    <input type="checkbox" aria-label={done ? 'untick' : 'tick'} checked={done} disabled={busy || !saved}
+                      title={saved ? (saved.done ? `Ticked by ${saved.done.by === 'human' ? 'you' : saved.done.by}${saved.done.note ? `: ${saved.done.note}` : ''}` : 'Tick') : 'Save the new item first'}
+                      onChange={(e) => void run(() => api.checkCardItem(project.slug, id, r.id!, e.target.checked))} />
+                    <input style={{ ...input, flex: 3, textDecoration: done ? 'line-through' : 'none' }} placeholder="What has to be done" value={r.text}
+                      onChange={(e) => updTodo({ checklist: todo.checklist.map((x) => (x.key === r.key ? { ...x, text: e.target.value } : x)) })} />
+                    <select aria-label="assignee" style={{ ...input, flex: 2 }} value={r.assignee}
+                      onChange={(e) => updTodo({ checklist: todo.checklist.map((x) => (x.key === r.key ? { ...x, assignee: e.target.value } : x)) })}>
+                      <option value="">The card's owner</option>
+                      <option value="person">You</option>
+                      {agentNames.map((a) => <option key={a} value={a}>{a}</option>)}
+                      {r.assignee && r.assignee !== 'person' && !agentNames.includes(r.assignee) && <option value={r.assignee}>{r.assignee}</option>}
+                    </select>
+                    <button type="button" style={iconBtn} disabled={i === 0} onClick={() => updTodo({ checklist: moveRow(todo.checklist, i, i - 1) })} aria-label="move up"><ArrowUp size={14} /></button>
+                    <button type="button" style={iconBtn} disabled={i === todo.checklist.length - 1} onClick={() => updTodo({ checklist: moveRow(todo.checklist, i, i + 1) })} aria-label="move down"><ArrowDown size={14} /></button>
+                    <button type="button" style={iconBtn} onClick={() => updTodo({ checklist: todo.checklist.filter((x) => x.key !== r.key) })} aria-label="remove item"><Trash2 size={14} /></button>
+                  </div>
+                );
+              })}
+            </div>
+
+            <Field title="Tags" hint="Comma-separated.">
+              <input data-testid="card-tags" style={input} placeholder="e.g. admin, home" value={todo.tags} onChange={(e) => updTodo({ tags: e.target.value })} />
+            </Field>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: 12 }}>
+              <div>
+                <div style={label}>Due</div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input type="date" data-testid="card-due-date" style={{ ...input, width: 'auto' }} value={todo.dueDate} onChange={(e) => updTodo({ dueDate: e.target.value })} />
+                  <input type="time" data-testid="card-due-time" style={{ ...input, width: 'auto' }} value={todo.dueTime} disabled={!todo.dueDate} title="Optional; without a time it counts in the morning" onChange={(e) => updTodo({ dueTime: e.target.value })} />
+                  {todo.dueDate && <button type="button" style={iconBtn} aria-label="clear the due date" onClick={() => updTodo({ dueDate: '', dueTime: '', warn: false })}><X size={14} /></button>}
+                </div>
+              </div>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, color: todo.dueDate ? 'var(--text-1)' : 'var(--text-3)', cursor: 'pointer', paddingBottom: 6 }}>
+                <input type="checkbox" data-testid="card-due-warn" disabled={!todo.dueDate} checked={todo.warn} onChange={(e) => updTodo({ warn: e.target.checked })} /> Warn earlier
+              </label>
+              {todo.warn && todo.dueDate && (
+                <select data-testid="card-due-lead" style={{ ...input, width: 'auto' }} value={todo.warnBefore} onChange={(e) => updTodo({ warnBefore: e.target.value })}>
+                  {LEAD_TIMES.map((l) => <option key={l.value} value={l.value}>{l.label} before</option>)}
+                  {!LEAD_TIMES.some((l) => l.value === todo.warnBefore) && <option value={todo.warnBefore}>{todo.warnBefore} before</option>}
+                </select>
+              )}
+            </div>
+
             <div style={section}>
               <div style={label}>Execution</div>
-              <ExecutionFields value={draft.execution} onChange={(p) => setDraft({ ...draft, execution: { ...draft.execution, ...p } })}
-                agents={agents} models={models} tools={tools} fallback={projectDefaults} testid="card-exec" />
+              {todo.ownerIsYou ? (
+                <div style={{ fontSize: 12, color: 'var(--text-3)' }}>Your card names no agent: an agent on a checklist item works it with its own settings.</div>
+              ) : (
+                <ExecutionFields value={draft.execution} onChange={(p) => setDraft({ ...draft, execution: { ...draft.execution, ...p } })}
+                  agents={agents} models={models} tools={tools} fallback={projectDefaults} testid="card-exec" />
+              )}
             </div>
             <div style={{ ...instructionsBox, marginBottom: 12 }}>
               <div style={{ ...label, color: 'var(--accent)' }}>Working instructions — these take precedence over the form</div>
@@ -748,7 +903,7 @@ function CardPanel({
                 <button type="button" data-testid="card-save" style={btn(true, busy)} disabled={busy} onClick={() => void run(() => api.patchCard(project.slug, id, patch), undefined, true)}>
                   <Save size={13} /> Save
                 </button>
-                <button type="button" style={btn(false, busy)} disabled={busy} onClick={() => setDraft(cardDraftFrom(card))}><Undo2 size={13} /> Discard</button>
+                <button type="button" style={btn(false, busy)} disabled={busy} onClick={() => { setDraft(cardDraftFrom(card)); setTodo(todoDraftFrom(card)); }}><Undo2 size={13} /> Discard</button>
                 {card.column === 'in_progress' && <span style={{ fontSize: 11, color: 'var(--warn)' }}>The running round keeps what it started with; add a note to tell the agent.</span>}
               </div>
             )}
@@ -838,6 +993,12 @@ function HistoryRow({ ev }: { ev: CardEventInfo }) {
       return line(<b>Sent back</b>, ev.notes, 'var(--warn)');
     case 'done':
       return line(<b>Done</b>, undefined, 'var(--ok)');
+    case 'checked':
+      return line(`${ev.done ? 'Ticked' : 'Unticked'} item ${ev.item}`, ev.note);
+    case 'handed_over':
+      return line(<b>Passed on to {ev.to === 'human' ? 'you' : ev.to}</b>, undefined, 'var(--accent)');
+    case 'due_notified':
+      return line(ev.kind === 'warning' ? 'Early warning sent' : 'Due reminder sent', undefined, 'var(--warn)');
     case 'archived':
       return line('Archived');
     case 'unarchived':

@@ -144,11 +144,31 @@ export interface ProjectInfo {
   cardDefaults?: CardDefaultsInfo;
   /** `HC` in card ids like HC-12; set with the first card. */
   cardPrefix?: string;
+  /** All live cards of this project appear in the cross-project overview. */
+  showInOverview?: boolean;
 }
 
 /** Board columns, fixed internal keys (src/projects/cards/types.ts). */
 export type CardColumn = 'ideas' | 'ready' | 'in_progress' | 'review' | 'done';
 export type CardExecutionInfo = Omit<CardDefaultsInfo, 'instructions'>;
+
+/** Who a card or a checklist item belongs to: the person ("You"), or an agent. */
+export type CardAssignee = { person: true } | { agent: string };
+
+/** One item of a card's checklist; the card is passed along the open items. */
+export interface ChecklistItemInfo {
+  id: string;
+  text: string;
+  /** Absent: the card's owner. */
+  assignee?: CardAssignee;
+  done?: { at: string; by: string; note?: string };
+}
+
+/** `2026-12-20` or `2026-12-20T14:00` (server local time); `warn.before` a lead time like `1d`. */
+export interface CardDueInfo {
+  at: string;
+  warn?: { before: string };
+}
 
 /** A card as GET /projects/:slug/cards hands it out. */
 export interface CardInfo {
@@ -175,12 +195,37 @@ export interface CardInfo {
   requestedFrom?: { agent: string; session: string };
   /** What the server says about it now (derived, not stored). */
   state: CardStateInfo | null;
+  /** Only `{ person: true }`: an agent card names its agent in `execution.agent`. */
+  owner?: CardAssignee;
+  checklist?: ChecklistItemInfo[];
+  tags?: string[];
+  due?: CardDueInfo;
+  starred?: boolean;
+  /** Who holds it now (the relay): the person, an agent, or null when none is named. */
+  holder?: CardAssignee | null;
+}
+
+/** A card of the cross-project overview (GET /cards): as on the board, plus its project. */
+export interface OverviewCardInfo extends CardInfo {
+  project: { slug: string; name: string; color?: string };
+}
+
+/** GET /cards: scope and filters (all optional). */
+export interface OverviewQuery {
+  scope?: 'default' | 'all';
+  /** `person`, or an agent's name. */
+  holder?: string;
+  project?: string;
+  tag?: string;
+  column?: CardColumn;
+  due?: 'overdue' | 'today' | 'week';
 }
 
 /** A card's state: Ready — queued, waiting for its model, error;
  *  In progress — running, needs you, idle (maybe waiting for tmux or a
  *  builder), stuck, error. */
 export type CardStateInfo =
+  | { kind: 'yours' }
   | { kind: 'queued'; behind: string }
   | { kind: 'waiting_quota'; model: string; until: string }
   | { kind: 'running'; since?: string }
@@ -250,6 +295,9 @@ export type CardEventInfo = { ts: string; by: string; round: number } & (
   | { type: 'submitted'; summary: string; evidence?: string; doneWhenMet?: string }
   | { type: 'sent_back'; notes: string }
   | { type: 'done' }
+  | { type: 'checked'; item: string; done: boolean; note?: string }
+  | { type: 'handed_over'; from: string; to: string }
+  | { type: 'due_notified'; kind: 'warning' | 'due'; for: string }
   | { type: 'archived' }
   | { type: 'unarchived' }
 );
@@ -261,11 +309,18 @@ export interface CardEditBody {
   execution?: CardExecutionInfo | null;
   instructions?: string | null;
   doneWhen?: string | null;
+  owner?: CardAssignee | null;
+  /** The whole list; an item without id is new. */
+  checklist?: Array<{ id?: string; text: string; assignee?: CardAssignee | null }> | null;
+  tags?: string[] | null;
+  due?: { at: string; warn?: { before: string } | null } | null;
+  starred?: boolean;
 }
 
 /** One change for PATCH /projects/:slug (the same ops as project_update). */
 export type ProjectOp =
   | { op: 'set_field'; field: 'name' | 'description' | 'color' | 'expires' | 'workdir'; value: string | null }
+  | { op: 'set_field'; field: 'showInOverview'; value: boolean }
   | { op: 'set_entity'; entity: string }
   | { op: 'add_path'; ref: string; label?: string }
   | { op: 'remove_path'; ref: string }
@@ -1604,6 +1659,16 @@ export const api = {
   noteCard: (slug: string, id: string, text: string) => cardJson<{ card: CardInfo }>('POST', cardsPath(slug, id, 'note'), { text }).then((r) => r.card),
   archiveCard: (slug: string, id: string, archived: boolean) =>
     cardJson<{ card: CardInfo }>('POST', cardsPath(slug, id, archived ? 'archive' : 'unarchive')).then((r) => r.card),
+  /** Tick or untick a checklist item (the person: any item). */
+  checkCardItem: (slug: string, id: string, item: string, done: boolean) =>
+    cardJson<{ card: CardInfo }>('POST', cardsPath(slug, id, 'check'), { item, done }).then((r) => r.card),
+  /** The cross-project overview: what concerns the person (scope default) or every live card. */
+  overviewCards: (q: OverviewQuery = {}) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) if (v) params.set(k, String(v));
+    const qs = params.toString();
+    return cardJson<{ scope: 'default' | 'all'; total: number; cards: OverviewCardInfo[] }>('GET', `/cards${qs ? `?${qs}` : ''}`);
+  },
 
   /** Apply changes to a project, all or nothing. */
   patchProject: (slug: string, ops: ProjectOp[]) =>

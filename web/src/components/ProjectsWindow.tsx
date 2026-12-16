@@ -6,12 +6,15 @@
 // sessions it is pinned to. Nothing is written while typing: Save turns
 // the draft into the same ops the agents' project_update tool uses
 // (PATCH /projects/:slug), and the server checks them all or writes
-// nothing. Thin-client rule, as in the Team window.
+// nothing. Thin-client rule, as in the Team window. Above the projects,
+// "Overview" shows the cards of every board that concern the person
+// (ProjectsOverview.tsx).
 
 import { OPEN_CARD_EVENT, takeOpenCardRequest, type OpenCardRequest } from '../lib/open-card';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Archive, ArchiveRestore, ArrowDown, ArrowUp, Check, FolderPlus, MessageSquare, Plus, RefreshCw, Save, Trash2, Undo2 } from 'lucide-react';
+import { AlertTriangle, Archive, ArchiveRestore, ArrowDown, ArrowUp, Check, FolderPlus, LayoutDashboard, MessageSquare, Plus, RefreshCw, Save, Trash2, Undo2 } from 'lucide-react';
 import { ProjectBoard } from './ProjectBoard';
+import { ProjectsOverview } from './ProjectsOverview';
 import { btn, ExecutionFields, Field, iconBtn, input, instructionsBox, label, mono, section } from './projects-ui';
 import {
   api,
@@ -46,7 +49,12 @@ export interface ProjectDraft {
   paths: PathRow[];
   cardDefaults: CardDefaultsInfo;
   cardPrefix: string;
+  /** All live cards of the project appear in the cross-project overview. */
+  showInOverview: boolean;
 }
+
+/** The fixed "Overview" entry of the list; no project slug looks like it. */
+export const OVERVIEW_ENTRY = ':overview';
 
 let rowSeq = 0;
 export const newRowKey = (): string => `row-${++rowSeq}`;
@@ -63,6 +71,7 @@ export function draftFrom(p: ProjectInfo): ProjectDraft {
     paths: p.paths.map((x) => ({ key: newRowKey(), origRef: x.ref, ref: x.ref, label: x.label ?? '' })),
     cardDefaults: { ...(p.cardDefaults ?? {}) },
     cardPrefix: p.cardPrefix ?? '',
+    showInOverview: Boolean(p.showInOverview),
   };
 }
 
@@ -125,6 +134,7 @@ export function projectDiffOps(server: ProjectInfo, draft: ProjectDraft): Projec
   if (!sameJson(d, server.cardDefaults ? normDefaults(server.cardDefaults) : null)) ops.push({ op: 'set_card_defaults', defaults: d });
   const prefix = draft.cardPrefix.trim().toUpperCase();
   if (prefix !== '' && prefix !== (server.cardPrefix ?? '')) ops.push({ op: 'set_card_prefix', prefix });
+  if (draft.showInOverview !== Boolean(server.showInOverview)) ops.push({ op: 'set_field', field: 'showInOverview', value: draft.showInOverview });
   return ops;
 }
 
@@ -164,7 +174,7 @@ export function ProjectsWindow({
   const [models, setModels] = useState<ModelOption[]>([]);
   const [tools, setTools] = useState<string[]>([]);
   const [sessions, setSessions] = useState<GlobalSessionRow[]>([]);
-  const [selected, setSelected] = useState<string | null>(null); // a slug, or 'new'
+  const [selected, setSelected] = useState<string | null>(null); // a slug, 'new' or OVERVIEW_ENTRY
   const [draft, setDraft] = useState<ProjectDraft | null>(null);
   const [search, setSearch] = useState('');
   const [entityFilter, setEntityFilter] = useState('');
@@ -258,7 +268,7 @@ export function ProjectsWindow({
     setTab('overview');
     setNewSlug('');
     setSlugEdited(false);
-    setDraft({ name: '', entity: entityFilter || entities[0]?.slug || '', description: '', color: '', workdir: '', expires: '', tags: [], paths: [], cardDefaults: {}, cardPrefix: '' });
+    setDraft({ name: '', entity: entityFilter || entities[0]?.slug || '', description: '', color: '', workdir: '', expires: '', tags: [], paths: [], cardDefaults: {}, cardPrefix: '', showInOverview: false });
   };
 
   const upd = (patch: Partial<ProjectDraft>) => setDraft((d) => (d ? { ...d, ...patch } : d));
@@ -296,9 +306,11 @@ export function ProjectsWindow({
           ...(paths.length ? { paths } : {}),
           ...(d ? { cardDefaults: d } : {}),
         });
-        replaceProject(p);
-        setSelected(p.slug);
-        setDraft(draftFrom(p));
+        // Creating takes no overview flag: set it right after.
+        const made = draft.showInOverview ? await api.patchProject(p.slug, [{ op: 'set_field', field: 'showInOverview', value: true }]) : p;
+        replaceProject(made);
+        setSelected(made.slug);
+        setDraft(draftFrom(made));
         setNotice('created');
       } else if (current) {
         const p = await api.patchProject(current.slug, ops);
@@ -373,6 +385,20 @@ export function ProjectsWindow({
             </button>
           </div>
           <div style={{ overflowY: 'auto', flex: 1, padding: 6 }}>
+            <div
+              data-testid="projects-item-overview"
+              onClick={() => select(OVERVIEW_ENTRY)}
+              style={{
+                padding: '6px 8px', borderRadius: 8, marginBottom: 6, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8,
+                background: selected === OVERVIEW_ENTRY ? 'var(--bg-3)' : 'transparent', borderLeft: '3px solid var(--accent)',
+              }}
+            >
+              <LayoutDashboard size={14} color="var(--accent)" />
+              <div>
+                <div style={{ fontWeight: 600, color: 'var(--text-0)', fontSize: 13 }}>Overview</div>
+                <div style={{ fontSize: 11, color: 'var(--text-2)' }}>Cards across all projects</div>
+              </div>
+            </div>
             {visible.length === 0 && <div style={{ padding: 10, color: 'var(--text-3)', fontSize: 12 }}>No projects match.</div>}
             {visible.map((p) => (
               <div
@@ -396,7 +422,16 @@ export function ProjectsWindow({
 
         {/* Detail */}
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-          {!draft && <div style={{ padding: 16, color: 'var(--text-2)' }}>Select a project on the left, or create a new one.</div>}
+          {selected === OVERVIEW_ENTRY && (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: '1px solid var(--bg-3)' }}>
+                <span style={{ fontWeight: 700, color: 'var(--text-0)' }}>Overview</span>
+                <span style={{ fontSize: 11, color: 'var(--text-3)' }}>the cards of every board that concern you</span>
+              </div>
+              <ProjectsOverview projects={projects} agents={agents} models={models} tools={tools} onOpenChat={onOpenChat} onOpenTmux={onOpenTmux} />
+            </>
+          )}
+          {!draft && selected !== OVERVIEW_ENTRY && <div style={{ padding: 16, color: 'var(--text-2)' }}>Select a project on the left, or create a new one.</div>}
           {draft && (
             <>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: '1px solid var(--bg-3)' }}>
@@ -424,7 +459,7 @@ export function ProjectsWindow({
                   </button>
                 )}
                 <button type="button" style={btn(false, !dirty || busy)} disabled={!dirty || busy}
-                  onClick={() => { setError(null); if (current) setDraft(draftFrom(current)); else setDraft({ ...draft, name: '', description: '', workdir: '', tags: [], paths: [], cardDefaults: {}, cardPrefix: '' }); }} title="Discard unsaved changes">
+                  onClick={() => { setError(null); if (current) setDraft(draftFrom(current)); else setDraft({ ...draft, name: '', description: '', workdir: '', tags: [], paths: [], cardDefaults: {}, cardPrefix: '', showInOverview: false }); }} title="Discard unsaved changes">
                   <Undo2 size={13} /> Discard
                 </button>
                 <button type="button" data-testid="projects-save" style={btn(true, !dirty || busy)} disabled={!dirty || busy} onClick={() => void save()}>
@@ -487,6 +522,10 @@ export function ProjectsWindow({
                 <Field title="Tags" hint="Comma-separated.">
                   <input style={input} value={draft.tags.join(', ')} onChange={(e) => upd({ tags: e.target.value.split(',').map((t) => t.trimStart()) })} />
                 </Field>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-1)', cursor: 'pointer', marginBottom: 12 }}>
+                  <input type="checkbox" data-testid="projects-show-in-overview" checked={draft.showInOverview} onChange={(e) => upd({ showInOverview: e.target.checked })} />
+                  Show this project's cards in the overview
+                </label>
 
                 {/* Pointers */}
                 <div style={section}>

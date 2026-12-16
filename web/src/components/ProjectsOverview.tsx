@@ -1,0 +1,183 @@
+// The cross-project overview (Projects window, "Overview" above the
+// projects): the board's columns across every project, from GET /cards.
+// By default what concerns the person — cards they hold, cards in Review,
+// cards that need them, starred cards, every card of a project shown in
+// the overview; "Everything" is every live card. Ideas and Done are
+// hidden until asked for. Filters for holder, project, tag and due date
+// work on what the server sent. A card opens the board's card panel;
+// cards move through it (no dragging here: a column mixes projects, the
+// board's drop order is per project). Refreshes on every card change.
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, RefreshCw, X } from 'lucide-react';
+import { api, type AgentInfo, type ModelOption, type OverviewCardInfo, type ProjectInfo } from '../lib/api';
+import { inkVars } from '../lib/colors';
+import { useActivity } from './ActivityProvider';
+import { CardFront, CardPanel, COLUMNS } from './ProjectBoard';
+import { filterOverview, NO_OVERVIEW_FILTERS, overviewColumnCards, overviewColumns, overviewOptions, type OverviewFilters } from './card-todo';
+import { btn, iconBtn, input, mono } from './projects-ui';
+
+/** The chip naming a card's project, in the project's colour. */
+export function ProjectTag({ project }: { project: { name: string; color?: string } }) {
+  const color = project.color || 'var(--text-2)';
+  const hex = color.startsWith('#');
+  return (
+    <div style={{ marginBottom: 3 }}>
+      <span data-testid="overview-project-chip" className={hex ? 'agent-ink' : undefined}
+        style={{
+          ...mono, fontSize: 10, padding: '0 6px', borderRadius: 4, display: 'inline-block', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+          background: hex ? `${color}22` : 'var(--bg-3)', border: `1px solid ${hex ? `${color}66` : 'var(--bg-3)'}`, ...(hex ? inkVars(color) : { color }),
+        }}>
+        {project.name}
+      </span>
+    </div>
+  );
+}
+
+const select: React.CSSProperties = { ...input, width: 'auto', padding: '3px 6px', fontSize: 12 };
+
+export function ProjectsOverview({
+  projects,
+  agents,
+  models,
+  tools,
+  onOpenChat,
+  onOpenTmux,
+}: {
+  projects: ProjectInfo[];
+  agents: AgentInfo[];
+  models: ModelOption[];
+  tools: string[];
+  onOpenChat?: (agent: string, sessionId: string) => void;
+  onOpenTmux?: (name: string) => void;
+}) {
+  const activity = useActivity();
+  const [scope, setScope] = useState<'default' | 'all'>('default');
+  const [cards, setCards] = useState<OverviewCardInfo[] | null>(null);
+  const [filters, setFilters] = useState<OverviewFilters>(NO_OVERVIEW_FILTERS);
+  const [show, setShow] = useState({ ideas: false, done: false });
+  const [open, setOpen] = useState<{ project: string; id: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const r = await api.overviewCards({ scope });
+      setCards(r.cards);
+    } catch (e) {
+      setError((e as Error).message);
+      setCards((c) => c ?? []);
+    }
+  }, [scope]);
+  useEffect(() => void load(), [load]);
+  // Live: a change of any card, on any board.
+  const change = activity?.cardChange;
+  useEffect(() => {
+    if (change) void load();
+  }, [change?.seq]);
+  const streaming = activity?.streamingSessions;
+  const isRunning = (c: OverviewCardInfo) => (streaming ? Boolean(c.run && streaming.has(`${c.run.agent}::${c.run.session}`)) : c.running);
+
+  const options = useMemo(() => overviewOptions(cards ?? []), [cards]);
+  const visible = useMemo(() => filterOverview(cards ?? [], filters), [cards, filters]);
+  const columns = overviewColumns(COLUMNS, show);
+  const projectOf = (slug: string) => projects.find((p) => p.slug === slug);
+  const openProject = open ? projectOf(open.project) : undefined;
+  const set = (p: Partial<OverviewFilters>) => setFilters((f) => ({ ...f, ...p }));
+  const filtered = filters.holder || filters.project || filters.tag || filters.due;
+
+  if (!cards) return <div style={{ padding: 16, color: 'var(--text-2)' }}>Loading the overview…</div>;
+
+  return (
+    <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} data-testid="overview">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 12px', borderBottom: '1px solid var(--bg-3)', fontSize: 12, flexWrap: 'wrap' }}>
+        <select data-testid="overview-scope" style={select} value={scope} onChange={(e) => setScope(e.target.value as 'default' | 'all')}
+          title="Default: what concerns you — cards you hold, in Review, needing you, starred, and projects shown in the overview">
+          <option value="default">Default</option>
+          <option value="all">Everything</option>
+        </select>
+        <select data-testid="overview-holder" style={select} value={filters.holder} onChange={(e) => set({ holder: e.target.value })}>
+          <option value="">Any holder</option>
+          <option value="person">You</option>
+          {options.agents.map((a) => <option key={a} value={a}>{a}</option>)}
+        </select>
+        <select data-testid="overview-project" style={select} value={filters.project} onChange={(e) => set({ project: e.target.value })}>
+          <option value="">All projects</option>
+          {options.projects.map((p) => <option key={p.slug} value={p.slug}>{p.name}</option>)}
+        </select>
+        <select data-testid="overview-tag" style={select} value={filters.tag} onChange={(e) => set({ tag: e.target.value })}>
+          <option value="">Any tag</option>
+          {options.tags.map((t) => <option key={t} value={t}>#{t}</option>)}
+        </select>
+        <select data-testid="overview-due" style={select} value={filters.due} onChange={(e) => set({ due: e.target.value as OverviewFilters['due'] })}>
+          <option value="">Any due date</option>
+          <option value="overdue">Overdue</option>
+          <option value="today">Today</option>
+          <option value="week">This week</option>
+        </select>
+        {filtered && <button type="button" style={btn()} onClick={() => setFilters(NO_OVERVIEW_FILTERS)}>Clear filters</button>}
+        <span style={{ flex: 1 }} />
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--text-2)', cursor: 'pointer' }}>
+          <input type="checkbox" data-testid="overview-show-ideas" checked={show.ideas} onChange={(e) => setShow({ ...show, ideas: e.target.checked })} /> Ideas
+        </label>
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--text-2)', cursor: 'pointer' }}>
+          <input type="checkbox" data-testid="overview-show-done" checked={show.done} onChange={(e) => setShow({ ...show, done: e.target.checked })} /> Done
+        </label>
+        <button type="button" style={iconBtn} onClick={() => void load()} title="Reload"><RefreshCw size={13} /></button>
+      </div>
+      {error && (
+        <div data-testid="overview-error" style={{ padding: '6px 12px', fontSize: 12, color: 'var(--danger)', borderBottom: '1px solid var(--bg-3)', display: 'flex', gap: 6, alignItems: 'center' }}>
+          <AlertTriangle size={12} /> <span style={{ flex: 1 }}>{error}</span>
+          <button type="button" style={iconBtn} onClick={() => setError(null)} aria-label="dismiss"><X size={12} /></button>
+        </div>
+      )}
+      <div style={{ display: 'flex', gap: 8, padding: 8, flex: 1, minHeight: 0, overflowX: 'auto' }}>
+        {columns.map((col) => {
+          const list = overviewColumnCards(visible, col.key);
+          return (
+            <div key={col.key} data-testid={`overview-col-${col.key}`}
+              style={{ flex: '1 0 190px', minWidth: 190, display: 'flex', flexDirection: 'column', minHeight: 0, borderRadius: 8, background: 'var(--bg-1)', border: '1px solid var(--bg-3)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 8px', borderBottom: '1px solid var(--bg-3)' }}>
+                <span style={{ fontWeight: 600, fontSize: 12, color: 'var(--text-1)' }}>{col.title}</span>
+                <span style={{ ...mono, fontSize: 11, color: 'var(--text-3)' }}>{list.length}</span>
+              </div>
+              <div style={{ overflowY: 'auto', flex: 1, padding: 6, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {list.map((c) => {
+                  const p = projectOf(c.project.slug);
+                  if (!p) return null;
+                  return (
+                    <CardFront key={`${c.project.slug}/${c.id}`} card={c} project={p} running={isRunning(c)}
+                      selected={open?.project === c.project.slug && open.id === c.id}
+                      onOpen={() => setOpen({ project: c.project.slug, id: c.id })}
+                      chip={<ProjectTag project={c.project} />} />
+                  );
+                })}
+                {list.length === 0 && <div style={{ fontSize: 11, color: 'var(--text-3)', padding: 4 }}>—</div>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {cards.length === 0 && (
+        <div style={{ position: 'absolute', top: 48, left: 0, right: 0, textAlign: 'center', fontSize: 12, color: 'var(--text-3)', pointerEvents: 'none' }}>
+          {scope === 'default' ? 'Nothing waits for you.' : 'No cards on any board.'}
+        </div>
+      )}
+      {open && openProject && (
+        <CardPanel
+          key={`${open.project}/${open.id}`}
+          id={open.id}
+          project={openProject}
+          agents={agents}
+          models={models}
+          tools={tools}
+          running={(() => { const c = cards.find((x) => x.project.slug === open.project && x.id === open.id); return c ? isRunning(c) : false; })()}
+          changeSeq={change?.project === open.project && change.id === open.id ? change.seq : 0}
+          onClose={() => setOpen(null)}
+          onChanged={() => void load()}
+          onOpenChat={onOpenChat}
+          onOpenTmux={onOpenTmux}
+        />
+      )}
+    </div>
+  );
+}
