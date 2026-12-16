@@ -203,7 +203,7 @@ const finish = async (id: string) => {
   const p = await req('POST', '/projects/plain/cards', { title: 'Mine', owner: { person: true }, column: 'ready' });
   assert.equal(p.status, 201, JSON.stringify(p.json));
   assert.deepEqual(p.json.card.state, { kind: 'yours' });
-  assert.equal((await req('POST', '/projects/plain/cards', { title: 'Nobody', column: 'ready' })).status, 400, 'without the person, Ready still needs an agent');
+  assert.equal((await req('POST', '/projects/plain/cards', { title: 'Nobody', column: 'ready', owner: null })).status, 400, 'without the person, Ready still needs an agent');
   assert.deepEqual(await runScheduler(), []);
   assert.equal((await get(c.id)).card.column, 'ready');
   const s = await req('POST', `${T}/${c.id}/start`, { by: { agent: 'td-ada', session: 'chat-1' } });

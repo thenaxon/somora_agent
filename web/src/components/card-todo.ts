@@ -4,7 +4,7 @@
 // cross-project overview (filters, columns, what it remembers in the
 // browser). The person is always "You". Tested in projects-render.test.mts.
 
-import type { CardAssignee, CardColumn, CardDueInfo, CardInfo, ChecklistItemInfo, OverviewCardInfo } from '../lib/api';
+import type { CardAssignee, CardColumn, CardDueInfo, CardInfo, ChecklistItemInfo, OverviewCardInfo, ProjectInfo } from '../lib/api';
 
 /** The time of day a due date without one counts at when the server
  *  sends no `dueAt` (an older server). The server's own time is the
@@ -273,15 +273,17 @@ export function overviewColumnCards(cards: OverviewCardInfo[], column: CardColum
     .sort((a, b) => dueMs(a) - dueMs(b) || Number(Boolean(b.starred)) - Number(Boolean(a.starred)) || a.project.name.localeCompare(b.project.name) || a.order - b.order);
 }
 
-/** What the overview remembers in this browser: the scope, the filters
- *  and which of Ideas and Done it shows. */
+/** What the overview remembers in this browser: the scope, the filters,
+ *  which of Ideas and Done it shows, and the project its last new card
+ *  went to ('' before the first). */
 export interface OverviewPrefs {
   scope: 'default' | 'all';
   filters: OverviewFilters;
   show: { ideas: boolean; done: boolean };
+  newCardProject: string;
 }
 /** A first visit: what concerns the person, no filters, Ideas and Done hidden. */
-export const DEFAULT_OVERVIEW_PREFS: OverviewPrefs = { scope: 'default', filters: NO_OVERVIEW_FILTERS, show: { ideas: false, done: false } };
+export const DEFAULT_OVERVIEW_PREFS: OverviewPrefs = { scope: 'default', filters: NO_OVERVIEW_FILTERS, show: { ideas: false, done: false }, newCardProject: '' };
 const OVERVIEW_PREFS_KEY = 'somora.web.cards.overview';
 
 /** The stored choice, field by field: anything missing or malformed
@@ -303,7 +305,23 @@ export function parseOverviewPrefs(raw: string | null): OverviewPrefs {
     scope: v.scope === 'all' ? 'all' : 'default',
     filters: { holder: str(f.holder), project: str(f.project), tag: str(f.tag), due: due === 'overdue' || due === 'today' || due === 'week' ? due : '' },
     show: { ideas: show.ideas === true, done: show.done === true },
+    newCardProject: str(v.newCardProject),
   };
+}
+
+/** The projects a new card from All cards can go to: those not archived,
+ *  by name (as the project list shows them). */
+export function newCardProjects<P extends Pick<ProjectInfo, 'slug' | 'name' | 'archived'>>(projects: ReadonlyArray<P>): P[] {
+  return projects.filter((p) => !p.archived).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The project the New card form starts with: the one used last here
+ *  while it is still there, else the first shown in All cards, else the
+ *  first in the list; '' without any. */
+export function defaultNewCardProject(projects: ReadonlyArray<Pick<ProjectInfo, 'slug' | 'name' | 'archived' | 'showInOverview'>>, remembered: string): string {
+  const list = newCardProjects(projects);
+  if (remembered && list.some((p) => p.slug === remembered)) return remembered;
+  return (list.find((p) => p.showInOverview) ?? list[0])?.slug ?? '';
 }
 
 export function readOverviewPrefs(): OverviewPrefs {

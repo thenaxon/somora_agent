@@ -104,11 +104,12 @@ export const BUILDER_TOOL_ALLOW: readonly string[] = [
   'project_create',
   'project_focus',
   // A builder can be a card's own agent (mode Self): it reads the card,
-  // plans, reports and hands it in.
+  // plans, reports, updates it and hands it in.
   'card_get',
   'card_plan',
   'card_note',
   'card_check',
+  'card_update',
   'card_submit',
   'memory_search',
   'memory_get',

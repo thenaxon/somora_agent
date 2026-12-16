@@ -10,15 +10,18 @@
 // (card-drag.ts): a dropped card goes to the end of that column in its
 // own project; within a column nothing moves (a column mixes projects,
 // the order is per project). Refreshes on every card change.
+// "New card" creates a card in Ready of a chosen project (the one used
+// last here, remembered with the other settings); the server makes it
+// the person's when that project has no default agent.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, Plus, RefreshCw, X } from 'lucide-react';
 import { api, type AgentInfo, type CardColumn, type ModelOption, type OverviewCardInfo, type ProjectInfo } from '../lib/api';
 import { inkVars } from '../lib/colors';
 import { useActivity } from './ActivityProvider';
 import { CardFront, CardPanel, COLUMNS } from './ProjectBoard';
 import { useCardDrag } from './card-drag';
-import { dropRefusal, filterOverview, NO_OVERVIEW_FILTERS, overviewColumnCards, overviewColumns, overviewDropTarget, overviewOptions, readOverviewPrefs, writeOverviewPrefs, type OverviewFilters } from './card-todo';
+import { defaultNewCardProject, dropRefusal, filterOverview, newCardProjects, NO_OVERVIEW_FILTERS, overviewColumnCards, overviewColumns, overviewDropTarget, overviewOptions, readOverviewPrefs, writeOverviewPrefs, type OverviewFilters } from './card-todo';
 import { btn, iconBtn, input, mono } from './projects-ui';
 
 /** The chip naming a card's project, in the project's colour. */
@@ -61,7 +64,12 @@ export function ProjectsOverview({
   const [cards, setCards] = useState<OverviewCardInfo[] | null>(null);
   const [filters, setFilters] = useState<OverviewFilters>(prefs.filters);
   const [show, setShow] = useState(prefs.show);
-  useEffect(() => writeOverviewPrefs({ scope, filters, show }), [scope, filters, show]);
+  const [newCardProject, setNewCardProject] = useState(prefs.newCardProject);
+  useEffect(() => writeOverviewPrefs({ scope, filters, show, newCardProject }), [scope, filters, show, newCardProject]);
+  // The New card form: open or not, its title and project.
+  const [adding, setAdding] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [newProject, setNewProject] = useState('');
   const [open, setOpen] = useState<{ project: string; id: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const drag = useCardDrag();
@@ -114,6 +122,30 @@ export function ProjectsOverview({
     }
   };
 
+  const targets = useMemo(() => newCardProjects(projects), [projects]);
+  const startNew = () => {
+    setNewTitle('');
+    setNewProject(defaultNewCardProject(projects, newCardProject));
+    setAdding(true);
+  };
+  /** A new card in Ready of the chosen project; it is the person's when
+   *  that project has no default agent (the server decides). */
+  const create = async () => {
+    const title = newTitle.trim();
+    if (!title || !newProject) return;
+    setError(null);
+    try {
+      const card = await api.createCard(newProject, { title, column: 'ready' });
+      setNewCardProject(newProject);
+      setAdding(false);
+      setNewTitle('');
+      await load();
+      setOpen({ project: newProject, id: card.id });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
   if (!cards) return <div style={{ padding: 16, color: 'var(--text-2)' }}>Loading all cards…</div>;
 
   return (
@@ -144,6 +176,10 @@ export function ProjectsOverview({
           <option value="week">This week</option>
         </select>
         {filtered && <button type="button" style={btn()} onClick={() => setFilters(NO_OVERVIEW_FILTERS)}>Clear filters</button>}
+        <button type="button" data-testid="overview-new" style={btn(false, targets.length === 0)} disabled={targets.length === 0}
+          title={targets.length === 0 ? 'Create a project first' : 'A new card in Ready of a project'} onClick={startNew}>
+          <Plus size={13} /> New card
+        </button>
         <span style={{ flex: 1 }} />
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--text-2)', cursor: 'pointer' }}>
           <input type="checkbox" data-testid="overview-show-ideas" checked={show.ideas} onChange={(e) => setShow({ ...show, ideas: e.target.checked })} /> Ideas
@@ -153,6 +189,19 @@ export function ProjectsOverview({
         </label>
         <button type="button" style={iconBtn} onClick={() => void load()} title="Reload"><RefreshCw size={13} /></button>
       </div>
+      {adding && (
+        <div data-testid="overview-new-form" style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderBottom: '1px solid var(--bg-3)', fontSize: 12 }}
+          onKeyDown={(e) => { if (e.key === 'Escape') setAdding(false); }}>
+          <input data-testid="overview-new-title" autoFocus style={{ ...input, flex: 1, padding: '3px 6px', fontSize: 12 }} placeholder="Title of the new card" value={newTitle}
+            onChange={(e) => setNewTitle(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') void create(); }} />
+          <select data-testid="overview-new-project" style={select} value={newProject} onChange={(e) => setNewProject(e.target.value)} title="The project the card goes to (in Ready)">
+            {targets.map((p) => <option key={p.slug} value={p.slug}>{p.name}</option>)}
+          </select>
+          <button type="button" data-testid="overview-new-create" style={btn(true, !newTitle.trim() || !newProject)} disabled={!newTitle.trim() || !newProject} onClick={() => void create()}>Add to Ready</button>
+          <button type="button" style={btn()} onClick={() => setAdding(false)}>Cancel</button>
+        </div>
+      )}
       {error && (
         <div data-testid="overview-error" style={{ padding: '6px 12px', fontSize: 12, color: 'var(--danger)', borderBottom: '1px solid var(--bg-3)', display: 'flex', gap: 6, alignItems: 'center' }}>
           <AlertTriangle size={12} /> <span style={{ flex: 1 }}>{error}</span>

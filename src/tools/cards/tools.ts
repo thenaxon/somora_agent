@@ -5,9 +5,11 @@
 // card's turn and tell the clients.
 //
 // What an agent may do is decided there, not here: it creates cards in
-// Ideas only, starts a card (In progress), ticks its checklist items and
-// hands it in (Review, or back to Ready for the next holder when items
-// for someone else are open). Ready, Done and "send back" belong to the person.
+// Ideas only, changes a card's title, description, due date, tags and
+// checklist items (card_update), starts a card (In progress), ticks its
+// checklist items and hands it in (Review, or back to Ready for the next
+// holder when items for someone else are open). Ready, Done, "send back",
+// the owner and the execution belong to the person.
 
 import { z } from 'zod';
 import { classifyFetchError, loopbackFetch } from '../../server/loopback-fetch.ts';
@@ -20,7 +22,7 @@ function baseUrl(): string {
   return `${scheme}://${host}:${port}`;
 }
 
-async function call<T>(tool: string, method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+async function call<T>(tool: string, method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
     res = await loopbackFetch(`${baseUrl()}${path}`, {
@@ -296,6 +298,110 @@ export const cardCreate: ToolDefinition<z.infer<typeof CreateInput>> = {
   },
 };
 
+// ─── card_update ────────────────────────────────────────────────────
+
+const UpdateInput = z
+  .object({
+    card: z.string().min(1),
+    title: z.string().min(1).optional(),
+    description: z.string().optional(),
+    due: z
+      .object({ at: z.string().min(1), warn: z.object({ before: z.string().min(1) }).strict().nullable().optional() })
+      .strict()
+      .nullable()
+      .optional(),
+    tags: z.array(z.string().min(1)).nullable().optional(),
+    checklist: z
+      .array(z.object({ id: z.string().min(1).optional(), text: z.string().min(1), assignee: z.string().nullable().optional() }).passthrough())
+      .nullable()
+      .optional(),
+  })
+  // Anything else goes to the server, which refuses it by name (owner,
+  // column, execution …), so the agent learns what it cannot do.
+  .passthrough();
+
+export const cardUpdate: ToolDefinition<z.infer<typeof UpdateInput>> = {
+  name: 'card_update',
+  description:
+    'Change an existing card when the todo changed: a new due date, an item added, reworded, reassigned, reordered or removed, a better title or description, other tags. ' +
+    'Give only the fields to change. checklist replaces the whole list: every item to keep with its id (card_get shows them, e.g. c2), new items without an id, an item left out is removed; ' +
+    'what is ticked stays as it is (tick with card_check). due: null removes the due date; tags: null removes all tags. ' +
+    "Not for moving a card, its owner, its agent, model or mode, working instructions, done-when, the star or archiving: those are the person's. " +
+    "Refused on a card in Done or archived, and while another agent's round runs on it. The person is told when the card is theirs or they hold it.",
+  inputSchema: UpdateInput,
+  jsonSchema: {
+    type: 'object',
+    properties: {
+      card: { type: 'string', description: 'Card id, e.g. HC-12.' },
+      title: { type: 'string', description: 'New title.' },
+      description: { type: 'string', description: 'New description (Markdown); replaces the old one.' },
+      due: {
+        type: ['object', 'null'],
+        description: 'New due date: at = 2026-12-20 or 2026-12-20T14:00 (server local time); warn.before = an early warning that long before (30m, 3h, 1d, 2w). null removes it.',
+        properties: {
+          at: { type: 'string' },
+          warn: { type: ['object', 'null'], properties: { before: { type: 'string' } }, required: ['before'], additionalProperties: false },
+        },
+        required: ['at'],
+        additionalProperties: false,
+      },
+      tags: { type: ['array', 'null'], items: { type: 'string' }, description: 'The new tags (replace the old ones); null or [] removes them.' },
+      checklist: {
+        type: ['array', 'null'],
+        description: 'The whole checklist in its new order: kept items with their id, new ones without. assignee: "person", an agent name, or left out = the card\'s owner.',
+        items: {
+          type: 'object',
+          properties: { id: { type: 'string' }, text: { type: 'string' }, assignee: { type: ['string', 'null'] } },
+          required: ['text'],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ['card'],
+    additionalProperties: false,
+  },
+  toolset: 'cards',
+  available,
+  async handler(input, ctx) {
+    const { card, checklist, ...rest } = input;
+    const id = normId(card);
+    const project = await projectOf('card_update', id);
+    const body: Record<string, unknown> = {
+      ...rest,
+      ...(checklist !== undefined
+        ? {
+            checklist:
+              checklist === null
+                ? null
+                : checklist.map(({ id: itemId, text, assignee, ...extra }) => ({
+                    ...extra,
+                    ...(itemId ? { id: itemId.trim() } : {}),
+                    text,
+                    ...(assignee?.trim() ? { assignee: assigneeOf(assignee) } : {}),
+                  })),
+          }
+        : {}),
+      by: by(ctx),
+    };
+    const r = await call<{ card: { column: string; checklist?: Array<{ done?: unknown }>; holder?: Assignee | null; due?: unknown; tags?: string[] } }>(
+      'card_update',
+      'PATCH',
+      cardPath(project, id),
+      body,
+    );
+    return {
+      card: id,
+      project,
+      updated: true,
+      column: r.card.column,
+      ...(progressOf(r.card.checklist) ? { checklist: progressOf(r.card.checklist) } : {}),
+      ...(r.card.holder ? { holder: nameOf(r.card.holder) } : {}),
+      ...(r.card.due ? { due: r.card.due } : {}),
+      ...(r.card.tags?.length ? { tags: r.card.tags } : {}),
+    };
+  },
+};
+
 // ─── card_start ─────────────────────────────────────────────────────
 
 const StartInput = z.object({ card: z.string().min(1) });
@@ -463,5 +569,5 @@ export const cardSubmit: ToolDefinition<z.infer<typeof SubmitInput>> = {
 };
 
 export function cardTools(): ToolDefinition[] {
-  return [cardList, cardGet, cardCreate, cardStart, cardPlan, cardNote, cardCheck, cardSubmit] as ToolDefinition[];
+  return [cardList, cardGet, cardCreate, cardUpdate, cardStart, cardPlan, cardNote, cardCheck, cardSubmit] as ToolDefinition[];
 }

@@ -12,8 +12,8 @@ import { renderToString } from 'react-dom/server';
 import { ALL_CARDS_ENTRY, draftFrom, normDefaults, pointerKind, projectDiffOps, ProjectsWindow, slugFromName, newRowKey } from './ProjectsWindow';
 import type { CardEventInfo, CardInfo, OverviewCardInfo, ProjectInfo } from '../lib/api';
 import {
-  checklistBody, checklistProgress, DEFAULT_DUE_TIME, DEFAULT_OVERVIEW_PREFS, dropRefusal, dueBadge, dueDate, dueFromDraft, dueInstant, dueMatches, filterOverview, holderLabel, isMine, leadTimeLabel,
-  mayTakeIntoProgress, moveRow, NO_OVERVIEW_FILTERS, overviewColumnCards, overviewColumns, overviewDropTarget, overviewOptions, parseOverviewPrefs, parseTags, personAtWork,
+  checklistBody, checklistProgress, DEFAULT_DUE_TIME, DEFAULT_OVERVIEW_PREFS, defaultNewCardProject, dropRefusal, dueBadge, dueDate, dueFromDraft, dueInstant, dueMatches, filterOverview, holderLabel, isMine, leadTimeLabel,
+  mayTakeIntoProgress, moveRow, newCardProjects, NO_OVERVIEW_FILTERS, overviewColumnCards, overviewColumns, overviewDropTarget, overviewOptions, parseOverviewPrefs, parseTags, personAtWork,
   readOverviewPrefs, todoDraftFrom, todoPatch,
 } from './card-todo';
 import { ProjectsOverview } from './ProjectsOverview';
@@ -338,14 +338,28 @@ t('overview: filters, options, columns', () => {
 t('All cards: the overview remembers scope, filters and the Ideas/Done toggles', () => {
   assert(j(parseOverviewPrefs(null)) === j(DEFAULT_OVERVIEW_PREFS), 'a first visit: the default');
   assert(!DEFAULT_OVERVIEW_PREFS.show.ideas && !DEFAULT_OVERVIEW_PREFS.show.done && DEFAULT_OVERVIEW_PREFS.scope === 'default', 'Ideas and Done hidden');
-  const kept = { scope: 'all' as const, filters: { holder: 'person', project: 'kino', tag: 'tax', due: 'week' as const }, show: { ideas: true, done: false } };
+  const kept = { scope: 'all' as const, filters: { holder: 'person', project: 'kino', tag: 'tax', due: 'week' as const }, show: { ideas: true, done: false }, newCardProject: 'kino' };
   assert(j(parseOverviewPrefs(JSON.stringify(kept))) === j(kept), 'round trip');
   assert(j(parseOverviewPrefs('{oops')) === j(DEFAULT_OVERVIEW_PREFS), 'corrupt: the default');
   const odd = parseOverviewPrefs(JSON.stringify({ scope: 'x', filters: { holder: 3, due: 'soon' }, show: { ideas: 'yes', done: true } }));
-  assert(j(odd) === j({ scope: 'default', filters: NO_OVERVIEW_FILTERS, show: { ideas: false, done: true } }), j(odd));
+  assert(j(odd) === j({ scope: 'default', filters: NO_OVERVIEW_FILTERS, show: { ideas: false, done: true }, newCardProject: '' }), j(odd));
+  assert(parseOverviewPrefs(JSON.stringify({ newCardProject: 7 })).newCardProject === '', 'a project that is no text: none');
+  assert(parseOverviewPrefs(JSON.stringify({ scope: 'all' })).newCardProject === '', 'stored before New card existed: none');
   // Without a usable localStorage (here, or blocked): no throw.
   assert(['default', 'all'].includes(readOverviewPrefs().scope), 'reads without storage');
   assert(ALL_CARDS_ENTRY === ':all-cards', 'the list entry');
+});
+
+t('All cards: the project a new card goes to', () => {
+  const p = (slug: string, name: string, extra: Partial<ProjectInfo> = {}) => ({ slug, name, archived: false, ...extra });
+  const list = [p('zeta', 'Zeta'), p('alpha', 'Alpha'), p('old', 'Old', { archived: true }), p('mid', 'Mid', { showInOverview: true })];
+  assert(j(newCardProjects(list).map((x) => x.slug)) === j(['alpha', 'mid', 'zeta']), 'archived out, by name');
+  assert(defaultNewCardProject(list, '') === 'mid', 'a first visit: the first project shown in All cards');
+  assert(defaultNewCardProject(list.filter((x) => !x.showInOverview), '') === 'alpha', 'none shown in All cards: the first in the list');
+  assert(defaultNewCardProject(list, 'zeta') === 'zeta', 'the one used last');
+  assert(defaultNewCardProject(list, 'old') === 'mid', 'the one used last is archived: the default');
+  assert(defaultNewCardProject(list, 'gone') === 'mid', 'the one used last is gone: the default');
+  assert(defaultNewCardProject([], 'zeta') === '', 'no projects: none');
 });
 
 t('the person takes a card they hold into In progress', () => {

@@ -354,11 +354,12 @@ let session = '';
 
 // ── no agent anywhere: the start says what to pick ─────────────────
 {
-  // Ready means "start when free": not without an agent.
-  const r = await req('POST', '/projects/hydro-cell/cards', { title: 'Pump', column: 'ready' });
+  // Ready means "start when free": not without an agent. (Without
+  // `owner` the person's new card would be theirs: owner null says none.)
+  const r = await req('POST', '/projects/hydro-cell/cards', { title: 'Pump', column: 'ready', owner: null });
   assert.equal(r.status, 400);
   assert.match(r.json.error, /pick an agent before it goes to Ready/);
-  const c = await req('POST', '/projects/hydro-cell/cards', { title: 'Pump' });
+  const c = await req('POST', '/projects/hydro-cell/cards', { title: 'Pump', owner: null });
   assert.equal(c.json.card.id, 'HY-1');
   assert.equal((await req('POST', '/projects/hydro-cell/cards/HY-1/move', { column: 'ready' })).status, 400);
   const s = await req('POST', '/projects/hydro-cell/cards/HY-1/start', {});

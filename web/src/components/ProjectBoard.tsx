@@ -1021,6 +1021,8 @@ function HistoryRow({ ev }: { ev: CardEventInfo }) {
       return line(<b>Passed on to {ev.to === 'human' ? 'you' : ev.to}</b>, undefined, 'var(--accent)');
     case 'due_notified':
       return line(ev.kind === 'warning' ? 'Early warning sent' : 'Due reminder sent', undefined, 'var(--warn)');
+    case 'notified_new':
+      return line('Sent you a new-todo notice', undefined, 'var(--accent)');
     case 'archived':
       return line('Archived');
     case 'unarchived':

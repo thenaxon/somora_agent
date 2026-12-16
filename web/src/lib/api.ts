@@ -301,6 +301,7 @@ export type CardEventInfo = { ts: string; by: string; round: number } & (
   | { type: 'checked'; item: string; done: boolean; note?: string }
   | { type: 'handed_over'; from: string; to: string }
   | { type: 'due_notified'; kind: 'warning' | 'due'; for: string }
+  | { type: 'notified_new' }
   | { type: 'archived' }
   | { type: 'unarchived' }
 );

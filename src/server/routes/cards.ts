@@ -3,9 +3,10 @@
 // run in the engine's MCP child too, and only this process can start a
 // turn and tell the clients, so every card write comes through here.
 //
-// Human-only actions (move, send back, archive, edit) have routes the
-// card tools never call; the rules on what an agent may do live in the
-// service and key on `by` (an agent) versus no `by` (a person).
+// Human-only actions (move, send back, archive) have routes the card
+// tools never call; the rules on what an agent may do live in the
+// service and key on `by` (an agent) versus no `by` (a person). An edit
+// with `by` is card_update: the agent's fields only.
 
 import type { Context, Hono } from 'hono';
 import { randomUUID } from 'node:crypto';
@@ -18,12 +19,14 @@ import {
   checkItem,
   configureCardRuntime,
   createCard,
+  AGENT_EDIT_FIELDS,
   editCard,
   findCardProject,
   flushUsed,
   getCard,
   holderNow,
   moveCard,
+  PERSON_EDIT_FIELDS,
   sendBack,
   setArchived,
   setPlan,
@@ -105,8 +108,34 @@ const EditBody = z
     instructions: z.string().nullable().optional(),
     doneWhen: z.string().nullable().optional(),
     ...TodoInput,
+    by: ByAgent.optional(),
   })
   .strict();
+
+/** What an agent's edit (card_update) may not send: the person's fields,
+ *  and what other routes do (moves, archive, the project's settings). */
+const NOT_AN_EDIT = ['column', 'index', 'order', 'archived', 'showInOverview', 'run', 'round'];
+
+/** An agent's edit body: only its fields and `by`. The person's fields and
+ *  moves are refused (403), anything else is unknown (400) — by name. */
+function agentEditRefusal(raw: unknown): { error: string; status: 400 | 403 } | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const allowed = new Set<string>([...AGENT_EDIT_FIELDS, 'by']);
+  for (const key of Object.keys(raw)) {
+    if (allowed.has(key)) continue;
+    if ((PERSON_EDIT_FIELDS as readonly string[]).includes(key) || NOT_AN_EDIT.includes(key)) {
+      return { error: `an agent cannot change '${key}' of a card — moves, owner, execution, working instructions, done-when, the star and archiving are the person's; card_update changes ${AGENT_EDIT_FIELDS.join(', ')}`, status: 403 };
+    }
+    return { error: `unknown field '${key}' — card_update changes ${AGENT_EDIT_FIELDS.join(', ')}`, status: 400 };
+  }
+  const list = (raw as { checklist?: unknown }).checklist;
+  if (Array.isArray(list)) {
+    for (const [n, item] of list.entries()) {
+      if (item && typeof item === 'object' && 'done' in item) return { error: `checklist item ${n + 1}: 'done' cannot be set by an update — tick items with card_check`, status: 403 };
+    }
+  }
+  return null;
+}
 const MoveBody = z.object({ column: z.enum(CARD_COLUMNS), index: z.number().int().min(0).optional() });
 const SendBackBody = z.object({ notes: z.string() });
 const NoteBody = z.object({ text: z.string(), by: ByAgent.optional() });
@@ -430,11 +459,21 @@ export function registerCardRoutes(app: Hono, deps: { inbox?: Inbox; tick?: bool
     }),
   );
 
+  // The person's edit; with `by`, an agent's (card_update): its fields only.
   app.patch('/projects/:slug/cards/:id', (c) =>
     act(c, async (slug, id) => {
-      const b = await body(c, EditBody);
-      if (!b.ok) return b.res;
-      const card = await editCard(slug, id, b.data, config);
+      const raw: unknown = await c.req.json().catch(() => ({}));
+      if (raw && typeof raw === 'object' && 'by' in raw) {
+        const refused = agentEditRefusal(raw);
+        if (refused) return c.json({ error: refused.error }, refused.status);
+      }
+      const parsed = EditBody.safeParse(raw);
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        return c.json({ error: `${issue?.path.join('.') || 'body'}: ${issue?.message ?? 'invalid'}` }, 400);
+      }
+      const { by, ...patch } = parsed.data;
+      const card = await editCard(slug, id, patch, config, actor(by));
       return c.json({ card: await view(await projectOf(slug), card) });
     }),
   );

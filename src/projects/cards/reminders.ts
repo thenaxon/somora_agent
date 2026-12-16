@@ -134,9 +134,10 @@ export function forThePerson(card: Pick<Card, 'owner' | 'checklist'>): boolean {
   return (card.checklist ?? []).some((i) => !i.done && i.assignee !== undefined && 'person' in i.assignee);
 }
 
-/** The message to the notify agent about an agent's new todo for the person. */
-export function newPersonCardMessage(project: Pick<ProjectFrontmatter, 'name'>, card: Pick<Card, 'id' | 'title'>, by: string): string {
-  return `[card ${card.id}] New todo for the person in ${project.name}: "${card.title}". Created by ${by}.`;
+/** The message to the notify agent about an agent's new todo for the
+ *  person: a card it created, or one its update gave the person an item on. */
+export function newPersonCardMessage(project: Pick<ProjectFrontmatter, 'name'>, card: Pick<Card, 'id' | 'title'>, by: string, how: 'created' | 'updated' = 'created'): string {
+  return `[card ${card.id}] New todo for the person in ${project.name}: "${card.title}". ${how === 'created' ? 'Created' : 'Given to the person'} by ${by}.`;
 }
 
 /**

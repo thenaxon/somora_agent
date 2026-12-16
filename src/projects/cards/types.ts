@@ -195,6 +195,8 @@ export type CardState =
 export type CardEvent = { ts: string; by: string; round: number } & (
   | { type: 'created'; column: CardColumn }
   | { type: 'moved'; from: CardColumn; to: CardColumn }
+  /** The person changed the card, or an agent (card_update) its title,
+   *  description, due date, tags or checklist. */
   | { type: 'edited'; fields: string[] }
   | {
       type: 'started';
@@ -235,6 +237,9 @@ export type CardEvent = { ts: string; by: string; round: number } & (
   | { type: 'handed_over'; from: string; to: string }
   /** A reminder fired for this due time (`for`: the due date it was for). */
   | { type: 'due_notified'; kind: 'warning' | 'due'; for: string }
+  /** The person was told "New todo for you" about this card (an agent's
+   *  create or update made it concern them): once per card. */
+  | { type: 'notified_new' }
   | { type: 'archived' }
   | { type: 'unarchived' }
 );

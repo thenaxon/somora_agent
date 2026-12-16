@@ -2,6 +2,11 @@
 // board, §4). The rules the server enforces:
 //
 //   - An agent creates cards in Ideas only.
+//   - An agent edits a card (card_update) only in its title, description,
+//     due date, tags and checklist — never its column, owner, execution,
+//     instructions or star, never what is ticked — and not in Done, not
+//     archived, not while another agent's round runs on it. The person
+//     hears of it when the card is theirs or they hold it.
 //   - An agent moves a card only to In progress (by starting it) and to
 //     Review (by handing it in). Ready, Done and "send back" are the
 //     person's, through the routes the clients use.
@@ -100,8 +105,11 @@ export interface CardNotice {
 
 /** Inbox keys of a card's notices: one per kind of thing, per card. These
  *  go when the card moves on (`new`: an agent's new todo for the person,
- *  also when the person edits or ticks it). */
-export const NOTICE_KINDS = ['review', 'stuck', 'error', 'needs', 'yours', 'new'] as const;
+ *  `changed`: an agent changed the person's card — both also when the
+ *  person edits or ticks it). */
+export const NOTICE_KINDS = ['review', 'stuck', 'error', 'needs', 'yours', 'new', 'changed'] as const;
+/** What the person's own edit or tick resolves: they have seen the card. */
+const SEEN_KINDS: NoticeKind[] = ['new', 'changed'];
 /** Plus `due` (a due reminder): it stays until the card is Done or
  *  archived, or its due date changes. */
 export type NoticeKind = (typeof NOTICE_KINDS)[number] | 'due';
@@ -537,6 +545,18 @@ export interface CardCreateInput extends CardTodoInput {
   doneWhen?: string | null;
 }
 
+/**
+ * The owner of a card the person creates without naming one (no `owner`,
+ * no `execution.agent`): the person, when the project has no default
+ * agent — the card could not go to Ready otherwise, and it is their todo.
+ * With a default agent, none (the project's agent works it, as always).
+ * Agents' cards are never given one.
+ */
+export function defaultOwner(project: Pick<ProjectFrontmatter, 'cardDefaults'>, input: Pick<CardCreateInput, 'owner'>, execution: CardExecution | undefined, by: CardActor): Assignee | undefined {
+  if (!('human' in by) || input.owner !== undefined || execution?.agent || project.cardDefaults?.agent) return undefined;
+  return { person: true };
+}
+
 export async function createCard(slug: string, input: CardCreateInput, by: CardActor, config: Config): Promise<Card> {
   const title = cleanText(input.title);
   if (!title) throw new CardError('title is required', 400);
@@ -551,6 +571,7 @@ export async function createCard(slug: string, input: CardCreateInput, by: CardA
   return withCardsLock(slug, async () => {
     const project = await projectOrThrow(slug);
     if (project.archived) throw new CardError(`project '${slug}' is archived — restore it before adding cards`, 409);
+    const owner = settled.owner ?? defaultOwner(project, input, execution, by);
     const prefix = await ensurePrefix(project);
     const existing = await listCards(slug);
     const numbers = (await listCardIds(slug)).map((id) => Number(CARD_ID_RE.exec(id)?.[2] ?? 0));
@@ -571,7 +592,7 @@ export async function createCard(slug: string, input: CardCreateInput, by: CardA
       ...(doneWhen ? { doneWhen } : {}),
       archived: false,
       round: 0,
-      ...(settled.owner ? { owner: settled.owner } : {}),
+      ...(owner ? { owner } : {}),
       ...(todo.checklist ? { checklist: todo.checklist } : {}),
       ...(todo.tags ? { tags: todo.tags } : {}),
       ...(todo.due ? { due: todo.due } : {}),
@@ -584,7 +605,7 @@ export async function createCard(slug: string, input: CardCreateInput, by: CardA
     logger.info({ msg: 'cards.created', project: slug, id, column, by: actorName(by) });
     runtime.changed(slug, id);
     // An agent made a todo for the person: they hear of it (design §6.2).
-    if (isAgent(by) && forThePerson(card)) newTodoForPerson(slug, project, card, by.agent, config);
+    if (isAgent(by) && forThePerson(card)) await newTodoForPerson(slug, project, card, by.agent, 'created', config);
     return card;
   });
 }
@@ -593,20 +614,23 @@ export async function createCard(slug: string, input: CardCreateInput, by: CardA
  * An agent's card concerns the person (they own it, or a checklist item
  * is theirs): a notice "New todo for you", and a message to the notify
  * agent when `projects.cards.notify.on` names `new_person_card`. Once per
- * card: only a create raises it (agents cannot edit cards). The notice
- * goes when the person moves, edits, ticks or archives the card.
+ * card: `notified_new` in the history records it, and an update that
+ * gives the person an item later asks for it (`alreadyNotifiedNew`). The
+ * notice goes when the person moves, edits, ticks or archives the card.
+ * Under the cards lock.
  */
-function newTodoForPerson(slug: string, project: ProjectFrontmatter, card: Card, agent: string, config: Config): void {
+async function newTodoForPerson(slug: string, project: ProjectFrontmatter, card: Card, agent: string, how: 'created' | 'updated', config: Config): Promise<void> {
+  await record(slug, card, { ts: now(), by: agent, round: card.round, type: 'notified_new' });
   runtime.raiseNotice(noticeKey('new', slug, card.id), {
     level: 'info',
     title: `New todo for you: ${card.title}`,
-    text: `${card.id} in ${project.name}, created by ${agent}.`,
+    text: `${card.id} in ${project.name}, ${how === 'created' ? 'created' : 'given to you'} by ${agent}.`,
     url: cardUrl(slug, card.id),
   });
   void notifyTarget(config, 'new_person_card')
     .then((to) => {
       if (!to) return;
-      return runtime.dispatchWake({ ...to, text: newPersonCardMessage(project, card, agent), ref: `card-${card.id}-new` });
+      return runtime.dispatchWake({ ...to, text: newPersonCardMessage(project, card, agent, how), ref: `card-${card.id}-new` });
     })
     .catch((err: unknown) => logger.warn({ msg: 'cards.notify_failed', project: slug, id: card.id, err: (err as Error).message }));
 }
@@ -619,14 +643,93 @@ export interface CardEditInput extends CardTodoInput {
   doneWhen?: string | null;
 }
 
-/** The person edits the card. A running round keeps the specification
- *  it started with; the board shows "changed since start". */
-export async function editCard(slug: string, id: string, patch: CardEditInput, config: Config): Promise<Card> {
+/** What an agent may change with card_update: the todo's content, not who
+ *  works it, how, or where it stands. */
+export const AGENT_EDIT_FIELDS = ['title', 'description', 'due', 'tags', 'checklist'] as const;
+/** The person's alone: refused (403) when an agent sends them. */
+export const PERSON_EDIT_FIELDS = ['owner', 'execution', 'instructions', 'doneWhen', 'starred'] as const;
+
+/** An agent's edit names only the fields it may change. */
+function requireAgentFields(patch: CardEditInput): void {
+  for (const key of PERSON_EDIT_FIELDS) {
+    if (patch[key] !== undefined) {
+      throw new CardError(`an agent cannot change '${key}' of a card — owner, execution, working instructions, done-when and the star are the person's; card_update changes ${AGENT_EDIT_FIELDS.join(', ')}`, 403);
+    }
+  }
+  for (const [n, item] of (patch.checklist ?? []).entries()) {
+    if ('done' in (item as unknown as Record<string, unknown>)) throw new CardError(`checklist item ${n + 1}: 'done' cannot be set by an update — tick items with card_check`, 403);
+  }
+}
+
+/** An agent changes a card only while it may: not Done, not archived, not
+ *  while another agent's round runs on it. */
+function requireAgentMayEdit(card: Card, agent: string): void {
+  if (card.archived) throw new CardError(`card ${card.id} is archived — the person restores it before it changes`, 409);
+  if (card.column === 'done') throw new CardError(`card ${card.id} is done — a done card does not change`, 409);
+  if (card.column === 'in_progress' && card.run && card.run.agent !== agent) {
+    throw new CardError(`card ${card.id}: ${card.run.agent}'s round ${card.round} runs on it — only ${card.run.agent} can change it now; leave a note with card_note`, 409);
+  }
+}
+
+/** The person's actions that resolve the `changed` notice (and `new`). */
+const PERSON_SAW: ReadonlySet<CardEvent['type']> = new Set(['created', 'edited', 'checked', 'moved', 'done', 'sent_back', 'archived', 'unarchived']);
+
+/** Fields agents changed since the person last dealt with the card (moved,
+ *  edited, ticked, archived it …): what the `changed` notice lists. */
+export function agentChangesSince(history: CardEvent[]): { agents: string[]; fields: string[] } {
+  let from = 0;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const ev = history[i]!;
+    if (ev.by === 'human' && PERSON_SAW.has(ev.type)) {
+      from = i + 1;
+      break;
+    }
+  }
+  // In the order they were first changed.
+  const agents = new Set<string>();
+  const fields = new Set<string>();
+  for (const ev of history.slice(from)) {
+    if (ev.type !== 'edited' || ev.by === 'human' || ev.by === 'somora') continue;
+    agents.add(ev.by);
+    for (const f of ev.fields) fields.add(f);
+  }
+  return { agents: [...agents], fields: [...fields] };
+}
+
+/** Has the person been told "New todo for you" about this card? */
+export function alreadyNotifiedNew(history: CardEvent[]): boolean {
+  return history.some((ev) => ev.type === 'notified_new');
+}
+
+/** Ids of checklist items an update added for the person: new items whose
+ *  holder (their assignee, else the owner) is the person. */
+function personItemsAdded(project: ProjectFrontmatter, before: Card, after: Card): string[] {
+  const had = new Set((before.checklist ?? []).map((i) => i.id));
+  const owner = ownerOf(project, after);
+  return (after.checklist ?? []).filter((i) => !had.has(i.id) && !i.done && isPerson(i.assignee ?? owner)).map((i) => i.id);
+}
+
+/**
+ * Edit a card. The person (`by` absent or human) any field; an agent
+ * (card_update) only title, description, due, tags and the checklist's
+ * items — never what is ticked — and not in Done, archived, or while
+ * another agent's round runs. A running round keeps the specification it
+ * started with; the board shows "changed since start".
+ *
+ * After an agent's edit the person hears of it when the card is theirs or
+ * they hold it (`changed`), and "New todo for you" once per card when the
+ * edit gave them an item. A person at work whose card an agent now holds
+ * gets it back in Ready (handed_over), as with the person's own edit.
+ */
+export async function editCard(slug: string, id: string, patch: CardEditInput, config: Config, by: CardActor = { human: true }): Promise<Card> {
+  const agent = isAgent(by) ? by.agent : null;
+  if (agent) requireAgentFields(patch);
   if (patch.owner) await validateAssignee(patch.owner, 'owner');
   const patchExecution = patch.execution === undefined ? undefined : cleanExecution(patch.execution);
   if (patch.execution !== undefined) await validateExecution(patchExecution, config);
   return withCardsLock(slug, async () => {
     const card = await cardOrThrow(slug, id);
+    if (agent) requireAgentMayEdit(card, agent);
     const next: Card = { ...card };
     const fields: string[] = [];
     // Owner and execution are settled together (an agent owner is execution.agent).
@@ -672,15 +775,39 @@ export async function editCard(slug: string, id: string, patch: CardEditInput, c
     if (fields.length === 0) return card;
     const project = await projectOrThrow(slug);
     if (next.column === 'ready') requireAgentForReady(project, next);
-    const handOver = personAtWork(next) && !isPerson(holderNow(project, next, await readCardHistory(slug, id)));
+    const before = await readCardHistory(slug, id);
+    const handOver = personAtWork(next) && !isPerson(holderNow(project, next, before));
     if (handOver) requireAgentForReady(project, next);
     next.updated = now();
     await writeCard(slug, next);
-    await record(slug, next, { ts: next.updated, by: 'human', round: next.round, type: 'edited', fields });
+    const actor = agent ?? 'human';
+    await record(slug, next, { ts: next.updated, by: actor, round: next.round, type: 'edited', fields });
     if (!isPerson(holderOf(project, next))) resolveNotices(slug, id, ['yours']);
-    // The person has seen it; a new or removed due date ends the reminder that stood.
-    resolveNotices(slug, id, fields.includes('due') ? ['new', 'due'] : ['new']);
-    if (handOver) return handOverToReady(slug, project, next);
+    // A new or removed due date ends the reminder that stood.
+    if (fields.includes('due')) resolveNotices(slug, id, ['due']);
+    if (agent) {
+      logger.info({ msg: 'cards.edited', project: slug, id, by: agent, fields });
+      const history = [...before, { ts: next.updated, by: actor, round: next.round, type: 'edited' as const, fields }];
+      // The person's card, or one they hold (before or after): they hear what changed.
+      if (isPerson(ownerOf(project, next)) || isPerson(holderNow(project, card, before)) || isPerson(holderNow(project, next, history))) {
+        const changed = agentChangesSince(history);
+        runtime.raiseNotice(noticeKey('changed', slug, id), {
+          level: 'info',
+          title: `${id} changed by ${changed.agents.join(', ')}: ${changed.fields.join(', ')}`,
+          text: `"${next.title}" in ${project.name}.`,
+          url: cardUrl(slug, id),
+        });
+      }
+      // It gave the person an item (or made the card theirs): "New todo for you", once per card.
+      const becameTheirs = !forThePerson(card) && forThePerson(next);
+      if ((becameTheirs || personItemsAdded(project, card, next).length > 0) && !alreadyNotifiedNew(before)) {
+        await newTodoForPerson(slug, project, next, agent, 'updated', config);
+      }
+    } else {
+      // The person has seen it.
+      resolveNotices(slug, id, SEEN_KINDS);
+    }
+    if (handOver) return handOverToReady(slug, project, next, actor);
     runtime.changed(slug, id);
     return next;
   });
@@ -736,14 +863,15 @@ async function moveLocked(slug: string, card: Card, to: CardColumn, index?: numb
 
 /** The person was at work on the card (In progress, no run) and now an
  *  agent holds it: back to Ready with `handed_over`, as in the relay, so
- *  the agent starts it the normal way. Under the cards lock. */
-async function handOverToReady(slug: string, project: ProjectFrontmatter, card: Card): Promise<Card> {
+ *  the agent starts it the normal way. `by`: whose edit or tick did it.
+ *  Under the cards lock. */
+async function handOverToReady(slug: string, project: ProjectFrontmatter, card: Card, by = 'human'): Promise<Card> {
   const holder = holderNow(project, card, await readCardHistory(slug, card.id));
   const ts = now();
   const next: Card = { ...card, column: 'ready', order: endOrder(await listCards(slug), 'ready', card.id), updated: ts };
   await writeCard(slug, next);
   const toName = holder ? holderName(holder) : 'somora';
-  await record(slug, next, { ts, by: 'human', round: card.round, type: 'handed_over', from: 'human', to: toName });
+  await record(slug, next, { ts, by, round: card.round, type: 'handed_over', from: 'human', to: toName });
   resolveNotices(slug, card.id, ['yours']);
   logger.info({ msg: 'cards.handed_over', project: slug, id: card.id, round: card.round, from: 'human', to: toName });
   runtime.changed(slug, card.id);
@@ -860,7 +988,7 @@ export async function checkItem(slug: string, id: string, input: CheckInput, by:
     // The person did their part: the next holder is an agent (it starts
     // from Ready by itself), and "yours" is over.
     if (!isPerson(holderOf(project, next))) resolveNotices(slug, id, ['yours']);
-    if (!isAgent(by)) resolveNotices(slug, id, ['new']);
+    if (!isAgent(by)) resolveNotices(slug, id, SEEN_KINDS);
     // The person ticked the last open item: the card goes to Review, as
     // their move — unless an agent's round runs on it (its hand-in
     // decides) or it is in Review or Done already.

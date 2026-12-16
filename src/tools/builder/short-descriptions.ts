@@ -78,6 +78,9 @@ export const BUILDER_SHORT_DESCRIPTIONS: Readonly<Record<string, string>> = {
   card_plan: 'Set your plan for the card you work on (replaces the previous one). Call it first.',
   card_note: "Add a note to a card's history: progress, a problem, what blocks you.",
   card_check: "Tick your item of the card's checklist by its id (c2); an item of the person only with a note saying why.",
+  card_update:
+    'Change a card when the todo changed: title, description, due date, tags, checklist items (the whole list, kept items by id). ' +
+    'Not moves, owner, execution or ticking (card_check).',
   card_submit:
     'Hand in your card for review: summary, evidence (commits, files, tests), what of done-when is met. ' +
     'With checklist items for others open, it is passed on to them instead.',
