@@ -609,7 +609,7 @@ What a builder is offered by default. Everything else is off until
 | Skills | `skill`, `skill_list` |
 | Web | `web_fetch`, `web_search` |
 | Projects | `project_get`, `project_list`, `project_create`, `project_focus` |
-| Cards | `card_get`, `card_plan`, `card_note`, `card_submit`, to work a [board card](projects.md#the-board) as its agent |
+| Cards | `card_get`, `card_plan`, `card_note`, `card_check`, `card_update`, `card_submit`, to work a [board card](projects.md#the-board) as its agent |
 | Memory, read only | `memory_search`, `memory_get` |
 | Time | `time_now` |
 

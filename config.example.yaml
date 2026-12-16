@@ -523,6 +523,11 @@ providers:
 # at create time. Prevents STT mishearings from inventing phantom
 # entities ("enofhom" silently becoming a new category). Only edited
 # here — agents cannot extend it via tools.
+#
+# `cards` — board cards as todos (docs/projects.md#cards-as-todos).
+# A due date without a time counts at `dueTime`. `notify` also sends
+# reminders as a message into an agent session (which can mail you);
+# without it they reach only the inbox. `on` takes due, new_person_card.
 # projects:
 #   enabled: true
 #   entities:
@@ -532,6 +537,12 @@ providers:
 #       label: Acme Inc.
 #     - slug: other-co
 #       label: Other Co
+#   cards:
+#     dueTime: "09:00"        # time for due dates without one (server local time)
+#     # notify:               # optional: a message to an agent session for reminders
+#     #   agent: <your-agent>
+#     #   session: main
+#     #   on: [due, new_person_card]
 
 # Compaction tunables. All optional — built-in defaults apply
 # when omitted. SOMORA_COMPACTION_* env vars override these for ops/CI.

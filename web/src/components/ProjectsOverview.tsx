@@ -10,7 +10,7 @@
 // (card-drag.ts): a dropped card goes to the end of that column in its
 // own project; within a column nothing moves (a column mixes projects,
 // the order is per project). Refreshes on every card change.
-// "New card" creates a card in Ready of a chosen project (the one used
+// "New card" creates a card in Ideas or Ready of a chosen project (the one used
 // last here, remembered with the other settings); the server makes it
 // the person's when that project has no default agent.
 
@@ -180,7 +180,7 @@ export function ProjectsOverview({
         </select>
         {filtered && <button type="button" style={btn()} onClick={() => setFilters(NO_OVERVIEW_FILTERS)}>Clear filters</button>}
         <button type="button" data-testid="overview-new" style={btn(false, targets.length === 0)} disabled={targets.length === 0}
-          title={targets.length === 0 ? 'Create a project first' : 'A new card in Ready of a project'} onClick={startNew}>
+          title={targets.length === 0 ? 'Create a project first' : 'A new card in Ideas or Ready of a project'} onClick={startNew}>
           <Plus size={13} /> New card
         </button>
         <span style={{ flex: 1 }} />

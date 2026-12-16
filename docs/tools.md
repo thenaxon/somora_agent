@@ -328,10 +328,11 @@ Toolsets `skills`, `sentinel`, `projects` and `cards`.
 | `project_create` | Creates a project. |
 | `project_update` | Changes a project: paths, tags and other fields. |
 | `project_focus` | Pins a project to the current session. |
-| `card_list`, `card_get` | The cards of a project's board; one card with its history. |
-| `card_create` | A new card, always in *Ideas*. |
+| `card_list`, `card_get` | The cards of a project's board, or without a project the cards across projects that concern you; one card with its history. |
+| `card_create` | A new card, always in *Ideas*; with `owner: "person"` a todo for you. |
+| `card_update` | Changes a card's title, description, due date, tags or checklist. Not its column, owner or execution. |
 | `card_start` | Starts a card in its own session ("do HC-12"). |
-| `card_plan`, `card_note`, `card_submit` | The card agent's plan, notes, and hand-in for review. See [Projects → The board](projects.md#the-board). |
+| `card_plan`, `card_note`, `card_check`, `card_submit` | The card agent's plan, notes, ticked checklist items, and hand-in for review. See [Projects → The board](projects.md#the-board) and [Cards as todos](projects.md#cards-as-todos). |
 
 `sentinel` with `list` hides one-shot triggers that already fired (and
 `once` checks that woke their agent) unless you pass `include_completed`. `purge_completed` drops them all.
@@ -475,7 +476,7 @@ spawn_subagent  subagent_result  subagent_cancel
 agent_ask  agent_ask_result  skill  skill_list
 web_fetch  web_search
 project_get  project_list  project_create  project_focus
-card_get  card_plan  card_note  card_submit
+card_get  card_plan  card_note  card_check  card_update  card_submit
 memory_search  memory_get  time_now
 ```
 

@@ -19,6 +19,11 @@ every turn, so you do not have to say "look here" again.
 - **A board per project.** Cards on it are tasks an agent works on to
   your specification, by itself, through coding agents in tmux or
   through a builder, and hands in for your review.
+- **Your todos on the same board.** A card can be yours instead of an
+  agent's, with a checklist that passes it between you and agents, a
+  due date with reminders, tags and a star. **All cards** shows what
+  waits for you across every project. See
+  [Cards as todos](#cards-as-todos).
 - **Nothing moves.** A project only points. Your files stay where they
   are, and the agent opens them with its normal tools.
 
@@ -197,8 +202,8 @@ Every project has a board with five columns:
 | Column | Meaning |
 |---|---|
 | **Ideas** | Collected, not decided. Cards an agent creates land here. |
-| **Ready** | Decided. Starts by itself when its agent is free, in the order of the column. |
-| **In progress** | Started: its agent works on it in a session of its own. |
+| **Ready** | Decided. Starts by itself when its agent is free, in the order of the column. A card you hold waits here for you. |
+| **In progress** | Started: its agent works on it in a session of its own. Or you work on a card you hold. |
 | **Review** | Handed in by the agent. Waits for you. |
 | **Done** | Accepted by you. Only you put a card here. |
 
@@ -216,6 +221,7 @@ from then on. Two projects cannot share a prefix.
 | Execution | Agent, model, mode (`self`, `tmux`, `builder`), coding agent and its model, builder. Empty fields take the project's [card defaults](#card-defaults). |
 | Working instructions | Free text, for example "as many tmux sessions with DeepSeek as you like, all on xhigh; for debugging you may use Codex with Astra". It takes precedence over the execution fields. The project's own instructions come first. |
 | Done when | When the card counts as done. |
+| Owner, checklist, tags, due date, star | Optional. They make a card a todo, yours or an agent's. See [Cards as todos](#cards-as-todos). |
 
 ### Working a card
 
@@ -272,6 +278,8 @@ A card shows its state as a badge, worked out by the server each time:
 
 | State | Column | Meaning |
 |---|---|---|
+| waiting for you | *Ready* | You hold the card. It does not start by itself. |
+| you're on it | *In progress* | You took the card yourself. No agent works on it. |
 | queued behind HC-11 | *Ready* | Its agent finishes HC-11 in the same folder first. |
 | waiting for astra until 16:40 | *Ready* | Its model is marked unavailable. |
 | running 12 min | *In progress* | A turn runs in the card session. |
@@ -282,7 +290,8 @@ A card shows its state as a badge, worked out by the server each time:
 | error | either | The reason: a refused start, a failed turn, a lost session. |
 
 The **Needs me** filter shows cards in *Review* and cards that are
-"needs you", "stuck" or "error".
+"needs you", "stuck" or "error". **Mine** shows the cards you hold,
+except those in *Done*.
 
 ### When the agent stops without handing in
 
@@ -339,20 +348,30 @@ summary, so a difference from the working instructions shows.
 
 ### What the server enforces
 
-- An agent creates cards in *Ideas* only.
+- An agent creates cards in *Ideas* only, also a todo for you.
 - An agent moves a card only to *In progress*, by starting it, and to
-  *Review*, by handing it in. *Ready*, *Done* and sending back are
-  yours.
+  *Review*, by handing it in. A hand-in with checklist items for
+  someone else still open sends the card back to *Ready* for the next
+  holder instead ([the relay](#the-checklist-and-the-relay)). Moving
+  to *Ready* and *Done* and sending back are yours.
 - Nobody drags a card into *In progress*: it gets there by being
   started, with its session. The one exception is a card you hold
   right now: you may move it there yourself ("I am working on it"). No
   agent starts and no session is made; if an agent comes to hold it,
   it goes back to *Ready* and starts from there.
-- Only the card's own agent can plan and hand it in.
+- Your tick of a card's last open checklist item moves it to *Review*
+  ([ticking](#ticking-items)).
+- Only the card's agent in its running round can plan it, tick items
+  and hand it in.
+- An agent changes a card's title, description, due date, tags and
+  checklist with `card_update`, nothing else
+  ([agents and todos](#agents-and-todos)).
 - A card is started once: a second start answers `409`, and so does a
-  new start while a turn of its previous round still runs.
+  new start while a turn of its previous round still runs. A card you
+  hold is not started: **Start** and `card_start` answer `409`.
 - A card in *Ready* needs an agent, on the card or as the project's
-  default. Moving it there without one answers `400`.
+  default, or must be held by you. Moving it there without either
+  answers `400`.
 - A started card keeps what it was started with. Edit it while it runs
   and the card shows "changed since start"; add a note to tell the
   agent, which sends it into the card session. The next round uses the
@@ -364,6 +383,205 @@ summary, so a difference from the working instructions shows.
 
 Every change goes into the card's history, which only grows. The card
 view shows it by round.
+
+## Cards as todos
+
+A card can also be your todo, or a piece of work that passes between
+you and agents. Nothing changes for a card that does not use these
+fields.
+
+### Yours or an agent's
+
+A card's **owner** is you or an agent. In the card view the owner is
+**You**, the project's default agent, or an agent you pick. In the
+card file and the API you are `owner: {person: true}`; an agent owner
+is the card's `execution.agent`.
+
+A card you create is yours when it names no agent and its project has
+no default agent. The server decides this, so every client gets the
+same. A card you own names no agent: put agents on the checklist items
+they do.
+
+A card you hold in *Ready* never starts by itself. It shows "waiting
+for you".
+
+### The checklist and the relay
+
+A checklist is a list of items. Each item belongs to someone: you, an
+agent, or, without an assignee, the card's owner. The card is passed
+along the open items:
+
+- **The first open item decides who holds the card.** With no open
+  items, or no checklist, the owner holds it.
+- **An agent holds it:** in *Ready* it starts by itself, for that
+  agent. An agent that is not the card's owner works its items itself,
+  with its own model; the card's coding agent and builder belong to
+  the owner. The working instructions and "done when" apply to both.
+- **The agent hands in** with `card_submit`. When the next open item
+  is someone else's, the card goes back to *Ready* instead of
+  *Review*, and the history says "passed on to …". When it is yours,
+  you get the notice "HC-12 is yours now" with your open items, and
+  the card shows "waiting for you". When it is another agent's, that
+  agent starts by itself. With no items left open, the card goes to
+  *Review* as always.
+
+The agent gets the checklist in its order: every item, whose it is,
+its own marked. It works only its items, ticks them with `card_check`,
+then hands in.
+
+### Ticking items
+
+- **You** tick or untick any item, in any column.
+- **An agent** ticks only on the card it works on, in its running
+  round: its own items freely, your items only with a note saying why
+  ("you told me it is done"), recorded on the card. Other agents'
+  items not at all.
+- **Your tick of the last open item** sends the card to *Review*, as
+  your move, from *Ideas*, *Ready* or *In progress* when you work on
+  it. Not while an agent's round runs on the card: its hand-in
+  decides. Then you move it to *Done*. Unticking never moves a card,
+  and neither does an agent ticking your item.
+- When you tick your items and the next open one is an agent's, that
+  agent starts the card from *Ready*.
+
+Ticking is not a change to the card: it does not show "changed since
+start". Rewording or reassigning an item does.
+
+### Working on it yourself
+
+You may take a card you hold into *In progress*: drag it there, or
+press **I'm on it** in the card view. No agent starts and no session
+is made. The card shows "you're on it", and the card view offers
+**Move to Review**, **Mark done** and **Back to Ready**.
+
+If an agent comes to hold the card while you work on it, because you
+ticked your last item before an agent's, or an edit changed the owner
+or the checklist, the card goes back to *Ready* and the agent starts
+it from there.
+
+### Tags, due date and star
+
+| Field | Meaning |
+|---|---|
+| Tags | Free words, for example `tax` or `home`. At most 20 per card, each at most 40 characters, no commas. |
+| Due date | A date, or a date and a time, in the server's local time. A date without a time counts at `projects.cards.dueTime`, `09:00` by default. |
+| Warn earlier | An early warning before the due date. The card view offers 1 hour, 3 hours, 1 day (the default), 2 days or 1 week. Over the API any lead time like `30m`, `3h`, `1d` or `2w`. |
+| Star | A starred card always shows in **All cards**. |
+
+The card's front shows who holds it ("You" or the agent), the due date
+(red when overdue, amber when due today), its tags, the star and the
+checklist progress, for example `2/3`.
+
+A project's **Overview** tab has the checkbox **Show this project's
+cards in All cards**: every live card of that project then shows there.
+
+### All cards
+
+**All cards** is the first entry in the Projects window's list, above
+the projects. It shows the board's columns with the cards of every
+project, each with a chip in its project's color.
+
+| Control | What it does |
+|---|---|
+| **Default** | What concerns you: the cards you hold (except in *Done*), every card in *Review*, cards that need you, are stuck or show an error, starred cards, and every live card of a project with **Show this project's cards in All cards**. |
+| **Everything** | Every live card of every project. |
+| Filters | Holder (**You** or an agent), project, tag, due date (**Overdue**, **Today**, **This week**: today and the six days after). **Clear filters** resets them. |
+| **Ideas**, **Done** | Show those columns. Both are hidden on a first visit. |
+| Drag | Moves a card to another column, with the same rules as on its board. It goes to the end of that column in its own project. Within a column nothing moves: a column mixes projects, and the order belongs to each project. |
+| **New card** | A title, the project and the column (*Ideas* or *Ready*). **Add** or Enter creates it and opens it; Escape cancels. The project starts at the one you used here last, else the first project shown in All cards. A new card in a project without a default agent is yours. |
+
+The scope, the filters, the column toggles and the last project and
+column for a new card are remembered in this browser. Clicking a card
+opens the same card view as on its board.
+
+### Reminders
+
+A card with a due date gets reminders until it is *Done*:
+
+- an **early warning** at the due time minus the lead time, when
+  **Warn earlier** is set;
+- a **due reminder** at the due time.
+
+Each fires once per due time. The history records it, so a restart
+does not repeat it. Changing the due date arms both again. somora
+checks every 30 seconds. A reminder missed while somora was down
+fires late, on the first check after the start; a missed warning is
+dropped when the due time has passed too.
+
+Each reminder is an inbox notice, one per card: the due reminder
+replaces the warning.
+
+| Reminder | Notice title |
+|---|---|
+| Early warning | `HC-12 is due in 1 day` |
+| Due | `HC-12 is due today 09:00` |
+| Due, fired late on a later day | `HC-12 was due Dec 19 09:00` |
+
+The text names the card, who holds it and the open items:
+`"Send the documents" — held by the person. Open: Sign the form (the person).`
+
+With `projects.cards.notify` set (see [Settings](#settings)), each
+reminder also goes as a message into that agent's session. The agent
+decides how to tell you, for example by mail:
+
+```
+[card HC-12] Due today 09:00: "Send the documents". Held by: the person. Open items: Sign the form (the person).
+```
+
+An early warning reads `Due in 1 day (Dec 19 09:00)`. When the agent
+does not exist, the server log shows `cards.notify_agent_missing` and
+only the inbox notice goes up.
+
+### Notices
+
+Besides the board's notices, cards as todos raise these, one per card
+each:
+
+| Notice | Raised when | Goes away when |
+|---|---|---|
+| "HC-12 is yours now" | An agent hands in and the next open item is yours. | The card moves, is started, an agent comes to hold it, or is archived. |
+| "HC-12 is due …" | An early warning or a due reminder fires. | The card moves to *Done* or is archived, or its due date changes or is removed. Other moves leave it. |
+| "New todo for you: …" | An agent creates a card that is yours or has an open item for you, or its `card_update` makes a card yours that was not. Once per card. | You move, edit, tick or archive the card. Opening it does not count. |
+| "HC-12 changed by ada: due, checklist" | An agent's `card_update` changes a card you own, or one you hold before or after the change. A later change updates the same notice; it lists every agent and field since you last dealt with the card. | As "New todo for you". |
+
+In the inbox API these are `card:yours:…`, `card:due:…`, `card:new:…`
+and `card:changed:…` ([API](api.md#get-inbox)).
+
+### Agents and todos
+
+Agents reach all of this through the card tools:
+
+- **`card_create`** takes `owner` (`"person"` or an agent), a
+  `checklist` (items with `text` and an optional `assignee`), `tags`
+  and `due`. The card lands in *Ideas*, also when it is yours, and you
+  get "New todo for you". With `projects.cards.notify.on` naming
+  `new_person_card`, the notify agent gets
+  `[card HC-12] New todo for the person in Home cinema: "…". Created by ada.`
+
+- **`card_update`** changes a card when the todo changed: title,
+  description, due date (`null` removes it), tags and the checklist.
+  The checklist is sent whole: kept items with their id, new items
+  without, an item left out is removed. What is ticked stays.
+
+  - It cannot move a card or change the owner, the execution, the
+    working instructions, done-when, the star, archiving or what is
+    ticked. Such a field answers with an error that names it.
+
+  - It is refused on a card in *Done* or archived, and while another
+    agent's round runs on the card. The agent whose round runs may
+    change it, and so may any agent while you work on the card
+    yourself.
+
+  - It follows the relay: when an agent comes to hold a card you work
+    on, the card goes back to *Ready*.
+
+  - You get "… changed by …" when the card is yours or you hold it.
+
+- **`card_check`** ticks an item, as [above](#ticking-items).
+
+- **`card_list`** without a project lists cards across projects, as
+  **All cards** does, with `scope`, `holder`, `tag`, `due` and
+  `column`.
 
 ## Pinning a project
 
@@ -442,7 +660,7 @@ none:
 
 | `op` | Fields | Effect |
 |---|---|---|
-| `set_field` | `field`, `value` | Sets `name`, `description`, `color`, `expires` or `workdir`. `value: null` clears the field. `name` cannot be cleared. |
+| `set_field` | `field`, `value` | Sets `name`, `description`, `color`, `expires` or `workdir`. `value: null` clears the field. `name` cannot be cleared. `showInOverview` takes `true` or `false`. |
 | `set_entity` | `entity` | Moves the project to another configured entity. |
 | `add_path` | `ref`, `label` (optional) | Adds a pointer. Refused when the `ref` is already listed. |
 | `remove_path` | `ref` | Removes the pointer with exactly this `ref`. |
@@ -495,9 +713,9 @@ session to your work. To delete one, remove the file yourself:
 | Switcher | Projects grouped by entity, a search box, and **Unlink** for the pinned one. |
 | `/projekt`, `/project` in the slash popup | Suggests `unlink` first, then the projects. |
 | Project column in the Sessions window | The pinned project per session, in its color. |
-| **Projects** window (desktop tile and start menu) | Every project, filtered by entity and text, archived ones on request. **Overview**: edit name, entity, description, working folder, color, tags, pointers (add, label, reorder, remove), card prefix and card defaults; **New project**; **Archive** and **Restore**; the sessions the project is pinned to, each with **open**. **Board**: the five columns; drag cards between them, **+** in *Ideas* and *Ready* for a new card, the state on each card, a filter **Needs me** and per agent. |
-| Card view (click a card) | Title, state with its reason, execution, working instructions in a frame of their own, done-when, description; **Start** in *Ideas* and *Ready*, **Mark done** and **Send back with notes** in *Review*, **Move to Ready** in *Ideas*, **Back to Ready** in *In progress* (it starts again once its agent is free; a running turn is not stopped), **Open session** once started, **Open tmux** while a tmux session of the card is there, **Archive**; the card's tmux sessions and the work it handed out; notes and the history by round, with **Used** on each hand-in. The board follows changes live. |
-| Inbox notices | "HC-12 ready for review", "HC-12 is stuck", "HC-12 needs you", "HC-12 cannot start", "HC-12: a turn failed", "HC-12 was not resumed", "HC-12 lost its session". **Open card** shows the card on its board. Each goes away when the card moves on. |
+| **Projects** window (desktop tile and start menu) | Every project, filtered by entity and text, archived ones on request. **Overview**: edit name, entity, description, working folder, color, tags, pointers (add, label, reorder, remove), card prefix and card defaults, **Show this project's cards in All cards**; **New project**; **Archive** and **Restore**; the sessions the project is pinned to, each with **open**. **Board**: the five columns; drag cards between them, **+** in *Ideas* and *Ready* for a new card, the state, holder, due date, tags, star and checklist progress on each card, filters **Needs me**, **Mine** and per agent. **All cards** above the projects: the cards across every project ([All cards](#all-cards)). |
+| Card view (click a card) | Title, state with its reason, owner and holder, execution, working instructions in a frame of their own, done-when, description, the checklist (add, reword, reorder, assignee per item, tick), tags, due date with an optional time and **Warn earlier**, the star; **Start** in *Ideas* and *Ready*, **I'm on it** on a card you hold, **Mark done** and **Send back with notes** in *Review*, **Move to Ready** in *Ideas*, **Back to Ready** in *In progress* (it starts again once its agent is free; a running turn is not stopped), **Move to Review** and **Mark done** while you work on a card, **Open session** once started, **Open tmux** while a tmux session of the card is there, **Archive**; the card's tmux sessions and the work it handed out; notes and the history by round, with **Used** on each hand-in. The board follows changes live. |
+| Inbox notices | "HC-12 ready for review", "HC-12 is stuck", "HC-12 needs you", "HC-12 cannot start", "HC-12: a turn failed", "HC-12 was not resumed", "HC-12 lost its session", and for todos "HC-12 is yours now", "HC-12 is due …", "New todo for you: …", "HC-12 changed by …". **Open card** shows the card on its board. Each goes away when the card moves on; for the todo notices see [Notices](#notices). |
 
 The chip updates right away on every client when a pin is set or cleared
 by a command, the switcher or a route. A pin the agent sets with
@@ -526,6 +744,12 @@ project controls.
 projects:
   enabled: false
   entities: []
+  cards:
+    dueTime: "09:00"
+    # notify:
+    #   agent: <your-agent>
+    #   session: main
+    #   on: [due, new_person_card]
 ```
 
 | Setting | Default | Meaning |
@@ -534,6 +758,13 @@ projects:
 | `projects.entities` | `[]` | The entities a project may belong to. |
 | `projects.entities[].slug` | none | Identifier, `[a-z0-9_-]+`. Stored in each project as `entity`. |
 | `projects.entities[].label` | none | Display name. |
+| `projects.cards.dueTime` | `"09:00"` | The time a due date without one counts at, `HH:MM` in the server's local time. Reminders, the due badges and the due filters use it. |
+| `projects.cards.notify` | none | Also send [reminders](#reminders) as a message into an agent session. Without it they reach only the inbox. |
+| `projects.cards.notify.agent` | none | The agent that gets the message. Required in `notify`. |
+| `projects.cards.notify.session` | `main` | That agent's session. |
+| `projects.cards.notify.on` | `[due]` | `due`: early warnings and due reminders. `new_person_card`: an agent made a todo for you. |
+
+A misspelt key under `projects.cards` is an error in `config.yaml`.
 
 In scripts and tool errors the list is named `config.projects.entities`.
 
@@ -557,6 +788,7 @@ In scripts and tool errors the list is named `config.projects.entities`.
 | `workdir` | no | string | Working directory, absolute or `~/...`. |
 | `cardDefaults` | no | object | See [Card defaults](#card-defaults). |
 | `cardPrefix` | no | string | The `HC` in card ids like `HC-12`. |
+| `showInOverview` | no | boolean | Every live card of the project shows in **All cards**. Set with `set_field`. |
 
 Cards live next to the projects, two files each:
 
@@ -564,6 +796,40 @@ Cards live next to the projects, two files each:
 ~/.somora/projects/cards/<slug>/HC-12.md      the card: fields + description
 ~/.somora/projects/cards/<slug>/HC-12.jsonl   its history, append-only
 ```
+
+The todo fields of a card, all optional:
+
+```yaml
+owner:
+  person: true
+checklist:
+  - id: c1
+    text: Collect the receipts
+    assignee:
+      agent: ada
+    done:
+      at: 2026-12-18T10:12:00.000Z
+      by: ada
+  - id: c2
+    text: Sign the form
+    assignee:
+      person: true
+tags:
+  - tax
+due:
+  at: 2026-12-20
+  warn:
+    before: 1d
+starred: true
+```
+
+| Field | Notes |
+|---|---|
+| `owner` | `{person: true}` for your card. An agent owner is kept in `execution.agent`. |
+| `checklist[]` | `id` (`c1`, `c2` …, stable across edits), `text`, `assignee` (`{person: true}` or `{agent}`; absent = the owner), `done` (`at`, `by`, and `note` when an agent ticked your item). At most 100 items. |
+| `tags` | Free words. |
+| `due` | `at`: `2026-12-20` or `2026-12-20T14:00`. `warn.before`: a lead time, a number and `m`, `h`, `d` or `w`. |
+| `starred` | `true` or absent. |
 
 ## Tools
 
@@ -578,16 +844,19 @@ The project tools belong to the `projects` toolset, the card tools to
 | `project_create` | `slug`, `name`, `entity`, optional `description`, `color`, `tags`, `expires`, `paths`, `workdir` | Creates the file. Refused when the slug exists or the entity is unknown. |
 | `project_update` | `slug`, `ops` | Applies the operations above. |
 | `project_focus` | `slug` or `null` | Pins a project to the current session, or clears the pin. |
-| `card_list` | `project`, optional `column`, `agent` | The cards of a board. |
-| `card_get` | `card` | One card with its history. |
-| `card_create` | `project`, `title`, optional `description`, `execution`, `instructions`, `doneWhen` | A new card, always in *Ideas*. |
+| `card_list` | optional `project`, `column`, `agent`, `scope`, `holder`, `tag`, `due` | With `project`: the cards of that board. Without: the cards across projects, as **All cards** shows them (`scope` `default` or `all`). Each with its owner, holder, checklist progress, tags, due date and star where set. |
+| `card_get` | `card` | One card with its history, checklist and todo fields. |
+| `card_create` | `project`, `title`, optional `description`, `execution`, `instructions`, `doneWhen`, `owner`, `checklist`, `tags`, `due` | A new card, always in *Ideas*. `owner: "person"` makes it your todo. |
+| `card_update` | `card`, optional `title`, `description`, `due`, `tags`, `checklist` | Changes those fields of a card ([agents and todos](#agents-and-todos)). |
 | `card_start` | `card` | Starts the card in its own session. For when you ask for it. Queues it at the top of *Ready* while its agent works on another card in the same folder. |
 | `card_plan` | `card`, `items` | The card agent's plan; replaces the previous one. |
 | `card_note` | `card`, `text` | A note in the card's history. |
-| `card_submit` | `card`, `summary`, optional `evidence`, `doneWhenMet` | Hands the card in: it moves to *Review*. |
+| `card_check` | `card`, `item`, optional `done`, `note` | Ticks a checklist item (`done: false` unticks). Your item only with a `note`. |
+| `card_submit` | `card`, `summary`, optional `evidence`, `doneWhenMet` | Hands the card in: it moves to *Review*, or back to *Ready* for the next holder when items for someone else are open. |
 
-A builder gets `card_get`, `card_plan`, `card_note` and `card_submit`
-in its short list, so it can be a card's own agent.
+A builder gets `card_get`, `card_plan`, `card_note`, `card_check`,
+`card_update` and `card_submit` in its short list, so it can be a
+card's own agent.
 
 ## Routes
 
@@ -611,7 +880,9 @@ in its short list, so it can be a card's own agent.
 | `POST` | `/projects/:slug/cards/:id/note` | A note. |
 | `POST` | `/projects/:slug/cards/:id/archive`, `…/unarchive` | Archives or restores it. |
 | `POST` | `/projects/:slug/cards/:id/start` | Starts it now, or queues it (**Start**, `card_start`). |
+| `POST` | `/projects/:slug/cards/:id/check` | Ticks or unticks a checklist item. |
 | `POST` | `/projects/:slug/cards/:id/plan`, `…/submit` | What the card tools call. |
+| `GET` | `/cards` | The cards across projects (**All cards**). Query: `scope`, `holder`, `project`, `tag`, `column`, `due`. |
 | `GET` | `/cards/:id` | A card by its id alone. |
 
 All routes except `/projects/feature` answer `503` while the feature is

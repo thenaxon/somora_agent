@@ -214,7 +214,7 @@ cards that wait for you.
 
 | Field | Meaning |
 |---|---|
-| `key` | Stable per thing, e.g. `update:<version>`, `news:<hash>`, `config`, `login:claude-cli`, `login:openai-compatible:<provider>`, `login:mcp:<server>`, `tls`, `rem:<agent>`, `deep:<agent>/<slug>`, `lucid`, `mcp:<server>`, `model:<provider/id>`, `sentinel:<triggerId>`, `config:subagents-deny`, `config:rem-model` (agents that dream without a REM model), `dream:switch` (the one-time rewrite to the dreams switch), `card:<review\|stuck\|needs\|error>:<project>/<id>`. |
+| `key` | Stable per thing, e.g. `update:<version>`, `news:<hash>`, `config`, `login:claude-cli`, `login:openai-compatible:<provider>`, `login:mcp:<server>`, `tls`, `rem:<agent>`, `deep:<agent>/<slug>`, `lucid`, `mcp:<server>`, `model:<provider/id>`, `sentinel:<triggerId>`, `config:subagents-deny`, `config:rem-model` (agents that dream without a REM model), `dream:switch` (the one-time rewrite to the dreams switch), `card:<review\|stuck\|needs\|error\|yours\|due\|new\|changed>:<project>/<id>` ([Projects → Notices](projects.md#notices)). |
 | `kind` | `update`, `news`, `config`, `login`, `tls`, `dream`, `mcp`, `model`, `sentinel`, `a2a`, `card`. |
 | `level` | `info`, `warning`, `important`. |
 | `title`, `text`, `url?` | Plain text. `url` is `https://`, or `somora:card/<project>/<id>` for a card, which a client opens on its board. |
@@ -2532,7 +2532,7 @@ if one fails, nothing is written.
 
 | `op` | Fields | Effect |
 |---|---|---|
-| `set_field` | `field` (`name`, `description`, `color`, `expires`, `workdir`), `value` (string or `null`) | Sets the field. `null` clears it. `name` cannot be cleared. |
+| `set_field` | `field` (`name`, `description`, `color`, `expires`, `workdir`, `showInOverview`), `value` (string or `null`; `true` or `false` for `showInOverview`) | Sets the field. `null` clears it. `name` cannot be cleared. `showInOverview: true` puts every live card of the project into `GET /cards`. |
 | `add_path` | `ref`, `label?` | Adds a path. Checked as in `POST /projects`. `400` when it is already there. |
 | `remove_path` | `ref` | Removes the path with exactly that `ref`. `400` when it is not there. |
 | `set_path_label` | `ref`, `label` (string or `null`) | Sets or removes the label of a path. |
@@ -2552,7 +2552,9 @@ Returns `{project}`. `400` for a bad operation (the error names it),
 A project's board ([Projects → The board](projects.md#the-board)).
 Every card route answers `503` while projects are off, `404` for an
 unknown project or card, `400` for a malformed body, and `409` when the
-card is not in a column the action allows. The error says why.
+card is not in a column the action allows. The error says why. Cards
+as todos (owner, checklist, due date …) are explained in
+[Projects → Cards as todos](projects.md#cards-as-todos).
 
 A card as the routes return it:
 
@@ -2571,7 +2573,25 @@ A card as the routes return it:
            "startedFrom": { "agent": "ada", "session": "main" },
            "specHash": "4f1c…" },
   "running": true, "changedSinceStart": false,
-  "state": { "kind": "running", "since": "2026-12-14T14:20:10Z" } }
+  "state": { "kind": "running", "since": "2026-12-14T14:20:10Z" },
+  "holder": { "agent": "ada" } }
+```
+
+A todo carries more fields:
+
+```json
+{ "id": "HC-14", "title": "Tax documents", "column": "ready",
+  "owner": { "person": true },
+  "checklist": [
+    { "id": "c1", "text": "Collect the receipts", "assignee": { "agent": "ada" },
+      "done": { "at": "2026-12-18T10:12:00.000Z", "by": "ada" } },
+    { "id": "c2", "text": "Sign the form" } ],
+  "tags": ["tax"],
+  "due": { "at": "2026-12-20", "warn": { "before": "1d" } },
+  "dueAt": "2026-12-20T08:00:00.000Z",
+  "starred": true,
+  "holder": { "person": true },
+  "state": { "kind": "yours" } }
 ```
 
 | Field | Meaning |
@@ -2584,10 +2604,17 @@ A card as the routes return it:
 | `running` | A turn runs in the card session right now. |
 | `changedSinceStart` | The card was edited after this round started. |
 | `requestedFrom` | A chat asked for the card while its agent was busy in the same folder; it is told on hand-in. |
+| `owner` | `{person: true}` when the card is the person's. Absent otherwise; an agent owner is `execution.agent`. |
+| `checklist` | Items `{id, text, assignee?, done?}`. `assignee` is `{person: true}` or `{agent}`, absent for the owner. `done` is `{at, by, note?}`; `by` is `human` or the agent. |
+| `tags`, `starred` | Free words; `true` or absent. |
+| `due` | `{at, warn?}`: `at` is `2026-12-20` or `2026-12-20T14:00` in the server's local time, `warn.before` a lead time like `30m`, `3h`, `1d`, `2w`. |
+| `dueAt` | When it is due, as an ISO timestamp: a date without a time at `projects.cards.dueTime`. Only with `due`. |
+| `holder` | Who holds the card now, worked out on every read: the assignee of the first open checklist item, else the owner; `{person: true}`, `{agent}`, or `null` when no agent is named. |
 | `state` | Worked out on every read, never stored; `null` where there is nothing to say. See below. |
 
 | `state.kind` | Further fields | When |
 |---|---|---|
+| `yours` | none | In `ready`, the person holds the card: it does not start by itself. In `in_progress` without `run`, the person took it themselves. |
 | `queued` | `behind`: a card id | In `ready`; the card ahead of it for the same agent and folder (at work, or first in `ready` waiting for its model). |
 | `waiting_quota` | `model`, `until` | In `ready`; the model is marked unavailable until then. |
 | `running` | `since?` | A turn runs in the card session. |
@@ -2607,11 +2634,18 @@ first card. `includeArchived=true` adds archived cards.
 |---|---|---|
 | `title` | yes | |
 | `description`, `instructions`, `doneWhen` | no | Text. |
-| `column` | no | `ideas` (default) or `ready`. `ready` needs an agent on the card or the project (`400`). |
+| `column` | no | `ideas` (default) or `ready`. `ready` needs an agent on the card or the project, or the person as holder (`400`). |
 | `execution` | no | `{agent?, model?, mode?, tool?, toolModel?, builder?}`, checked like card defaults. |
-| `by` | no | `{agent, session?}` when an agent creates it: the card then goes to `ideas` whatever `column` says. |
+| `owner` | no | `{person: true}` or `{agent}`. `{agent}` is the same as `execution.agent`; the two must agree (`400`). A card the person owns names no `execution.agent` (`400`). |
+| `checklist` | no | `[{text, assignee?}]`, at most 100 items. Ids are given (`c1`, `c2` …). |
+| `tags` | no | At most 20, each at most 40 characters, no commas. |
+| `due` | no | `{at, warn?: {before}}`, as in the card above (`400` for a date or lead time that does not parse). |
+| `starred` | no | `true` stars it. |
+| `by` | no | `{agent, session?}` when an agent creates it: the card then goes to `ideas` whatever `column` says. A card that concerns the person raises the `card:new` notice. |
 
-`201 {card}`. The first card of a project sets its prefix.
+`201 {card}`. The first card of a project sets its prefix. Without
+`by`, `owner` and `execution.agent`, in a project without a default
+agent, the card gets `owner: {person: true}`.
 
 #### `GET /projects/:slug/cards/:id`
 
@@ -2637,7 +2671,13 @@ first card. `includeArchived=true` adds archived cards.
 | `note` | `text` |
 | `submitted` | `summary`, `evidence?`, `doneWhenMet?` |
 | `sent_back` | `notes` |
+| `checked` | `item`, `done`, `note?`: a checklist item ticked or unticked; `note` when an agent ticked the person's item |
+| `handed_over` | `from`, `to` (`human` or an agent): the card was passed on to the next holder and went back to `ready` |
+| `due_notified` | `kind` (`warning` or `due`), `for` (the due time as ISO): a reminder went out, by `somora` |
+| `notified_new` | none: the person was told "New todo for you" about this card, by the agent |
 | `done`, `archived`, `unarchived` | none |
+
+`edited` with an agent as `by` is a `card_update`.
 
 Once the card has a session, the answer also has `tmux` and `handoffs`
 (both `[]` before):
@@ -2657,23 +2697,49 @@ Once the card has a session, the answer also has `tmux` and `handoffs`
 #### `PATCH /projects/:slug/cards/:id`
 
 Changes `title`, `description`, `execution` (`null` clears it),
-`instructions` or `doneWhen` (`null` or `""` clears). Returns `{card}`.
-A running round keeps what it started with. `400` when the card is in
-`ready` and the change leaves it without an agent.
+`instructions` or `doneWhen` (`null` or `""` clears), and `owner`,
+`checklist`, `tags`, `due` (`null` clears each) or `starred`. Returns
+`{card}`. A running round keeps what it started with. `400` when the
+card is in `ready` and the change leaves it without an agent.
+
+`checklist` replaces the whole list: an item with the `id` of an
+existing one keeps it and whether it is ticked, an item without `id`
+is new, an item left out is removed. Ticks are not set here (`done` is
+`400`); use `…/check`.
+
+When the person works on the card (`in_progress` without `run`) and the
+change makes an agent its holder, the card goes back to `ready`
+(`handed_over`).
+
+With `by: {agent, session?}` it is an agent's change (`card_update`):
+
+| Status | When |
+|---|---|
+| `200` | Only `title`, `description`, `due`, `tags`, `checklist`. |
+| `403` | `owner`, `execution`, `instructions`, `doneWhen`, `starred`, a move or archive field (`column`, `index`, `archived` …), or `done` on a checklist item. The error names the field. |
+| `400` | Any other field; the error names it. |
+| `409` | The card is in `done` or archived, or another agent's round runs on it. |
+
+The person gets the `card:changed` notice when the card is theirs or
+they hold it before or after the change, and `card:new` once per card
+when the change makes a card theirs that was not.
 
 #### `POST /projects/:slug/cards/:id/move`
 
 `{column, index?}`: moves the card to that column, at `index` among its
 cards (default: the end). `409` for `in_progress`: a card gets there
-only by being started. `400` for `ready` when no agent is set on the
-card or the project. A card in `ready` starts by itself once its agent
-is free in the project's working folder.
+only by being started, unless the person holds it; then it moves there
+without a run (state `yours`). `400` for `ready` when no agent is set
+on the card or the project and the person does not hold it.
+
+A card in `ready` starts by itself once its agent is free in the project's
+working folder; one the person holds waits for them.
 
 #### `POST /projects/:slug/cards/:id/send-back`
 
 `{notes}`, required. From `review` back to `ready`; the notes go into
 the history and into the order of the next round. `400` when no agent
-is set on the card or the project.
+is set on the card or the project and the person does not hold it.
 
 #### `POST /projects/:slug/cards/:id/note`
 
@@ -2698,20 +2764,63 @@ project pinned and the card's model set, and a turn starts there with
 Returns `202 {card, agent, session, round, freshSession}`. When the
 agent works on another card in the same folder, the card goes to the
 top of `ready` instead and starts after it: `202 {card, agent, queued:
-true, behind}`. `409` when
-the card is already started, in review or done, or when a turn of its
-previous round still runs in that round's session; `400` when no agent is
-set on the card or the project, or the agent, model or builder does not
-exist.
+true, behind}`. The agent is the card's holder: with a checklist, the
+assignee of the first open item.
+
+`409` when the card is already started, in review or done, when the
+person holds it, or when a turn of its previous round still runs in
+that round's session; `400` when no agent is set on the card or the
+project, or the agent, model or builder does not exist.
 
 #### `POST /projects/:slug/cards/:id/plan`, `…/submit`
 
 `plan`: `{by: {agent, session?}, items: [{text, done?}]}`. `submit`:
 `{by, summary, evidence?, doneWhenMet?}`; the card moves to `review`,
 and the chat that started it gets a `wake` with `about: "system"` and
-`cause: "card"`. Both only while the card is in progress, only for its
+`cause: "card"`. When the first open checklist item belongs to someone
+else, the card goes back to `ready` instead (`handed_over`): an agent
+holder starts it by itself, the person gets the `card:yours` notice.
+Both only while the card is in progress, only for its
 agent, and only from the running round's session when `by.session` is
 given (`403` otherwise).
+
+#### `POST /projects/:slug/cards/:id/check`
+
+`{item, done, note?, by?}`: ticks (`done: true`) or unticks a checklist
+item by its id. Returns `{card}`.
+
+- Without `by`, the person: any item. Ticking the last open item moves
+  the card to `review` when it is in `ideas`, `ready`, or `in_progress`
+  without `run`.
+- With `by: {agent, session?}`: only while the card is in progress and
+  for its running agent (`409`, `403` otherwise, as for `submit`). Its
+  own items; an item of the person only with a `note` (`403` without);
+  another agent's item `403`.
+
+`404` for an unknown item, `409` for an archived card. Ticking does not
+set `changedSinceStart`.
+
+#### `GET /cards`
+
+The cards across projects (**All cards**).
+
+| Query | Meaning |
+|---|---|
+| `scope` | `default`: the cards the person holds (not in `done`), cards in `review`, states `needs_you`, `stuck` and `error`, starred cards, and every live card of a project with `showInOverview`. `all`: every live card. |
+| `holder` | `person` (or `you`), or an agent's name. |
+| `project`, `tag`, `column` | Only that project, tag or column. |
+| `due` | `overdue` (its time passed), `today`, `week` (today and the six days after), in the server's local time. |
+
+```json
+{ "scope": "default", "total": 1,
+  "cards": [ { "id": "HC-14", "title": "Tax documents", "column": "ready",
+               "project": { "slug": "home-cinema", "name": "Home cinema", "color": "#4f46e5" },
+               "holder": { "person": true }, "state": { "kind": "yours" },
+               "dueAt": "2026-12-20T08:00:00.000Z", "…": "…" } ] }
+```
+
+Each card is as on the board, plus `project`. Sorted by project name,
+then board order. `400` for an unknown query value.
 
 #### `GET /cards/:id`
 

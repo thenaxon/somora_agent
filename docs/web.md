@@ -385,6 +385,7 @@ marks everything in it as read.
 | A Sentinel check stopped (errors, or its script copy changed) or used up its wakes for the day | The trigger is resumed and checks again, or is deleted. |
 | `subagents.tools.deny` names a tool somora does not have | The entry is fixed. |
 | A board card is ready for review, stuck, needs you, cannot start, had a turn fail, was not resumed after a restart or lost its session; **Open card** shows it on its board | The card moves on (done, sent back, started, handed in). |
+| A card is yours now, is due (or its early warning), is a new todo for you, or was changed by an agent | See [Projects → Notices](projects.md#notices). |
 
 One thing is one entry. More failures of the same thing only change
 its `since … · n×` line. An entry that resolved itself stays a day,
@@ -789,7 +790,7 @@ These features have their own pages. In short:
 | Window | What it is |
 |---|---|
 | **abilities** | A matrix of tools and skills per agent, plus the health of external MCP servers. A switch takes effect on the agent's next turn. On `codex-cli` the chat shows a `tools changed` marker. The dream tools and the wiki writing tools follow the agent's dreams switch instead; a note in their group says so. |
-| **projects** | Shown with projects enabled. **Overview**: every project with its pointers, working folder, card defaults and the sessions it is pinned to; edit and save, create, archive. **Board**: the project's cards in five columns, each with its state (queued, running, needs you, stuck …), a **Needs me** filter, a card view with **Start**, its history and what ran, review with **Mark done** and **Send back with notes**. Inbox notices about a card have **Open card**. See [Projects → The board](projects.md#the-board). |
+| **projects** | Shown with projects enabled. **Overview**: every project with its pointers, working folder, card defaults and the sessions it is pinned to; edit and save, create, archive. **Board**: the project's cards in five columns, each with its state (waiting for you, queued, running, needs you, stuck …), holder, due date and checklist progress, **Needs me** and **Mine** filters, a card view with **Start**, the checklist, due date and tags, its history and what ran, review with **Mark done** and **Send back with notes**. **All cards**, above the projects, shows the cards across every project that concern you. Inbox notices about a card have **Open card**. See [Projects → The board](projects.md#the-board) and [Cards as todos](projects.md#cards-as-todos). |
 | **team** | Drag agents onto their superior, edit titles and rules, and preview the `# Your team` block every agent gets. Saved to `~/.somora/team.yaml`. |
 | **sentinel** | The triggers that wake agents on their own, with history and a test button. A check trigger also shows its checks and wakes, the last check, the decision model's answer (item by item for a check with `perItem`, with each item's answer in the history), its script (read only), and a dry run in place. |
 | **browser** | One row per agent window of the shared browser. A row opens the live view with tabs, address bar and take-over buttons. A waiting handoff also shows as an **Open browser** notice in its chat. |
@@ -882,7 +883,8 @@ controls on this page:
 | `GET /agents/:agent/sessions/:session/export?format=…` | Session export |
 | `GET /sessions` | Sessions window; pinned sessions in the Projects window |
 | `GET /projects`, `GET /projects/entities`, `GET /projects/card-options`, `POST /projects`, `PATCH /projects/:slug` | Projects window |
-| `GET`/`POST /projects/:slug/cards`, `GET`/`PATCH …/cards/:id`, `POST …/move`, `…/send-back`, `…/note`, `…/archive`, `…/unarchive`, `…/start` | The board |
+| `GET`/`POST /projects/:slug/cards`, `GET`/`PATCH …/cards/:id`, `POST …/move`, `…/send-back`, `…/note`, `…/check`, `…/archive`, `…/unarchive`, `…/start` | The board |
+| `GET /cards` | All cards |
 | `GET /activity/stream` | Status and unread dots |
 | `POST /sessions/:agent/:session/seen` | Marks a session as seen |
 | `GET /dream-states` | Pulse glow and badges |
