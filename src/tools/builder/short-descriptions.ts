@@ -74,10 +74,13 @@ export const BUILDER_SHORT_DESCRIPTIONS: Readonly<Record<string, string>> = {
     'Create a project pointer (slug, name, entity from entity_list, paths, `workdir` = its repository folder). ' +
     'Pin it with project_focus to make workdir the working directory.',
   project_focus: 'Pin a project to this session (its workdir becomes the working directory) or clear the pin.',
-  card_get: 'Read a board card by id (e.g. HC-12): its execution, working instructions, done-when, description and history.',
+  card_get: 'Read a board card by id (e.g. HC-12): its execution, working instructions, done-when, description, checklist and history.',
   card_plan: 'Set your plan for the card you work on (replaces the previous one). Call it first.',
   card_note: "Add a note to a card's history: progress, a problem, what blocks you.",
-  card_submit: 'Hand in your card for review: summary, evidence (commits, files, tests), what of done-when is met.',
+  card_check: "Tick your item of the card's checklist by its id (c2); an item of the person only with a note saying why.",
+  card_submit:
+    'Hand in your card for review: summary, evidence (commits, files, tests), what of done-when is met. ' +
+    'With checklist items for others open, it is passed on to them instead.',
   memory_search: 'Search your memory notes, the shared wiki and the vault for a query; returns matching notes.',
   memory_get: 'Read one memory or wiki note by slug.',
   time_now: 'Current date and time (optionally for a timezone).',

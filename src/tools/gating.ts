@@ -108,6 +108,7 @@ export const BUILDER_TOOL_ALLOW: readonly string[] = [
   'card_get',
   'card_plan',
   'card_note',
+  'card_check',
   'card_submit',
   'memory_search',
   'memory_get',

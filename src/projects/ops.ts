@@ -18,7 +18,7 @@ import { validatePathRef } from './scheme.ts';
 import { listProjects } from './store.ts';
 import { CARD_EXECUTION_MODES, CARD_PREFIX_RE, type CardDefaults, type ProjectFrontmatter } from './types.ts';
 
-export const SET_FIELD_NAMES = ['name', 'description', 'color', 'expires', 'workdir'] as const;
+export const SET_FIELD_NAMES = ['name', 'description', 'color', 'expires', 'workdir', 'showInOverview'] as const;
 
 const CardDefaultsInput = z
   .object({
@@ -33,7 +33,7 @@ const CardDefaultsInput = z
   .strict();
 
 export const ProjectOpSchema = z.discriminatedUnion('op', [
-  z.object({ op: z.literal('set_field'), field: z.enum(SET_FIELD_NAMES), value: z.string().nullable() }),
+  z.object({ op: z.literal('set_field'), field: z.enum(SET_FIELD_NAMES), value: z.union([z.string(), z.boolean()]).nullable() }),
   z.object({ op: z.literal('set_entity'), entity: z.string().min(1) }),
   z.object({ op: z.literal('add_path'), ref: z.string().min(1), label: z.string().min(1).optional() }),
   z.object({ op: z.literal('remove_path'), ref: z.string().min(1) }),
@@ -80,6 +80,15 @@ export function applyProjectOps(current: ProjectFrontmatter, ops: ProjectOp[], c
   for (const op of ops) {
     switch (op.op) {
       case 'set_field': {
+        if (op.field === 'showInOverview') {
+          // A flag: true or "true" sets it; false, "false", null or "" clears it.
+          const v = typeof op.value === 'string' ? op.value.trim().toLowerCase() : op.value;
+          if (v === true || v === 'true') next.showInOverview = true;
+          else if (v === false || v === 'false' || v === null || v === '') delete next.showInOverview;
+          else throw new Error(`set_field showInOverview: value must be true or false, not '${String(op.value)}'`);
+          break;
+        }
+        if (typeof op.value === 'boolean') throw new Error(`set_field ${op.field}: value must be a string or null`);
         const value = op.value;
         if (op.field === 'name') {
           if (value === null || value.trim().length === 0) throw new Error('set_field name: value must be a non-empty string');

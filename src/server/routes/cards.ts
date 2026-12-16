@@ -15,12 +15,14 @@ import {
   boardOf,
   CardError,
   changedSinceStart,
+  checkItem,
   configureCardRuntime,
   createCard,
   editCard,
   findCardProject,
   flushUsed,
   getCard,
+  holderOf,
   moveCard,
   sendBack,
   setArchived,
@@ -28,7 +30,7 @@ import {
   startCard,
   submitCard,
 } from '../../projects/cards/service.ts';
-import { CARD_COLUMNS, type Card, type CardActor } from '../../projects/cards/types.ts';
+import { AssigneeSchema, CARD_COLUMNS, type Assignee, type Card, type CardActor } from '../../projects/cards/types.ts';
 import { readProject } from '../../projects/store.ts';
 import { PROJECT_SLUG_RE, type ProjectFrontmatter } from '../../projects/types.ts';
 import type { TurnOrigin } from '../../types/turn-origin.ts';
@@ -68,6 +70,21 @@ const ExecutionInput = z
   .nullable()
   .optional();
 
+// The todo fields (owner, checklist, tags, due, star); their rules are the service's.
+const TodoInput = {
+  owner: AssigneeSchema.nullable().optional(),
+  checklist: z
+    .array(z.object({ id: z.string().optional(), text: z.string(), assignee: AssigneeSchema.nullable().optional() }).strict())
+    .nullable()
+    .optional(),
+  tags: z.array(z.string()).nullable().optional(),
+  due: z
+    .object({ at: z.string(), warn: z.object({ before: z.string() }).strict().nullable().optional() })
+    .strict()
+    .nullable()
+    .optional(),
+  starred: z.boolean().optional(),
+};
 const CreateBody = z.object({
   title: z.string(),
   description: z.string().optional(),
@@ -75,6 +92,7 @@ const CreateBody = z.object({
   execution: ExecutionInput,
   instructions: z.string().nullable().optional(),
   doneWhen: z.string().nullable().optional(),
+  ...TodoInput,
   by: ByAgent.optional(),
 });
 const EditBody = z
@@ -84,6 +102,7 @@ const EditBody = z
     execution: ExecutionInput,
     instructions: z.string().nullable().optional(),
     doneWhen: z.string().nullable().optional(),
+    ...TodoInput,
   })
   .strict();
 const MoveBody = z.object({ column: z.enum(CARD_COLUMNS), index: z.number().int().min(0).optional() });
@@ -92,6 +111,7 @@ const NoteBody = z.object({ text: z.string(), by: ByAgent.optional() });
 const StartBody = z.object({ by: ByAgent.optional() });
 const PlanBody = z.object({ by: ByAgent, items: z.array(z.object({ text: z.string(), done: z.boolean().optional() })).min(1) });
 const SubmitBody = z.object({ by: ByAgent, summary: z.string(), evidence: z.string().optional(), doneWhenMet: z.string().optional() });
+const CheckBody = z.object({ item: z.string().min(1), done: z.boolean(), note: z.string().optional(), by: ByAgent.optional() });
 
 /** What a card looks like to a client: the card plus what the server knows about it right now. */
 export interface CardView extends Card {
@@ -99,13 +119,15 @@ export interface CardView extends Card {
   running: boolean;
   /** The specification changed after this round started. */
   changedSinceStart: boolean;
-  /** Queued, waiting for its model, running, needs you, idle, stuck, error — or null. */
+  /** Yours, queued, waiting for its model, running, needs you, idle, stuck, error — or null. */
   state: CardState | null;
+  /** Who holds the card now (the relay): the person, an agent, or null when none is named. */
+  holder: Assignee | null;
 }
 
 function viewWith(project: ProjectFrontmatter, card: Card, state: CardState | null): CardView {
   const running = card.column === 'in_progress' && card.run ? getSessionLockStatus(card.run.agent, card.run.session).busy : false;
-  return { ...card, running, changedSinceStart: changedSinceStart(project, card), state };
+  return { ...card, running, changedSinceStart: changedSinceStart(project, card), state, holder: holderOf(project, card) };
 }
 
 async function view(project: ProjectFrontmatter, card: Card): Promise<CardView> {
@@ -457,6 +479,18 @@ export function registerCardRoutes(app: Hono, deps: { inbox?: Inbox; tick?: bool
       if (!b.ok) return b.res;
       const { by, ...input } = b.data;
       const card = await submitCard(slug, id, input, actor(by));
+      return c.json({ card: await view(await projectOf(slug), card) });
+    }),
+  );
+
+  // Tick or untick a checklist item: the person any; an agent only on its
+  // running card, its own items, the person's only with a note.
+  app.post('/projects/:slug/cards/:id/check', (c) =>
+    act(c, async (slug, id) => {
+      const b = await body(c, CheckBody);
+      if (!b.ok) return b.res;
+      const { by, ...input } = b.data;
+      const card = await checkItem(slug, id, input, actor(by));
       return c.json({ card: await view(await projectOf(slug), card) });
     }),
   );

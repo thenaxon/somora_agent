@@ -349,8 +349,9 @@ export const projectUpdate: ToolDefinition<z.infer<typeof UpdateInput>> = {
     '  ] }\n' +
     '\n' +
     'Supported ops (each `op` value has its own required fields — see the input schema):\n' +
-    '  - set_field { field: name|description|color|expires|workdir, value: string|null }\n' +
-    '      value=null clears optional fields (cannot clear name).\n' +
+    '  - set_field { field: name|description|color|expires|workdir|showInOverview, value: string|boolean|null }\n' +
+    '      value=null clears optional fields (cannot clear name). showInOverview: true puts all live cards\n' +
+    '      of the project in the cross-project card overview; false or null takes them out.\n' +
     '  - set_entity { entity: string } — one of entity_list.\n' +
     '  - add_path { ref: string, label?: string }\n' +
     '      `ref` is scheme-inferred: `https://…` / `~/abs` or `/abs` / `<resource>:/path`.\n' +
@@ -380,11 +381,13 @@ export const projectUpdate: ToolDefinition<z.infer<typeof UpdateInput>> = {
           oneOf: [
             {
               type: 'object',
-              description: 'Replace a top-level frontmatter field. `value: null` clears optional fields (cannot clear name).',
+              description:
+                'Replace a top-level frontmatter field. `value: null` clears optional fields (cannot clear name). ' +
+                'showInOverview takes true or false: all live cards of the project in the card overview.',
               properties: {
                 op: { const: 'set_field' },
-                field: { enum: ['name', 'description', 'color', 'expires', 'workdir'] },
-                value: { type: ['string', 'null'] },
+                field: { enum: ['name', 'description', 'color', 'expires', 'workdir', 'showInOverview'] },
+                value: { type: ['string', 'boolean', 'null'] },
               },
               required: ['op', 'field', 'value'],
               additionalProperties: false,

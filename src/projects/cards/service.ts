@@ -7,6 +7,11 @@
 //     person's, through the routes the clients use.
 //   - Nobody drags a card into In progress: that column means "started",
 //     and only a start puts a card there, with its session.
+//   - The relay (cards as todos): a card with a checklist is held by
+//     whoever the first open item belongs to. A hand-in with items for
+//     someone else still open sends it back to Ready for the next holder
+//     instead of to Review: an agent holder starts by itself, the person
+//     gets a notice. A card held by the person never starts by itself.
 //
 // Writes run under the project's cards lock (store.ts), so two starts of
 // the same card cannot both win: the second sees In progress and gets 409.
@@ -30,13 +35,18 @@ import { listProjects, readProject, writeProject } from '../store.ts';
 import { CARD_PREFIX_RE, type ProjectFrontmatter } from '../types.ts';
 import { appendCardEvent, listCardIds, listCards, readCard, readCardHistory, withCardsLock, writeCard } from './store.ts';
 import {
+  AssigneeSchema,
   CARD_ID_RE,
+  CHECKLIST_ITEM_ID_RE,
+  DURATION_RE,
+  type Assignee,
   type Card,
   type CardActor,
   type CardColumn,
   type CardEvent,
   type CardExecution,
   type CardUsed,
+  type ChecklistItem,
 } from './types.ts';
 
 export class CardError extends Error {
@@ -81,7 +91,7 @@ export interface CardNotice {
 }
 
 /** Inbox keys of a card's notices: one per kind of thing, per card. */
-export const NOTICE_KINDS = ['review', 'stuck', 'error', 'needs'] as const;
+export const NOTICE_KINDS = ['review', 'stuck', 'error', 'needs', 'yours'] as const;
 export const noticeKey = (kind: (typeof NOTICE_KINDS)[number], slug: string, id: string): string => `card:${kind}:${slug}/${id}`;
 export const cardUrl = (slug: string, id: string): string => `somora:card/${slug}/${id}`;
 
@@ -203,10 +213,57 @@ export function effectiveSpec(project: ProjectFrontmatter, card: Card): CardSpec
   };
 }
 
+/** The specification as the agent `agent` works it. The card's execution
+ *  (model, mode, tool, builder) belongs to the card's agent: another
+ *  holder (the relay) works its items itself, with its own model. The
+ *  working instructions and "done when" stay. */
+export function specFor(project: ProjectFrontmatter, card: Card, agent: string): CardSpec {
+  const spec = effectiveSpec(project, card);
+  if (!card.owner && spec.execution.agent === agent) return spec;
+  return { ...spec, execution: { agent } };
+}
+
+/** The fingerprint covers the checklist's texts and assignees, not what
+ *  is ticked: ticking is work on the card, not a change to it. A card
+ *  without a checklist hashes as before. */
 export function specHash(card: Card, spec: CardSpec): string {
-  const body = JSON.stringify({ t: card.title, d: card.description, s: spec });
+  const checklist = card.checklist?.length ? { c: card.checklist.map((i) => ({ t: i.text, a: i.assignee ?? null })) } : {};
+  const body = JSON.stringify({ t: card.title, d: card.description, s: spec, ...checklist });
   return createHash('sha256').update(body).digest('hex').slice(0, 16);
 }
+
+// ── who holds the card ─────────────────────────────────────────────
+
+/** The card's owner: the person, or its agent (the card's own or the
+ *  project default); null when neither names one. */
+export function ownerOf(project: ProjectFrontmatter, card: Card): Assignee | null {
+  if (card.owner && 'person' in card.owner) return { person: true };
+  const agent = effectiveSpec(project, card).execution.agent;
+  return agent ? { agent } : null;
+}
+
+/** The checklist items still open, each with whom it belongs to. */
+export function openItems(project: ProjectFrontmatter, card: Card): Array<{ item: ChecklistItem; holder: Assignee | null }> {
+  const owner = ownerOf(project, card);
+  return (card.checklist ?? []).filter((i) => !i.done).map((item) => ({ item, holder: item.assignee ?? owner }));
+}
+
+/**
+ * Who holds the card now (design §4), derived, never stored: whoever
+ * the first open checklist item belongs to (an item without assignee is
+ * the owner's); with nothing open, or no checklist, the owner. Null when
+ * no agent is named anywhere and the person does not own it.
+ */
+export function holderOf(project: ProjectFrontmatter, card: Card): Assignee | null {
+  return openItems(project, card)[0]?.holder ?? ownerOf(project, card);
+}
+
+/** `human` for the person, else the agent's name: as the history writes actors. */
+export function holderName(a: Assignee): string {
+  return 'person' in a ? 'human' : a.agent;
+}
+
+const isPerson = (a: Assignee | null): boolean => Boolean(a && 'person' in a);
 
 /** The folder a card's work happens in, for "one card per agent and
  *  folder" (design §0.8): the project's working folder as a real path,
@@ -255,9 +312,10 @@ export async function occupantOf(agent: string, folder: string, exceptId?: strin
   return null;
 }
 
-/** Ready means "start when the agent is free": a card there needs one. */
+/** Ready means "start when the agent is free": a card there needs one —
+ *  or is held by the person, who takes it from there. */
 function requireAgentForReady(project: ProjectFrontmatter, card: Card): void {
-  if (!effectiveSpec(project, card).execution.agent) {
+  if (!holderOf(project, card)) {
     throw new CardError(`card ${card.id} names no agent and project '${project.slug}' has no default agent — pick an agent before it goes to Ready`, 400);
   }
 }
@@ -265,7 +323,12 @@ function requireAgentForReady(project: ProjectFrontmatter, card: Card): void {
 /** Has the specification changed since the running round started? */
 export function changedSinceStart(project: ProjectFrontmatter, card: Card): boolean {
   if (card.column !== 'in_progress' || !card.run) return false;
-  return specHash(card, effectiveSpec(project, card)) !== card.run.specHash;
+  return specHash(card, runSpec(project, card, card.run)) !== card.run.specHash;
+}
+
+/** The specification of a round: the card's, or the holder's in a relay round. */
+function runSpec(project: ProjectFrontmatter, card: Card, run: { agent: string; relay?: true }): CardSpec {
+  return run.relay ? specFor(project, card, run.agent) : effectiveSpec(project, card);
 }
 
 // ── writing ────────────────────────────────────────────────────────
@@ -300,7 +363,128 @@ function cleanExecution(e: Partial<Record<keyof CardExecution, string | null | u
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-export interface CardCreateInput {
+// ── the todo fields: owner, checklist, tags, due, star ─────────────
+
+export interface ChecklistItemInput {
+  /** An existing item's id keeps it (and whether it is ticked); new items get one. */
+  id?: string;
+  text: string;
+  /** Absent or null: the card's owner. */
+  assignee?: Assignee | null;
+}
+
+export interface CardDueInput {
+  at: string;
+  warn?: { before: string } | null;
+}
+
+export interface CardTodoInput {
+  /** `{ person: true }` makes it the person's todo; `{ agent }` is the same as `execution.agent`. Null clears. */
+  owner?: Assignee | null;
+  checklist?: ChecklistItemInput[] | null;
+  tags?: string[] | null;
+  due?: CardDueInput | null;
+  starred?: boolean;
+}
+
+const MAX_CHECKLIST = 100;
+const MAX_ITEM_TEXT = 500;
+const MAX_TAGS = 20;
+const MAX_TAG = 40;
+
+async function validateAssignee(a: Assignee, what: string): Promise<void> {
+  if (!AssigneeSchema.safeParse(a).success) throw new CardError(`${what}: expected { person: true } or { agent: "<name>" }`, 400);
+  if ('agent' in a && !(await loadPersona(a.agent).catch(() => null))) throw new CardError(`${what}: agent '${a.agent}' does not exist`, 400);
+}
+
+/**
+ * The owner and the execution together: `owner: { agent }` is the card's
+ * agent and goes into `execution.agent` (the one place it is kept);
+ * `owner: { person: true }` is stored and leaves no agent on the card.
+ * Disagreeing values are refused.
+ */
+function settleOwner(owner: Assignee | null | undefined, execution: CardExecution | undefined): { owner?: Assignee; execution?: CardExecution } {
+  if (!owner) return execution ? { execution } : {};
+  if ('agent' in owner) {
+    if (execution?.agent && execution.agent !== owner.agent) {
+      throw new CardError(`owner '${owner.agent}' and execution.agent '${execution.agent}' disagree — a card's agent is its owner`, 400);
+    }
+    return { execution: { ...(execution ?? {}), agent: owner.agent } };
+  }
+  if (execution?.agent) {
+    throw new CardError(`a card the person owns names no agent (execution.agent is '${execution.agent}') — put agents on the checklist items they do`, 400);
+  }
+  return { owner: { person: true }, ...(execution ? { execution } : {}) };
+}
+
+/** A clean checklist: trimmed texts, ids kept or given, ticks of kept
+ *  items carried over from `before`. Empty → undefined. */
+async function cleanChecklist(input: ChecklistItemInput[] | null | undefined, before: ChecklistItem[] = []): Promise<ChecklistItem[] | undefined> {
+  if (!input || input.length === 0) return undefined;
+  if (input.length > MAX_CHECKLIST) throw new CardError(`a checklist holds at most ${MAX_CHECKLIST} items`, 400);
+  const was = new Map(before.map((i) => [i.id, i] as const));
+  const ids = new Set<string>();
+  for (const [n, i] of input.entries()) {
+    if (i.id === undefined) continue;
+    const id = i.id.trim();
+    if (!CHECKLIST_ITEM_ID_RE.test(id)) throw new CardError(`checklist item ${n + 1}: '${i.id}' is not an item id (a letter, then letters or digits, e.g. c3)`, 400);
+    if (ids.has(id)) throw new CardError(`checklist item ${n + 1}: id '${id}' is used twice`, 400);
+    ids.add(id);
+  }
+  let next = Math.max(0, ...[...ids, ...was.keys()].map((id) => Number(/^c([0-9]+)$/.exec(id)?.[1] ?? 0))) + 1;
+  const out: ChecklistItem[] = [];
+  for (const [n, i] of input.entries()) {
+    const text = cleanText(i.text);
+    if (!text) throw new CardError(`checklist item ${n + 1}: text is required`, 400);
+    if (text.length > MAX_ITEM_TEXT) throw new CardError(`checklist item ${n + 1}: text is longer than ${MAX_ITEM_TEXT} characters`, 400);
+    if (i.assignee) await validateAssignee(i.assignee, `checklist item ${n + 1}`);
+    const id = i.id?.trim() ?? `c${next++}`;
+    const done = was.get(id)?.done;
+    out.push({ id, text, ...(i.assignee ? { assignee: 'person' in i.assignee ? { person: true } : { agent: i.assignee.agent } } : {}), ...(done ? { done } : {}) });
+  }
+  return out;
+}
+
+function cleanTags(input: string[] | null | undefined): string[] | undefined {
+  if (!input) return undefined;
+  const tags = [...new Set(input.map((t) => t.trim()).filter((t) => t !== ''))];
+  for (const t of tags) {
+    if (t.length > MAX_TAG || /[\n,]/.test(t)) throw new CardError(`tag '${t}': at most ${MAX_TAG} characters, no commas or line breaks`, 400);
+  }
+  if (tags.length > MAX_TAGS) throw new CardError(`a card has at most ${MAX_TAGS} tags`, 400);
+  return tags.length > 0 ? tags : undefined;
+}
+
+/** A real calendar date (and time), as `DUE_AT_RE` writes it. */
+function validDueAt(at: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(at);
+  if (!m) return false;
+  const [y, mo, d, h = '0', mi = '0', se = '0'] = m.slice(1).map((v) => v ?? '0') as string[];
+  const days = new Date(Date.UTC(Number(y), Number(mo), 0)).getUTCDate();
+  return Number(mo) >= 1 && Number(mo) <= 12 && Number(d) >= 1 && Number(d) <= days && Number(h) < 24 && Number(mi) < 60 && Number(se) < 60;
+}
+
+function cleanDue(input: CardDueInput | null | undefined): Card['due'] {
+  if (!input) return undefined;
+  const at = typeof input.at === 'string' ? input.at.trim() : '';
+  if (!validDueAt(at)) throw new CardError(`due.at '${input.at}' is not a date: use 2026-12-20 or 2026-12-20T14:00`, 400);
+  if (!input.warn) return { at };
+  const before = typeof input.warn.before === 'string' ? input.warn.before.trim() : '';
+  if (!DURATION_RE.test(before)) throw new CardError(`due.warn.before '${input.warn.before}' is not a lead time: use e.g. 30m, 3h, 1d, 2w`, 400);
+  return { at, warn: { before } };
+}
+
+/** The todo fields of a create, or the changed ones of an edit, cleaned and checked. */
+async function cleanTodo(input: CardTodoInput, before?: Card): Promise<Partial<Pick<Card, 'checklist' | 'tags' | 'due' | 'starred'>>> {
+  const out: Partial<Pick<Card, 'checklist' | 'tags' | 'due' | 'starred'>> = {};
+  if (input.checklist !== undefined) out.checklist = await cleanChecklist(input.checklist, before?.checklist);
+  if (input.tags !== undefined) out.tags = cleanTags(input.tags);
+  if (input.due !== undefined) out.due = cleanDue(input.due);
+  if (input.starred !== undefined) out.starred = input.starred ? true : undefined;
+  return out;
+}
+
+export interface CardCreateInput extends CardTodoInput {
   title: string;
   description?: string;
   column?: CardColumn;
@@ -312,8 +496,11 @@ export interface CardCreateInput {
 export async function createCard(slug: string, input: CardCreateInput, by: CardActor, config: Config): Promise<Card> {
   const title = cleanText(input.title);
   if (!title) throw new CardError('title is required', 400);
-  const execution = cleanExecution(input.execution);
+  if (input.owner) await validateAssignee(input.owner, 'owner');
+  const settled = settleOwner(input.owner, cleanExecution(input.execution));
+  const execution = settled.execution;
   await validateExecution(execution, config);
+  const todo = await cleanTodo(input);
   // An agent's idea waits for the person; it never lands in Ready.
   const column: CardColumn = isAgent(by) ? 'ideas' : (input.column ?? 'ideas');
   if (column !== 'ideas' && column !== 'ready') throw new CardError(`a new card goes to ideas or ready, not ${column}`, 400);
@@ -340,6 +527,11 @@ export async function createCard(slug: string, input: CardCreateInput, by: CardA
       ...(doneWhen ? { doneWhen } : {}),
       archived: false,
       round: 0,
+      ...(settled.owner ? { owner: settled.owner } : {}),
+      ...(todo.checklist ? { checklist: todo.checklist } : {}),
+      ...(todo.tags ? { tags: todo.tags } : {}),
+      ...(todo.due ? { due: todo.due } : {}),
+      ...(todo.starred ? { starred: true } : {}),
       description: (input.description ?? '').trim(),
     };
     if (column === 'ready') requireAgentForReady(project, card);
@@ -351,7 +543,7 @@ export async function createCard(slug: string, input: CardCreateInput, by: CardA
   });
 }
 
-export interface CardEditInput {
+export interface CardEditInput extends CardTodoInput {
   title?: string;
   description?: string;
   execution?: Partial<Record<keyof CardExecution, string | null>> | null;
@@ -362,12 +554,30 @@ export interface CardEditInput {
 /** The person edits the card. A running round keeps the specification
  *  it started with; the board shows "changed since start". */
 export async function editCard(slug: string, id: string, patch: CardEditInput, config: Config): Promise<Card> {
-  const execution = patch.execution === undefined ? undefined : cleanExecution(patch.execution);
-  if (patch.execution !== undefined) await validateExecution(execution, config);
+  if (patch.owner) await validateAssignee(patch.owner, 'owner');
+  const patchExecution = patch.execution === undefined ? undefined : cleanExecution(patch.execution);
+  if (patch.execution !== undefined) await validateExecution(patchExecution, config);
   return withCardsLock(slug, async () => {
     const card = await cardOrThrow(slug, id);
     const next: Card = { ...card };
     const fields: string[] = [];
+    // Owner and execution are settled together (an agent owner is execution.agent).
+    const settled = settleOwner(patch.owner !== undefined ? patch.owner : card.owner, patch.execution !== undefined ? patchExecution : card.execution);
+    const execution = settled.execution;
+    if (JSON.stringify(settled.owner ?? null) !== JSON.stringify(card.owner ?? null)) {
+      if (settled.owner) next.owner = settled.owner;
+      else delete next.owner;
+      fields.push('owner');
+    }
+    const todo = await cleanTodo(patch, card);
+    for (const key of ['checklist', 'tags', 'due', 'starred'] as const) {
+      if (!(key in todo)) continue;
+      const v = todo[key];
+      if (JSON.stringify(v ?? null) === JSON.stringify(card[key] ?? null)) continue;
+      if (v === undefined) delete next[key];
+      else (next as unknown as Record<string, unknown>)[key] = v;
+      fields.push(key);
+    }
     if (patch.title !== undefined) {
       const t = cleanText(patch.title);
       if (!t) throw new CardError('title cannot be empty', 400);
@@ -377,7 +587,8 @@ export async function editCard(slug: string, id: string, patch: CardEditInput, c
       next.description = patch.description.trim();
       fields.push('description');
     }
-    if (patch.execution !== undefined && JSON.stringify(execution ?? null) !== JSON.stringify(card.execution ?? null)) {
+    if (JSON.stringify(execution ?? null) !== JSON.stringify(card.execution ?? null)) {
+      if (patch.execution === undefined) await validateExecution(execution, config);
       if (execution) next.execution = execution;
       else delete next.execution;
       fields.push('execution');
@@ -391,10 +602,12 @@ export async function editCard(slug: string, id: string, patch: CardEditInput, c
       fields.push(key);
     }
     if (fields.length === 0) return card;
-    if (next.column === 'ready') requireAgentForReady(await projectOrThrow(slug), next);
+    const project = await projectOrThrow(slug);
+    if (next.column === 'ready') requireAgentForReady(project, next);
     next.updated = now();
     await writeCard(slug, next);
     await record(slug, next, { ts: next.updated, by: 'human', round: next.round, type: 'edited', fields });
+    if (!isPerson(holderOf(project, next))) resolveNotices(slug, id, ['yours']);
     runtime.changed(slug, id);
     return next;
   });
@@ -500,20 +713,87 @@ export async function setPlan(slug: string, id: string, items: Array<{ text: str
   });
 }
 
+export interface CheckInput {
+  item: string;
+  done: boolean;
+  note?: string;
+}
+
+/**
+ * Tick or untick a checklist item (design §4.1). The person ticks any
+ * item. An agent only while the card is In progress and it is the card's
+ * running agent: its own items freely, an item of the person only with
+ * a note saying why (recorded), nobody else's. Ticking is no change to
+ * the specification ("changed since start" stays as it was).
+ */
+export async function checkItem(slug: string, id: string, input: CheckInput, by: CardActor): Promise<Card> {
+  const note = cleanText(input.note);
+  return withCardsLock(slug, async () => {
+    const card = await cardOrThrow(slug, id);
+    if (card.archived) throw new CardError(`card ${id} is archived — restore it first`, 409);
+    const at = (card.checklist ?? []).findIndex((i) => i.id === input.item.trim());
+    if (at < 0) throw new CardError(`card ${id} has no checklist item '${input.item}'${card.checklist?.length ? ` (items: ${card.checklist.map((i) => i.id).join(', ')})` : ''}`, 404);
+    const project = await projectOrThrow(slug);
+    const item = card.checklist![at]!;
+    if (isAgent(by)) {
+      requireCardAgent(card, by, 'check');
+      // An item without assignee is the owner's; with no owner named, the running agent's.
+      const a = item.assignee ?? ownerOf(project, card) ?? { agent: by.agent };
+      if ('person' in a) {
+        if (!note) throw new CardError(`item ${item.id} belongs to the person — tick it only with a note saying why (e.g. "the person told me it is done")`, 403);
+      } else if (a.agent !== by.agent) {
+        throw new CardError(`item ${item.id} belongs to ${a.agent}, not to ${by.agent}`, 403);
+      }
+    }
+    if (Boolean(item.done) === input.done) return card;
+    const ts = now();
+    const nextItem: ChecklistItem = { ...item };
+    if (input.done) nextItem.done = { at: ts, by: actorName(by), ...(note ? { note } : {}) };
+    else delete nextItem.done;
+    const checklist = card.checklist!.map((i, n) => (n === at ? nextItem : i));
+    const next: Card = { ...card, checklist, updated: ts };
+    await writeCard(slug, next);
+    await record(slug, next, { ts, by: actorName(by), round: card.round, type: 'checked', item: item.id, done: input.done, ...(note ? { note } : {}) });
+    logger.info({ msg: 'cards.checked', project: slug, id, item: item.id, done: input.done, by: actorName(by) });
+    // The person did their part: the next holder is an agent (it starts
+    // from Ready by itself), and "yours" is over.
+    if (!isPerson(holderOf(project, next))) resolveNotices(slug, id, ['yours']);
+    runtime.changed(slug, id);
+    return next;
+  });
+}
+
 export interface SubmitInput {
   summary: string;
   evidence?: string;
   doneWhenMet?: string;
 }
 
+/** How a person-held item reads in a notice or a brief. */
+function itemList(items: ChecklistItem[]): string {
+  return items.map((i) => i.text).join('; ');
+}
+
+/**
+ * The card's agent hands it in. Open checklist items for someone else
+ * (the first open one is not its own) pass the card on — the relay: back
+ * to Ready with `handed_over`, where an agent holder starts by itself and
+ * the person gets a notice. Otherwise it goes to Review, as always.
+ */
 export async function submitCard(slug: string, id: string, input: SubmitInput, by: CardActor): Promise<Card> {
   const summary = cleanText(input.summary);
   if (!summary) throw new CardError('summary is required', 400);
+  let passedTo: Assignee | null = null;
   const result = await withCardsLock(slug, async () => {
     const card = await cardOrThrow(slug, id);
     requireCardAgent(card, by, 'submit');
+    const project = await projectOrThrow(slug);
     const ts = now();
-    const next: Card = { ...card, column: 'review', order: endOrder(await listCards(slug), 'review', id), updated: ts };
+    const runAgent = card.run!.agent;
+    const nextHolder = openItems(project, card)[0]?.holder ?? null;
+    passedTo = nextHolder && ('person' in nextHolder || nextHolder.agent !== runAgent) ? nextHolder : null;
+    const to: CardColumn = passedTo ? 'ready' : 'review';
+    const next: Card = { ...card, column: to, order: endOrder(await listCards(slug), to, id), updated: ts };
     await writeCard(slug, next);
     const evidence = cleanText(input.evidence);
     const doneWhenMet = cleanText(input.doneWhenMet);
@@ -526,8 +806,24 @@ export async function submitCard(slug: string, id: string, input: SubmitInput, b
       ...(evidence ? { evidence } : {}),
       ...(doneWhenMet ? { doneWhenMet } : {}),
     });
-    logger.info({ msg: 'cards.submitted', project: slug, id, round: card.round, agent: card.run?.agent });
     resolveNotices(slug, id, ['stuck', 'error', 'needs']);
+    if (passedTo) {
+      const toName = holderName(passedTo);
+      await record(slug, next, { ts, by: actorName(by), round: card.round, type: 'handed_over', from: runAgent, to: toName });
+      logger.info({ msg: 'cards.handed_over', project: slug, id, round: card.round, from: runAgent, to: toName });
+      if ('person' in passedTo) {
+        const mine = openItems(project, next).filter((o) => isPerson(o.holder)).map((o) => o.item);
+        runtime.raiseNotice(noticeKey('yours', slug, id), {
+          level: 'info',
+          title: `${id} is yours now`,
+          text: `"${card.title}": ${runAgent} handed it over (round ${card.round}). Open for you: ${itemList(mine)}`,
+          url: cardUrl(slug, id),
+        });
+      }
+      runtime.changed(slug, id);
+      return next;
+    }
+    logger.info({ msg: 'cards.submitted', project: slug, id, round: card.round, agent: card.run?.agent });
     runtime.raiseNotice(noticeKey('review', slug, id), {
       level: 'info',
       title: `${id} ready for review`,
@@ -549,7 +845,10 @@ export async function submitCard(slug: string, id: string, input: SubmitInput, b
   // started from its own session (then the agent already knows).
   const from = result.run?.startedFrom;
   if (from && !(from.agent === result.run!.agent && from.session === result.run!.session)) {
-    const text = `[card ${id}] "${result.title}" is in Review (round ${result.round}), handed in by ${result.run!.agent}.\nSummary: ${summary}`;
+    const handed = passedTo as Assignee | null;
+    const text = handed
+      ? `[card ${id}] "${result.title}" was passed on to ${'person' in handed ? 'the person' : handed.agent} (round ${result.round}), handed over by ${result.run!.agent}: checklist items for them are open.\nSummary: ${summary}`
+      : `[card ${id}] "${result.title}" is in Review (round ${result.round}), handed in by ${result.run!.agent}.\nSummary: ${summary}`;
     void runtime.dispatchWake({ agent: from.agent, session: from.session, text, ref: `card-${id}-r${result.round}` }).catch((err: unknown) => {
       logger.warn({ msg: 'cards.submit_wake_failed', project: slug, id, to: `${from.agent}/${from.session}`, err: (err as Error).message });
     });
@@ -625,6 +924,25 @@ function indent(text: string): string {
     .join('\n');
 }
 
+/** The brief's checklist section (design §4.2): every item, its state
+ *  and whom it belongs to, the agent's own marked. Empty without one. */
+function checklistLines(project: ProjectFrontmatter, card: Card, agent: string | undefined): string[] {
+  if (!card.checklist?.length) return [];
+  const owner = ownerOf(project, card);
+  const out = ['Checklist (the card is passed along it: whoever the first open item belongs to holds the card):'];
+  for (const item of card.checklist) {
+    const a = item.assignee ?? owner;
+    const who = !a ? 'unassigned' : 'person' in a ? 'the person' : a.agent === agent ? 'YOU' : a.agent;
+    out.push(`- [${item.done ? 'x' : ' '}] ${item.id}: ${item.text} — ${who}${item.done?.note ? ` (ticked: ${item.done.note})` : ''}`);
+  }
+  out.push(
+    'Work only on your items (marked YOU). Tick each with card_check when it is done, then call card_submit. ' +
+      'If items for others are still open then, the card is passed on to the next one instead of going to Review. ' +
+      'Tick an item of the person only when the person told you it is done, and say so in the note.',
+  );
+  return out;
+}
+
 /** The order the card's turn carries. */
 export function cardBrief(project: ProjectFrontmatter, card: Card, spec: CardSpec, round: number, opts: { notes?: string; sameSession: boolean }): string {
   const e = spec.execution;
@@ -640,6 +958,8 @@ export function cardBrief(project: ProjectFrontmatter, card: Card, spec: CardSpe
   }
   if (spec.doneWhen) lines.push('', 'Done when:', indent(spec.doneWhen));
   if (card.description) lines.push('', 'Description:', indent(card.description));
+  const checklist = checklistLines(project, card, e.agent);
+  if (checklist.length) lines.push('', ...checklist);
   if (opts.notes) {
     lines.push('', `Round ${round}: the card came back from Review with these notes:`, indent(opts.notes));
     lines.push(
@@ -691,6 +1011,8 @@ function historyDigest(history: CardEvent[], afterRound = 0): string {
     else if (ev.type === 'note') out.push(`round ${ev.round} note (${ev.by}): ${ev.text}`);
     else if (ev.type === 'submitted') out.push(`round ${ev.round} handed in: ${ev.summary}${ev.evidence ? ` — evidence: ${ev.evidence}` : ''}`);
     else if (ev.type === 'sent_back') out.push(`round ${ev.round} sent back: ${ev.notes}`);
+    else if (ev.type === 'handed_over') out.push(`round ${ev.round} passed on to ${ev.to === 'human' ? 'the person' : ev.to}`);
+    else if (ev.type === 'checked') out.push(`round ${ev.round} item ${ev.item} ${ev.done ? 'ticked' : 'unticked'} by ${ev.by === 'human' ? 'the person' : ev.by}${ev.note ? `: ${ev.note}` : ''}`);
   }
   return out.join('\n');
 }
@@ -764,9 +1086,19 @@ export async function startCard(slug: string, id: string, by: CardActor, config:
     if (card.run && runtime.sessionBusy(card.run.agent, card.run.session)) {
       throw new CardError(`card ${id}: its round ${card.round} is still running in ${card.run.agent}'s session ${card.run.session} — stop that turn first`, 409);
     }
-    const spec = effectiveSpec(project, card);
-    const agent = spec.execution.agent;
+    // The holder starts (the relay): the card's agent, or the agent of the
+    // first open checklist item, which works its items itself (self, its
+    // own model) when it is not the card's agent.
+    const holder = holderOf(project, card);
+    if (holder && 'person' in holder) {
+      const mine = openItems(project, card).filter((o) => isPerson(o.holder)).map((o) => o.item);
+      throw new CardError(`card ${id} is held by the person${mine.length ? ` (open: ${itemList(mine)})` : ''} — no agent has anything to do on it now`, 409);
+    }
+    const agent = holder?.agent;
     if (!agent) throw new CardError(`card ${id} names no agent and project '${slug}' has no default agent — pick an agent on the card`, 400);
+    const owner = ownerOf(project, card);
+    const relay = !(owner && 'agent' in owner && owner.agent === agent);
+    const spec = relay ? specFor(project, card, agent) : effectiveSpec(project, card);
     const persona = await loadPersona(agent).catch(() => null);
     if (!persona) throw new CardError(`card ${id}: agent '${agent}' does not exist`, 400);
     if (spec.execution.model && !resolveAnyRef(config, spec.execution.model)) throw new CardError(`card ${id}: model '${spec.execution.model}' is not configured`, 400);
@@ -823,7 +1155,7 @@ export async function startCard(slug: string, id: string, by: CardActor, config:
       order: endOrder(await listCards(slug), 'in_progress', id),
       round,
       updated: ts,
-      run: { agent, session, startedAt: ts, ...(startedFrom ? { startedFrom } : {}), specHash: specHash(card, spec) },
+      run: { agent, session, startedAt: ts, ...(startedFrom ? { startedFrom } : {}), specHash: specHash(card, spec), ...(relay ? { relay: true as const } : {}) },
     };
     delete next.requestedFrom;
     await writeCard(slug, next);
@@ -844,7 +1176,7 @@ export async function startCard(slug: string, id: string, by: CardActor, config:
   if ('queued' in claimed) return claimed;
 
   const { card, spec, agent, session, round, freshSession } = claimed;
-  resolveNotices(slug, id, ['stuck', 'error', 'needs']);
+  resolveNotices(slug, id, ['stuck', 'error', 'needs', 'yours']);
   try {
     await dispatchRound(slug, claimed);
   } catch (err) {
@@ -937,7 +1269,7 @@ export async function claimedOf(slug: string, card: Card): Promise<Claimed | nul
   return {
     project,
     card,
-    spec: effectiveSpec(project, card),
+    spec: runSpec(project, card, card.run),
     agent: card.run.agent,
     session: card.run.session,
     round: card.round,

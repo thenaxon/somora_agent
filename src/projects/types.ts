@@ -106,5 +106,7 @@ export const ProjectFrontmatterSchema = z.object({
   /** Prefix of this project's card ids (`HC` → `HC-12`). Suggested from
    *  the name when the first card is created. */
   cardPrefix: z.string().regex(CARD_PREFIX_RE).optional(),
+  /** All live cards of this project appear in the cross-project overview. */
+  showInOverview: z.boolean().optional(),
 });
 export type ProjectFrontmatter = z.infer<typeof ProjectFrontmatterSchema>;

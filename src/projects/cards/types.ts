@@ -39,8 +39,52 @@ export const CardRunSchema = z.object({
   /** Fingerprint of the specification at start; a different one now
    *  means "changed since start". */
   specHash: z.string().min(1),
+  /** The relay: the round's agent holds the card for checklist items and
+   *  is not the card's own agent, so it works them itself (mode self),
+   *  with its own model and none of the card's tool or builder. */
+  relay: z.literal(true).optional(),
 });
 export type CardRun = z.infer<typeof CardRunSchema>;
+
+/** Who a card or a checklist item belongs to: the person, or an agent. */
+export const AssigneeSchema = z.union([z.object({ person: z.literal(true) }).strict(), z.object({ agent: z.string().min(1) }).strict()]);
+export type Assignee = z.infer<typeof AssigneeSchema>;
+
+/** `c1`, `c12`: a checklist item's short id, stable across edits. */
+export const CHECKLIST_ITEM_ID_RE = /^[a-z][a-z0-9]{0,11}$/;
+
+/** One item of a card's checklist. The card is passed along the open
+ *  items (the relay): whoever the first open one belongs to holds it. */
+export const ChecklistItemSchema = z.object({
+  id: z.string().regex(CHECKLIST_ITEM_ID_RE),
+  text: z.string().min(1),
+  /** Absent: the card's owner. */
+  assignee: AssigneeSchema.optional(),
+  /** Ticked: when, by whom (`human` or the agent), and why when an agent
+   *  ticked an item of the person. */
+  done: z.object({ at: z.string().min(1), by: z.string().min(1), note: z.string().min(1).optional() }).optional(),
+});
+export type ChecklistItem = z.infer<typeof ChecklistItemSchema>;
+
+/** `2026-12-20` or `2026-12-20T14:00` (server local time). */
+export const DUE_AT_RE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?$/;
+/** A lead time: `30m`, `3h`, `1d`, `2w`. */
+export const DURATION_RE = /^([1-9][0-9]{0,3})(m|h|d|w)$/;
+
+export const CardDueSchema = z.object({
+  at: z.string().regex(DUE_AT_RE),
+  /** An early warning this long before `at`; absent = none. */
+  warn: z.object({ before: z.string().regex(DURATION_RE) }).optional(),
+});
+export type CardDue = z.infer<typeof CardDueSchema>;
+
+/** `3h` → milliseconds; null when it is not a lead time. */
+export function durationMs(text: string): number | null {
+  const m = DURATION_RE.exec(text);
+  if (!m) return null;
+  const unit = { m: 60_000, h: 3_600_000, d: 86_400_000, w: 604_800_000 }[m[2] as 'm' | 'h' | 'd' | 'w'];
+  return Number(m[1]) * unit;
+}
 
 export const CardFrontmatterSchema = z.object({
   id: z.string().regex(CARD_ID_RE),
@@ -64,6 +108,13 @@ export const CardFrontmatterSchema = z.object({
   /** A chat asked for the card while its agent was busy in the same
    *  folder: it waits in Ready, and this chat is told on hand-in. */
   requestedFrom: z.object({ agent: z.string().min(1), session: z.string().min(1) }).optional(),
+  /** Only `{ person: true }` is stored: an agent card names its agent in
+   *  `execution.agent` (absent = today's behaviour). */
+  owner: AssigneeSchema.optional(),
+  checklist: z.array(ChecklistItemSchema).optional(),
+  tags: z.array(z.string().min(1)).optional(),
+  due: CardDueSchema.optional(),
+  starred: z.boolean().optional(),
 });
 export type CardFrontmatter = z.infer<typeof CardFrontmatterSchema>;
 
@@ -126,9 +177,11 @@ export interface CardHandoff {
  * `waiting_quota` (its model is marked unavailable), `error`;
  * In progress — `running`, `needs_you`, `idle` (nothing runs; with
  * `waitingFor` when the agent waits for tmux or a builder), `stuck`,
- * `error`. Null where there is nothing to say.
+ * `error`. A card in Ready held by the person is `yours`: it never
+ * starts by itself. Null where there is nothing to say.
  */
 export type CardState =
+  | { kind: 'yours' }
   | { kind: 'queued'; behind: string }
   | { kind: 'waiting_quota'; model: string; until: string }
   | { kind: 'running'; since?: string }
@@ -174,6 +227,13 @@ export type CardEvent = { ts: string; by: string; round: number } & (
   | { type: 'submitted'; summary: string; evidence?: string; doneWhenMet?: string }
   | { type: 'sent_back'; notes: string }
   | { type: 'done' }
+  /** A checklist item ticked or unticked; an agent ticking the person's item says why. */
+  | { type: 'checked'; item: string; done: boolean; note?: string }
+  /** The relay: handed in with items for someone else open, the card went
+   *  back to Ready for the next holder (`human` or an agent). */
+  | { type: 'handed_over'; from: string; to: string }
+  /** A reminder fired for this due time (`for`: the due date it was for). */
+  | { type: 'due_notified'; kind: 'warning' | 'due'; for: string }
   | { type: 'archived' }
   | { type: 'unarchived' }
 );

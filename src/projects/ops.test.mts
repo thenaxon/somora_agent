@@ -54,6 +54,19 @@ const apply = (ops: ProjectOp[]) => applyProjectOps(base, ops, config, () => 'NO
   assert.deepEqual(n.tags, ['x', 'y']);
   assert.deepEqual(base.paths[0], { ref: '~/a', label: 'A' }, 'the input is not changed');
 }
+// showInOverview: a flag through set_field (true/false or their strings; null clears).
+{
+  assert.equal(apply([{ op: 'set_field', field: 'showInOverview', value: true }]).showInOverview, true);
+  assert.equal(apply([{ op: 'set_field', field: 'showInOverview', value: ' TRUE ' }]).showInOverview, true);
+  const on = apply([{ op: 'set_field', field: 'showInOverview', value: true }]);
+  for (const value of [false, 'false', null, ''] as const) {
+    const off = applyProjectOps(on, [{ op: 'set_field', field: 'showInOverview', value }], config, () => 'NOW');
+    assert.equal('showInOverview' in off, false, `${String(value)} clears it`);
+  }
+  assert.throws(() => apply([{ op: 'set_field', field: 'showInOverview', value: 'yes' }]), /must be true or false/);
+  assert.throws(() => apply([{ op: 'set_field', field: 'description', value: true }]), /must be a string or null/);
+  assert.equal(base.showInOverview, undefined, 'a project without it is as before');
+}
 assert.throws(() => apply([{ op: 'set_entity', entity: 'nope' }]), /unknown entity 'nope' — available: privat, acme/);
 assert.throws(() => apply([{ op: 'move_path', ref: '~/zz', index: 0 }]), /no path with ref '~\/zz'/);
 assert.equal(apply([{ op: 'move_path', ref: '~/a', index: 99 }]).paths.at(-1)?.ref, '~/a', 'an index past the end moves to the end');
@@ -99,6 +112,13 @@ const onDisk = await readFile(join(home!, 'projects', 'web-kino.md'), 'utf8');
 assert.match(onDisk, /cardDefaults:\n\s+agent: ops-chat/);
 assert.match(onDisk, /label: Source/);
 
+const shown = await req('PATCH', '/projects/web-kino', { ops: [{ op: 'set_field', field: 'showInOverview', value: true }] });
+assert.equal(shown.status, 200, JSON.stringify(shown.body));
+assert.equal((shown.body.project as ProjectFrontmatter).showInOverview, true);
+assert.match(await readFile(join(home!, 'projects', 'web-kino.md'), 'utf8'), /showInOverview: true/);
+assert.equal((await req('PATCH', '/projects/web-kino', { ops: [{ op: 'set_field', field: 'showInOverview', value: 'maybe' }] })).status, 400);
+assert.equal((await req('PATCH', '/projects/web-kino', { ops: [{ op: 'set_field', field: 'showInOverview', value: 1 }] })).status, 400);
+
 const refused = await req('PATCH', '/projects/web-kino', { ops: [{ op: 'set_card_defaults', defaults: { builder: 'ops-chat' } }] });
 assert.equal(refused.status, 400);
 assert.match(String(refused.body.error), /not a builder agent/);
@@ -111,6 +131,11 @@ assert.equal((await req('PATCH', '/projects/web-kino', { ops: [{ op: 'rename', s
   const ctx = { config, agent: 'ops-chat', session: 's1' } as never;
   const out = (await projectUpdate.handler({ slug: 'web-kino', ops: [{ op: 'move_path', ref: '~/kino', index: 0 }, { op: 'set_card_defaults', defaults: { agent: 'ops-chat', mode: 'tmux', tool: 'codex' } }] }, ctx)) as { project: ProjectFrontmatter };
   assert.deepEqual(out.project.cardDefaults, { agent: 'ops-chat', mode: 'tmux', tool: 'codex' });
+  const hidden = (await projectUpdate.handler({ slug: 'web-kino', ops: [{ op: 'set_field', field: 'showInOverview', value: false }] }, ctx)) as { project: ProjectFrontmatter };
+  assert.equal(hidden.project.showInOverview, undefined);
+  assert.doesNotMatch(await readFile(join(home!, 'projects', 'web-kino.md'), 'utf8'), /showInOverview/);
+  const setField = ((projectUpdate.jsonSchema as { properties: { ops: { items: { oneOf: Array<{ properties: { op: { const: string }; field?: { enum: string[] } } }> } } } }).properties.ops.items.oneOf).find((v) => v.properties.op.const === 'set_field')!;
+  assert.ok(setField.properties.field!.enum.includes('showInOverview'), 'the tool schema offers it');
   await assert.rejects(projectUpdate.handler({ slug: 'web-kino', ops: [{ op: 'set_card_defaults', defaults: { tool: 'notepad' } }] }, ctx), /not a coding agent/);
   // The hand-written JSON schema lists every op the Zod schema accepts.
   const variants = ((projectUpdate.jsonSchema as { properties: { ops: { items: { oneOf: Array<{ properties: { op: { const: string } } }> } } } }).properties.ops.items.oneOf).map((v) => v.properties.op.const).sort();

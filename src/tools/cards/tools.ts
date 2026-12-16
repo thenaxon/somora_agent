@@ -5,8 +5,9 @@
 // card's turn and tell the clients.
 //
 // What an agent may do is decided there, not here: it creates cards in
-// Ideas only, starts a card (In progress) and hands it in (Review).
-// Ready, Done and "send back" belong to the person.
+// Ideas only, starts a card (In progress), ticks its checklist items and
+// hands it in (Review, or back to Ready for the next holder when items
+// for someone else are open). Ready, Done and "send back" belong to the person.
 
 import { z } from 'zod';
 import { classifyFetchError, loopbackFetch } from '../../server/loopback-fetch.ts';
@@ -58,6 +59,24 @@ function cardPath(project: string, id: string, action?: string): string {
 
 const COLUMNS = ['ideas', 'ready', 'in_progress', 'review', 'done'] as const;
 
+type Assignee = { person: true } | { agent: string };
+
+/** `"person"` or an agent's name → what the routes take. */
+function assigneeOf(name: string): Assignee {
+  const n = name.trim();
+  return n.toLowerCase() === 'person' ? { person: true } : { agent: n };
+}
+
+/** What the routes hand out → `"person"` or the agent's name. */
+function nameOf(a: Assignee | null | undefined): string | undefined {
+  return !a ? undefined : 'person' in a ? 'person' : a.agent;
+}
+
+/** `2/3`: ticked of all checklist items. */
+function progressOf(checklist: Array<{ done?: unknown }> | undefined): string | undefined {
+  return checklist?.length ? `${checklist.filter((i) => i.done).length}/${checklist.length}` : undefined;
+}
+
 // ─── card_list ──────────────────────────────────────────────────────
 
 const ListInput = z.object({
@@ -75,20 +94,27 @@ interface CardLite {
   run?: { agent: string; session: string };
   running: boolean;
   archived: boolean;
+  owner?: Assignee;
+  holder?: Assignee | null;
+  checklist?: Array<{ done?: unknown }>;
+  tags?: string[];
+  due?: { at: string; warn?: { before: string } };
+  starred?: boolean;
 }
 
 export const cardList: ToolDefinition<z.infer<typeof ListInput>> = {
   name: 'card_list',
   description:
     "List the cards on a project's board (columns ideas, ready, in_progress, review, done), optionally only one column or the cards of one agent. " +
-    'Returns id, title, column, round, the agent working it and whether a turn runs on it right now.',
+    'Returns id, title, column, round, the agent working it, whether a turn runs on it right now, and where set: ' +
+    'the owner and the current holder ("person" or an agent), checklist progress (2/3), tags, due date and star.',
   inputSchema: ListInput,
   jsonSchema: {
     type: 'object',
     properties: {
       project: { type: 'string', description: 'Project slug (project_list shows them).' },
       column: { enum: [...COLUMNS], description: 'Only the cards in this column.' },
-      agent: { type: 'string', description: "Only cards this agent works on or is set on (the card's own agent, not the project default)." },
+      agent: { type: 'string', description: "Only cards this agent works on, is set on (the card's own agent, not the project default) or holds now." },
     },
     required: ['project'],
     additionalProperties: false,
@@ -99,7 +125,7 @@ export const cardList: ToolDefinition<z.infer<typeof ListInput>> = {
     const r = await call<{ prefix: string | null; cards: CardLite[] }>('card_list', 'GET', `/projects/${encodeURIComponent(input.project)}/cards`);
     const cards = r.cards
       .filter((c) => !input.column || c.column === input.column)
-      .filter((c) => !input.agent || c.run?.agent === input.agent || c.execution?.agent === input.agent)
+      .filter((c) => !input.agent || c.run?.agent === input.agent || c.execution?.agent === input.agent || nameOf(c.holder) === input.agent)
       .map((c) => ({
         id: c.id,
         title: c.title,
@@ -108,6 +134,12 @@ export const cardList: ToolDefinition<z.infer<typeof ListInput>> = {
         ...(c.run ? { agent: c.run.agent, session: c.run.session } : c.execution?.agent ? { agent: c.execution.agent } : {}),
         ...(c.execution?.mode ? { mode: c.execution.mode } : {}),
         ...(c.running ? { running: true } : {}),
+        ...(c.owner ? { owner: nameOf(c.owner) } : {}),
+        ...(c.holder ? { holder: nameOf(c.holder) } : {}),
+        ...(progressOf(c.checklist) ? { checklist: progressOf(c.checklist) } : {}),
+        ...(c.tags?.length ? { tags: c.tags } : {}),
+        ...(c.due ? { due: c.due } : {}),
+        ...(c.starred ? { starred: true } : {}),
       }));
     return { project: input.project, prefix: r.prefix, total: cards.length, cards };
   },
@@ -120,7 +152,9 @@ const GetInput = z.object({ card: z.string().min(1) });
 export const cardGet: ToolDefinition<z.infer<typeof GetInput>> = {
   name: 'card_get',
   description:
-    'Read one card by its id (e.g. HC-12): title, column, round, execution (agent, model, mode, tool, builder), working instructions, done-when, description, and its history (plan, notes, hand-ins, review notes).',
+    'Read one card by its id (e.g. HC-12): title, column, round, execution (agent, model, mode, tool, builder), working instructions, done-when, description, ' +
+    'owner ({person: true} when it is the person\'s todo) and holder, the checklist (items with id, text, assignee, done), tags, due date (at, warn.before), star, ' +
+    'and its history (plan, notes, ticked items, hand-ins and hand-overs, review notes).',
   inputSchema: GetInput,
   jsonSchema: {
     type: 'object',
@@ -155,13 +189,19 @@ const CreateInput = z.object({
   execution: ExecutionInput.optional(),
   instructions: z.string().optional(),
   doneWhen: z.string().optional(),
+  owner: z.string().min(1).optional(),
+  checklist: z.array(z.object({ text: z.string().min(1), assignee: z.string().min(1).optional() }).strict()).optional(),
+  tags: z.array(z.string().min(1)).optional(),
+  due: z.object({ at: z.string().min(1), warn: z.object({ before: z.string().min(1) }).strict().optional() }).strict().optional(),
 });
 
 export const cardCreate: ToolDefinition<z.infer<typeof CreateInput>> = {
   name: 'card_create',
   description:
     "Put a new card on a project's board. A card you create always lands in Ideas; the person decides whether it moves on. " +
-    'Fields left out come from the project\'s card defaults when the card is started. The id (e.g. HC-13) comes back.',
+    'Fields left out come from the project\'s card defaults when the card is started. The id (e.g. HC-13) comes back. ' +
+    'A todo for the person: owner "person". A checklist passes the card along its items: whoever the first open item belongs to ' +
+    '(its assignee, else the owner) holds the card; an agent holder starts it from Ready, the person gets it as their todo.',
   inputSchema: CreateInput,
   jsonSchema: {
     type: 'object',
@@ -184,6 +224,23 @@ export const cardCreate: ToolDefinition<z.infer<typeof CreateInput>> = {
       },
       instructions: { type: 'string', description: 'Working instructions in free text; they take precedence over `execution`.' },
       doneWhen: { type: 'string', description: 'When the card counts as done.' },
+      owner: { type: 'string', description: '"person" for a todo of the person, or an agent name (the same as execution.agent). Default: the project\'s agent.' },
+      checklist: {
+        type: 'array',
+        description: 'Items in order. assignee: "person" or an agent name; left out = the owner.',
+        items: { type: 'object', properties: { text: { type: 'string' }, assignee: { type: 'string' } }, required: ['text'], additionalProperties: false },
+      },
+      tags: { type: 'array', items: { type: 'string' }, description: 'Free tags, e.g. tax, home.' },
+      due: {
+        type: 'object',
+        description: 'Due date: at = 2026-12-20 or 2026-12-20T14:00 (server local time); warn.before = an early warning that long before (30m, 3h, 1d, 2w).',
+        properties: {
+          at: { type: 'string' },
+          warn: { type: 'object', properties: { before: { type: 'string' } }, required: ['before'], additionalProperties: false },
+        },
+        required: ['at'],
+        additionalProperties: false,
+      },
     },
     required: ['project', 'title'],
     additionalProperties: false,
@@ -191,8 +248,14 @@ export const cardCreate: ToolDefinition<z.infer<typeof CreateInput>> = {
   toolset: 'cards',
   available,
   async handler(input, ctx) {
-    const { project, ...rest } = input;
-    const r = await call<{ card: { id: string; column: string } }>('card_create', 'POST', `/projects/${encodeURIComponent(project)}/cards`, { ...rest, by: by(ctx) });
+    const { project, owner, checklist, ...rest } = input;
+    const body = {
+      ...rest,
+      ...(owner ? { owner: assigneeOf(owner) } : {}),
+      ...(checklist ? { checklist: checklist.map((i) => ({ text: i.text, ...(i.assignee ? { assignee: assigneeOf(i.assignee) } : {}) })) } : {}),
+      by: by(ctx),
+    };
+    const r = await call<{ card: { id: string; column: string } }>('card_create', 'POST', `/projects/${encodeURIComponent(project)}/cards`, body);
     return { id: r.card.id, column: r.card.column, project };
   },
 };
@@ -223,6 +286,49 @@ export const cardStart: ToolDefinition<z.infer<typeof StartInput>> = {
     const r = await call<{ agent: string; session?: string; round?: number; queued?: boolean; behind?: string }>('card_start', 'POST', cardPath(project, id, 'start'), { by: by(ctx) });
     if (r.queued) return { card: id, project, started: false, queued: true, agent: r.agent, behind: r.behind, note: `${r.agent} is working on ${r.behind} in the same folder; ${id} starts by itself after it.` };
     return { card: id, project, started: true, agent: r.agent, session: r.session, round: r.round };
+  },
+};
+
+// ─── card_check ─────────────────────────────────────────────────────
+
+const CheckInput = z.object({
+  card: z.string().min(1),
+  item: z.string().min(1),
+  done: z.boolean().optional(),
+  note: z.string().optional(),
+});
+
+export const cardCheck: ToolDefinition<z.infer<typeof CheckInput>> = {
+  name: 'card_check',
+  description:
+    "Tick (or untick with done:false) an item of the checklist of the card you are working on, by the item's id (card_get shows them, e.g. c2). " +
+    'Only while the card is In progress and you are its agent: your own items freely; an item of the person only with a note saying why ' +
+    '(e.g. "the person told me it is done"), recorded on the card; items of other agents not at all.',
+  inputSchema: CheckInput,
+  jsonSchema: {
+    type: 'object',
+    properties: {
+      card: { type: 'string', description: 'Card id, e.g. HC-12.' },
+      item: { type: 'string', description: 'Checklist item id, e.g. c2.' },
+      done: { type: 'boolean', description: 'false unticks. Default true.' },
+      note: { type: 'string', description: 'Why; required for an item of the person.' },
+    },
+    required: ['card', 'item'],
+    additionalProperties: false,
+  },
+  toolset: 'cards',
+  available,
+  async handler(input, ctx) {
+    const id = normId(input.card);
+    const project = await projectOf('card_check', id);
+    const done = input.done ?? true;
+    const r = await call<{ card: { checklist?: Array<{ done?: unknown }>; holder?: Assignee | null } }>('card_check', 'POST', cardPath(project, id, 'check'), {
+      by: by(ctx),
+      item: input.item.trim(),
+      done,
+      ...(input.note ? { note: input.note } : {}),
+    });
+    return { card: id, item: input.item.trim(), done, checklist: progressOf(r.card.checklist), ...(r.card.holder ? { holder: nameOf(r.card.holder) } : {}) };
   },
 };
 
@@ -294,6 +400,7 @@ export const cardSubmit: ToolDefinition<z.infer<typeof SubmitInput>> = {
   name: 'card_submit',
   description:
     'Hand in the card you worked on: it moves to Review for the person. Give a summary, the evidence (commits, changed files, test results, screenshot paths) and what of "Done when" is met. ' +
+    'With checklist items for someone else still open, the card is passed on instead: back to Ready for the next holder (the person, or another agent who starts it). Tick your items with card_check first. ' +
     'Only the card\'s own agent can, and only while it is In progress. You cannot mark a card done; the person does after the review.',
   inputSchema: SubmitInput,
   jsonSchema: {
@@ -313,11 +420,12 @@ export const cardSubmit: ToolDefinition<z.infer<typeof SubmitInput>> = {
     const id = normId(input.card);
     const project = await projectOf('card_submit', id);
     const { card: _c, ...rest } = input;
-    await call('card_submit', 'POST', cardPath(project, id, 'submit'), { by: by(ctx), ...rest });
-    return { card: id, column: 'review', submitted: true };
+    const r = await call<{ card: { column: string; holder?: Assignee | null } }>('card_submit', 'POST', cardPath(project, id, 'submit'), { by: by(ctx), ...rest });
+    if (r.card.column === 'ready') return { card: id, column: 'ready', submitted: true, passedTo: nameOf(r.card.holder) };
+    return { card: id, column: r.card.column, submitted: true };
   },
 };
 
 export function cardTools(): ToolDefinition[] {
-  return [cardList, cardGet, cardCreate, cardStart, cardPlan, cardNote, cardSubmit] as ToolDefinition[];
+  return [cardList, cardGet, cardCreate, cardStart, cardPlan, cardNote, cardCheck, cardSubmit] as ToolDefinition[];
 }
