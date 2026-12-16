@@ -6,9 +6,9 @@
 
 import type { CardAssignee, CardColumn, CardDueInfo, CardInfo, ChecklistItemInfo, OverviewCardInfo } from '../lib/api';
 
-/** The time of day a due date without one counts at, as the server
- *  counts it (src/projects/cards/overview.ts). The setting
- *  `projects.cards.dueTime` replaces it in a later step. */
+/** The time of day a due date without one counts at when the server
+ *  sends no `dueAt` (an older server). The server's own time is the
+ *  setting `projects.cards.dueTime`; its `dueAt` is what counts. */
 export const DEFAULT_DUE_TIME = '09:00';
 
 /** "You" for the person, else the agent's name; null when nobody is named. */
@@ -27,6 +27,23 @@ export const personAtWork = (card: Pick<CardInfo, 'column' | 'run'>): boolean =>
  *  every other card gets there by being started. */
 export const mayTakeIntoProgress = (card: Pick<CardInfo, 'column' | 'holder' | 'archived'>): boolean =>
   heldByYou(card) && card.column !== 'in_progress' && !card.archived;
+
+/** Why the person may not drop this card into this column, or null when
+ *  they may: into In progress only a card they hold goes by hand (the
+ *  server says the same with a 409). The board and All cards both ask. */
+export function dropRefusal(card: Pick<CardInfo, 'id' | 'column' | 'holder' | 'archived'>, column: CardColumn): string | null {
+  if (column === 'in_progress' && card.column !== 'in_progress' && !mayTakeIntoProgress(card)) {
+    return `In progress means started: put ${card.id} into Ready (it starts when its agent is free) or press Start on the card.`;
+  }
+  return null;
+}
+
+/** All cards: the column a dropped card moves to, or null when nothing
+ *  happens — dropped in its own column (the order there is per project,
+ *  so All cards does not reorder). */
+export function overviewDropTarget(card: Pick<CardInfo, 'column'>, column: CardColumn): CardColumn | null {
+  return card.column === column ? null : column;
+}
 
 /** The board's "Mine": cards the person holds, Done left out. */
 export function isMine(card: CardInfo): boolean {
@@ -48,25 +65,34 @@ export function dueDate(at: string, dueTime: string = DEFAULT_DUE_TIME): Date | 
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+/** When a card is due: the server's `dueAt` when it sent one, else the
+ *  date read here at the default time of day. */
+export function dueInstant(due: CardDueInfo | undefined, dueAt?: string): Date | null {
+  if (!due) return null;
+  if (dueAt) {
+    const d = new Date(dueAt);
+    if (!Number.isNaN(d.getTime())) return d;
+  }
+  return dueDate(due.at);
+}
+
 const dayStart = (d: Date, days = 0): Date => new Date(d.getFullYear(), d.getMonth(), d.getDate() + days);
 
 export type DueFilter = 'overdue' | 'today' | 'week';
 
 /** As the server's `due` filter: overdue (its time passed), today (today's
  *  date, passed or not), week (today and the six days after). */
-export function dueMatches(due: CardDueInfo | undefined, filter: DueFilter, now: Date = new Date()): boolean {
-  if (!due) return false;
-  const at = dueDate(due.at);
+export function dueMatches(due: CardDueInfo | undefined, filter: DueFilter, now: Date = new Date(), dueAt?: string): boolean {
+  const at = dueInstant(due, dueAt);
   if (!at) return false;
   if (filter === 'overdue') return at.getTime() <= now.getTime();
   return at >= dayStart(now) && at < dayStart(now, filter === 'today' ? 1 : 7);
 }
 
 /** The badge for a due date: overdue red, today amber, else neutral. */
-export function dueBadge(due: CardDueInfo | undefined, now: Date = new Date()): { kind: 'overdue' | 'today' | 'later'; text: string; color: string; title: string } | null {
-  if (!due) return null;
-  const at = dueDate(due.at);
-  if (!at) return null;
+export function dueBadge(due: CardDueInfo | undefined, now: Date = new Date(), dueAt?: string): { kind: 'overdue' | 'today' | 'later'; text: string; color: string; title: string } | null {
+  const at = dueInstant(due, dueAt);
+  if (!due || !at) return null;
   const hasTime = due.at.includes('T');
   const time = hasTime ? due.at.slice(11, 16) : '';
   const date = at.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(at.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
@@ -210,7 +236,7 @@ export function filterOverview(cards: OverviewCardInfo[], f: OverviewFilters, no
     if (f.holder === 'person' ? !heldByYou(c) : f.holder && !(c.holder && 'agent' in c.holder && c.holder.agent === f.holder)) return false;
     if (f.project && c.project.slug !== f.project) return false;
     if (f.tag && !(c.tags ?? []).some((t) => t.toLowerCase() === f.tag.toLowerCase())) return false;
-    if (f.due && !dueMatches(c.due, f.due, now)) return false;
+    if (f.due && !dueMatches(c.due, f.due, now, c.dueAt)) return false;
     return true;
   });
 }
@@ -241,7 +267,7 @@ export function overviewColumns<T extends { key: CardColumn }>(all: ReadonlyArra
 /** A column of the overview: due first (soonest on top), then the
  *  starred, then by project and board order. */
 export function overviewColumnCards(cards: OverviewCardInfo[], column: CardColumn): OverviewCardInfo[] {
-  const dueMs = (c: OverviewCardInfo) => (c.due ? (dueDate(c.due.at)?.getTime() ?? Infinity) : Infinity);
+  const dueMs = (c: OverviewCardInfo) => dueInstant(c.due, c.dueAt)?.getTime() ?? Infinity;
   return cards
     .filter((c) => c.column === column)
     .sort((a, b) => dueMs(a) - dueMs(b) || Number(Boolean(b.starred)) - Number(Boolean(a.starred)) || a.project.name.localeCompare(b.project.name) || a.order - b.order);

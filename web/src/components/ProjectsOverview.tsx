@@ -5,17 +5,20 @@
 // the overview; "Everything" is every live card. Ideas and Done are
 // hidden until asked for. Filters for holder, project, tag and due date
 // work on what the server sent. Scope, filters and the Ideas/Done toggles
-// are remembered in the browser (card-todo.ts). A card opens the board's card panel;
-// cards move through it (no dragging here: a column mixes projects, the
-// board's drop order is per project). Refreshes on every card change.
+// are remembered in the browser (card-todo.ts). A card opens the board's card panel.
+// Cards are dragged between columns with the board's rules and look
+// (card-drag.ts): a dropped card goes to the end of that column in its
+// own project; within a column nothing moves (a column mixes projects,
+// the order is per project). Refreshes on every card change.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, RefreshCw, X } from 'lucide-react';
-import { api, type AgentInfo, type ModelOption, type OverviewCardInfo, type ProjectInfo } from '../lib/api';
+import { api, type AgentInfo, type CardColumn, type ModelOption, type OverviewCardInfo, type ProjectInfo } from '../lib/api';
 import { inkVars } from '../lib/colors';
 import { useActivity } from './ActivityProvider';
 import { CardFront, CardPanel, COLUMNS } from './ProjectBoard';
-import { filterOverview, NO_OVERVIEW_FILTERS, overviewColumnCards, overviewColumns, overviewOptions, readOverviewPrefs, writeOverviewPrefs, type OverviewFilters } from './card-todo';
+import { useCardDrag } from './card-drag';
+import { dropRefusal, filterOverview, NO_OVERVIEW_FILTERS, overviewColumnCards, overviewColumns, overviewDropTarget, overviewOptions, readOverviewPrefs, writeOverviewPrefs, type OverviewFilters } from './card-todo';
 import { btn, iconBtn, input, mono } from './projects-ui';
 
 /** The chip naming a card's project, in the project's colour. */
@@ -61,6 +64,8 @@ export function ProjectsOverview({
   useEffect(() => writeOverviewPrefs({ scope, filters, show }), [scope, filters, show]);
   const [open, setOpen] = useState<{ project: string; id: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const drag = useCardDrag();
+  const keyOf = (c: OverviewCardInfo) => `${c.project.slug}/${c.id}`;
 
   const load = useCallback(async () => {
     try {
@@ -87,6 +92,27 @@ export function ProjectsOverview({
   const openProject = open ? projectOf(open.project) : undefined;
   const set = (p: Partial<OverviewFilters>) => setFilters((f) => ({ ...f, ...p }));
   const filtered = filters.holder || filters.project || filters.tag || filters.due;
+
+  /** A card dropped on a column: to its end, in the card's own project,
+   *  by the board's route and rules; its own column: nothing. */
+  const drop = async (column: CardColumn) => {
+    const key = drag.dragId;
+    drag.end();
+    const card = (cards ?? []).find((c) => keyOf(c) === key);
+    if (!card || !overviewDropTarget(card, column)) return;
+    const refusal = dropRefusal(card, column);
+    if (refusal) {
+      setError(refusal);
+      return;
+    }
+    setError(null);
+    try {
+      await api.moveCard(card.project.slug, card.id, column);
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
 
   if (!cards) return <div style={{ padding: 16, color: 'var(--text-2)' }}>Loading all cards…</div>;
 
@@ -138,7 +164,8 @@ export function ProjectsOverview({
           const list = overviewColumnCards(visible, col.key);
           return (
             <div key={col.key} data-testid={`overview-col-${col.key}`}
-              style={{ flex: '1 0 190px', minWidth: 190, display: 'flex', flexDirection: 'column', minHeight: 0, borderRadius: 8, background: 'var(--bg-1)', border: '1px solid var(--bg-3)' }}>
+              {...drag.columnProps(col.key, (column) => void drop(column))}
+              style={{ flex: '1 0 190px', minWidth: 190, display: 'flex', flexDirection: 'column', minHeight: 0, borderRadius: 8, background: drag.columnBackground(col.key), border: '1px solid var(--bg-3)' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 8px', borderBottom: '1px solid var(--bg-3)' }}>
                 <span style={{ fontWeight: 600, fontSize: 12, color: 'var(--text-1)' }}>{col.title}</span>
                 <span style={{ ...mono, fontSize: 11, color: 'var(--text-3)' }}>{list.length}</span>
@@ -151,6 +178,8 @@ export function ProjectsOverview({
                     <CardFront key={`${c.project.slug}/${c.id}`} card={c} project={p} running={isRunning(c)}
                       selected={open?.project === c.project.slug && open.id === c.id}
                       onOpen={() => setOpen({ project: c.project.slug, id: c.id })}
+                      onDragStart={() => drag.start(keyOf(c))}
+                      onDragEnd={drag.end}
                       chip={<ProjectTag project={c.project} />} />
                   );
                 })}

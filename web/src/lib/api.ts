@@ -200,6 +200,9 @@ export interface CardInfo {
   checklist?: ChecklistItemInfo[];
   tags?: string[];
   due?: CardDueInfo;
+  /** When it is due, as the server counts it (a date alone at its
+   *  configured time of day), ISO. Absent without `due`. */
+  dueAt?: string;
   starred?: boolean;
   /** Who holds it now (the relay): the person, an agent, or null when none is named. */
   holder?: CardAssignee | null;

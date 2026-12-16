@@ -40,6 +40,7 @@ import { focusProject } from '../focus.ts';
 import { validateCardDefaults } from '../ops.ts';
 import { listProjects, readProject, writeProject } from '../store.ts';
 import { CARD_PREFIX_RE, type ProjectFrontmatter } from '../types.ts';
+import { forThePerson, newPersonCardMessage, notifyTarget } from './reminders.ts';
 import { appendCardEvent, listCardIds, listCards, readCard, readCardHistory, withCardsLock, writeCard } from './store.ts';
 import {
   AssigneeSchema,
@@ -97,13 +98,18 @@ export interface CardNotice {
   url: string;
 }
 
-/** Inbox keys of a card's notices: one per kind of thing, per card. */
-export const NOTICE_KINDS = ['review', 'stuck', 'error', 'needs', 'yours'] as const;
-export const noticeKey = (kind: (typeof NOTICE_KINDS)[number], slug: string, id: string): string => `card:${kind}:${slug}/${id}`;
+/** Inbox keys of a card's notices: one per kind of thing, per card. These
+ *  go when the card moves on (`new`: an agent's new todo for the person,
+ *  also when the person edits or ticks it). */
+export const NOTICE_KINDS = ['review', 'stuck', 'error', 'needs', 'yours', 'new'] as const;
+/** Plus `due` (a due reminder): it stays until the card is Done or
+ *  archived, or its due date changes. */
+export type NoticeKind = (typeof NOTICE_KINDS)[number] | 'due';
+export const noticeKey = (kind: NoticeKind, slug: string, id: string): string => `card:${kind}:${slug}/${id}`;
 export const cardUrl = (slug: string, id: string): string => `somora:card/${slug}/${id}`;
 
-/** Drop a card's notices (all, or the named kinds): it moved on. */
-export function resolveNotices(slug: string, id: string, kinds: ReadonlyArray<(typeof NOTICE_KINDS)[number]> = NOTICE_KINDS): void {
+/** Drop a card's notices (those of NOTICE_KINDS, or the named kinds): it moved on. */
+export function resolveNotices(slug: string, id: string, kinds: ReadonlyArray<NoticeKind> = NOTICE_KINDS): void {
   for (const k of kinds) runtime.resolveNotice(noticeKey(k, slug, id));
 }
 
@@ -577,8 +583,32 @@ export async function createCard(slug: string, input: CardCreateInput, by: CardA
     await record(slug, card, { ts, by: actorName(by), round: 0, type: 'created', column });
     logger.info({ msg: 'cards.created', project: slug, id, column, by: actorName(by) });
     runtime.changed(slug, id);
+    // An agent made a todo for the person: they hear of it (design §6.2).
+    if (isAgent(by) && forThePerson(card)) newTodoForPerson(slug, project, card, by.agent, config);
     return card;
   });
+}
+
+/**
+ * An agent's card concerns the person (they own it, or a checklist item
+ * is theirs): a notice "New todo for you", and a message to the notify
+ * agent when `projects.cards.notify.on` names `new_person_card`. Once per
+ * card: only a create raises it (agents cannot edit cards). The notice
+ * goes when the person moves, edits, ticks or archives the card.
+ */
+function newTodoForPerson(slug: string, project: ProjectFrontmatter, card: Card, agent: string, config: Config): void {
+  runtime.raiseNotice(noticeKey('new', slug, card.id), {
+    level: 'info',
+    title: `New todo for you: ${card.title}`,
+    text: `${card.id} in ${project.name}, created by ${agent}.`,
+    url: cardUrl(slug, card.id),
+  });
+  void notifyTarget(config, 'new_person_card')
+    .then((to) => {
+      if (!to) return;
+      return runtime.dispatchWake({ ...to, text: newPersonCardMessage(project, card, agent), ref: `card-${card.id}-new` });
+    })
+    .catch((err: unknown) => logger.warn({ msg: 'cards.notify_failed', project: slug, id: card.id, err: (err as Error).message }));
 }
 
 export interface CardEditInput extends CardTodoInput {
@@ -648,6 +678,8 @@ export async function editCard(slug: string, id: string, patch: CardEditInput, c
     await writeCard(slug, next);
     await record(slug, next, { ts: next.updated, by: 'human', round: next.round, type: 'edited', fields });
     if (!isPerson(holderOf(project, next))) resolveNotices(slug, id, ['yours']);
+    // The person has seen it; a new or removed due date ends the reminder that stood.
+    resolveNotices(slug, id, fields.includes('due') ? ['new', 'due'] : ['new']);
     if (handOver) return handOverToReady(slug, project, next);
     runtime.changed(slug, id);
     return next;
@@ -694,7 +726,7 @@ async function moveLocked(slug: string, card: Card, to: CardColumn, index?: numb
   await writeCard(slug, next);
   if (from !== to) {
     // Out of Review (done, back to Ready …) or out of a stuck round: the person dealt with it.
-    resolveNotices(slug, id);
+    resolveNotices(slug, id, to === 'done' ? [...NOTICE_KINDS, 'due'] : NOTICE_KINDS);
     await record(slug, next, to === 'done' ? { ts, by: 'human', round: next.round, type: 'done' } : { ts, by: 'human', round: next.round, type: 'moved', from, to });
     logger.info({ msg: 'cards.moved', project: slug, id, from, to });
   }
@@ -828,6 +860,7 @@ export async function checkItem(slug: string, id: string, input: CheckInput, by:
     // The person did their part: the next holder is an agent (it starts
     // from Ready by itself), and "yours" is over.
     if (!isPerson(holderOf(project, next))) resolveNotices(slug, id, ['yours']);
+    if (!isAgent(by)) resolveNotices(slug, id, ['new']);
     // The person ticked the last open item: the card goes to Review, as
     // their move — unless an agent's round runs on it (its hand-in
     // decides) or it is in Review or Done already.
@@ -982,7 +1015,7 @@ export async function setArchived(slug: string, id: string, archived: boolean): 
     }
     await writeCard(slug, next);
     await record(slug, next, { ts, by: 'human', round: card.round, type: archived ? 'archived' : 'unarchived' });
-    if (archived) resolveNotices(slug, id);
+    if (archived) resolveNotices(slug, id, [...NOTICE_KINDS, 'due']);
     runtime.changed(slug, id);
     return next;
   });

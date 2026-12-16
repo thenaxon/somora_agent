@@ -2150,6 +2150,37 @@ export const ProjectEntitySchema = z.object({
 });
 export type ProjectEntity = z.infer<typeof ProjectEntitySchema>;
 
+/** The time of day a card's due date without a time counts at (server
+ *  local time), when `projects.cards.dueTime` is not set. */
+export const DEFAULT_CARD_DUE_TIME = '09:00';
+/** What `projects.cards.notify` tells its agent about. */
+export const CARD_NOTIFY_EVENTS = ['due', 'new_person_card'] as const;
+export type CardNotifyEvent = (typeof CARD_NOTIFY_EVENTS)[number];
+
+/** Cards as todos: due dates and reminders. */
+export const ProjectsCardsConfigSchema = z
+  .object({
+    /** A due date without a time counts at this time of day (server local time), HH:MM. */
+    dueTime: z
+      .string()
+      .regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, 'dueTime must be a time of day as HH:MM (00:00 to 23:59), e.g. "09:00"')
+      .default(DEFAULT_CARD_DUE_TIME),
+    /** Also tell an agent session (which can tell the person, e.g. by
+     *  mail). Absent: reminders go to the inbox only. */
+    notify: z
+      .object({
+        agent: z.string().min(1, 'notify.agent names the agent to tell'),
+        session: z.string().min(1).default('main'),
+        on: z
+          .array(z.enum(CARD_NOTIFY_EVENTS, { error: `notify.on takes ${CARD_NOTIFY_EVENTS.join(', ')}` }))
+          .default(['due']),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+export type ProjectsCardsConfig = z.infer<typeof ProjectsCardsConfigSchema>;
+
 export const ProjectsConfigSchema = z
   .object({
     /** Master toggle. When false (or block omitted) the project tools,
@@ -2161,6 +2192,8 @@ export const ProjectsConfigSchema = z
      *  configured" — anti-foot-gun (better than silently letting the
      *  agent pick any string). */
     entities: z.array(ProjectEntitySchema).default([]),
+    /** Cards as todos: the due time of day and who is told about reminders. */
+    cards: ProjectsCardsConfigSchema.default({ dueTime: DEFAULT_CARD_DUE_TIME }),
   })
   .optional();
 export type ProjectsConfig = z.infer<typeof ProjectsConfigSchema>;

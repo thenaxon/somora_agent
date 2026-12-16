@@ -35,8 +35,10 @@ import {
 } from '../lib/api';
 import { useActivity } from './ActivityProvider';
 import { btn, ExecutionFields, Field, iconBtn, input, instructionsBox, label, mono, section } from './projects-ui';
+import { useCardDrag } from './card-drag';
 import {
   checklistProgress,
+  dropRefusal,
   dueBadge,
   heldByYou,
   holderLabel,
@@ -261,8 +263,8 @@ export function ProjectBoard({
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState<CardColumn | null>(null);
   const [newTitle, setNewTitle] = useState('');
-  const [dragId, setDragId] = useState<string | null>(null);
-  const [dropAt, setDropAt] = useState<{ column: CardColumn; beforeId: string | null } | null>(null);
+  const drag = useCardDrag();
+  const { dragId, dropAt } = drag;
 
   const load = useCallback(async () => {
     try {
@@ -317,13 +319,13 @@ export function ProjectBoard({
 
   const drop = async (column: CardColumn, beforeId: string | null) => {
     const id = dragId;
-    setDragId(null);
-    setDropAt(null);
+    drag.end();
     if (!id || !cards) return;
     const card = cards.find((c) => c.id === id);
     if (!card) return;
-    if (column === 'in_progress' && card.column !== 'in_progress' && !mayTakeIntoProgress(card)) {
-      setError(`In progress means started: put ${id} into Ready (it starts when its agent is free) or press Start on the card.`);
+    const refusal = dropRefusal(card, column);
+    if (refusal) {
+      setError(refusal);
       return;
     }
     const at = dropIndex(cards, column, id, beforeId);
@@ -367,18 +369,10 @@ export function ProjectBoard({
             <div
               key={col.key}
               data-testid={`board-col-${col.key}`}
-              onDragOver={(e) => {
-                if (!dragId) return;
-                e.preventDefault();
-                if (dropAt?.column !== col.key) setDropAt({ column: col.key, beforeId: null });
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                void drop(col.key, dropAt?.column === col.key ? dropAt.beforeId : null);
-              }}
+              {...drag.columnProps(col.key, (column, beforeId) => void drop(column, beforeId))}
               style={{
                 flex: '1 0 176px', minWidth: 176, display: 'flex', flexDirection: 'column', minHeight: 0, borderRadius: 8,
-                background: dropAt?.column === col.key ? 'var(--bg-3)' : 'var(--bg-1)', border: '1px solid var(--bg-3)',
+                background: drag.columnBackground(col.key), border: '1px solid var(--bg-3)',
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 8px', borderBottom: '1px solid var(--bg-3)' }}>
@@ -412,9 +406,9 @@ export function ProjectBoard({
                     selected={openId === c.id}
                     dropBefore={dropAt?.column === col.key && dropAt.beforeId === c.id && dragId !== c.id}
                     onOpen={() => setOpenId(c.id)}
-                    onDragStart={() => setDragId(c.id)}
-                    onDragEnd={() => { setDragId(null); setDropAt(null); }}
-                    onDragOverCard={(before) => dragId && setDropAt({ column: col.key, beforeId: before ? c.id : (list[i + 1]?.id ?? null) })}
+                    onDragStart={() => drag.start(c.id)}
+                    onDragEnd={drag.end}
+                    onDragOverCard={(before) => dragId && drag.setDropAt({ column: col.key, beforeId: before ? c.id : (list[i + 1]?.id ?? null) })}
                   />
                 ))}
                 {list.length === 0 && adding !== col.key && <div style={{ fontSize: 11, color: 'var(--text-3)', padding: 4 }}>—</div>}
@@ -476,7 +470,7 @@ export function CardFront({
   const you = heldByYou({ holder });
   const holderText = holderLabel(holder);
   const ownAgent = holder && 'agent' in holder && holder.agent === ex.agent;
-  const due = dueBadge(card.due);
+  const due = dueBadge(card.due, undefined, card.dueAt);
   const progress = checklistProgress(card.checklist);
   return (
     <div

@@ -31,7 +31,7 @@ import {
   submitCard,
 } from '../../projects/cards/service.ts';
 import { AssigneeSchema, CARD_COLUMNS, type Assignee, type Card, type CardActor, type CardEvent } from '../../projects/cards/types.ts';
-import { DUE_FILTERS, OVERVIEW_SCOPES, overviewMatches, projectBadge } from '../../projects/cards/overview.ts';
+import { DUE_FILTERS, dueAtIso, dueTimeOf, OVERVIEW_SCOPES, overviewMatches, projectBadge } from '../../projects/cards/overview.ts';
 import { readProject } from '../../projects/store.ts';
 import { PROJECT_SLUG_RE, type ProjectFrontmatter } from '../../projects/types.ts';
 import type { TurnOrigin } from '../../types/turn-origin.ts';
@@ -125,11 +125,15 @@ export interface CardView extends Card {
   state: CardState | null;
   /** Who holds the card now (the relay): the person, an agent, or null when none is named. */
   holder: Assignee | null;
+  /** When it is due, as an ISO timestamp: a date without a time at
+   *  `projects.cards.dueTime` (server local time). Absent without `due`. */
+  dueAt?: string;
 }
 
 function viewWith(project: ProjectFrontmatter, card: Card, state: CardState | null, history: CardEvent[]): CardView {
   const running = card.column === 'in_progress' && card.run ? getSessionLockStatus(card.run.agent, card.run.session).busy : false;
-  return { ...card, running, changedSinceStart: changedSinceStart(project, card), state, holder: holderNow(project, card, history) };
+  const dueAt = dueAtIso(card.due, dueTimeOf(config));
+  return { ...card, running, changedSinceStart: changedSinceStart(project, card), state, holder: holderNow(project, card, history), ...(dueAt ? { dueAt } : {}) };
 }
 
 async function view(project: ProjectFrontmatter, card: Card, history?: CardEvent[]): Promise<CardView> {
@@ -527,12 +531,13 @@ export function registerCardRoutes(app: Hono, deps: { inbox?: Inbox; tick?: bool
     const q = parsed.data;
     try {
       const now = new Date();
+      const dueTime = dueTimeOf(config);
       const out: OverviewCardView[] = [];
       for (const e of await liveCardStates()) {
         if (q.project && e.project.slug !== q.project) continue;
         const history = await readCardHistory(e.project.slug, e.card.id);
         const v = viewWith(e.project, e.card, e.state, history);
-        if (!overviewMatches({ project: e.project, card: e.card, state: e.state, holder: v.holder }, q, now)) continue;
+        if (!overviewMatches({ project: e.project, card: e.card, state: e.state, holder: v.holder }, q, now, dueTime)) continue;
         out.push({ ...v, project: projectBadge(e.project) });
       }
       out.sort((a, b) => a.project.name.localeCompare(b.project.name) || a.project.slug.localeCompare(b.project.slug) || a.order - b.order);

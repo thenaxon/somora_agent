@@ -8,12 +8,24 @@
 // `all` is every live card. The filters (holder, project, tag, column,
 // due) narrow either scope. Due dates are server local time.
 
+import { DEFAULT_CARD_DUE_TIME, type Config } from '../../config/types.ts';
 import type { ProjectFrontmatter } from '../types.ts';
 import type { Assignee, Card, CardColumn, CardDue, CardState } from './types.ts';
 
-/** The time of day a due date without one counts at (server local time).
- *  Becomes the `projects.cards.dueTime` setting. */
-export const DEFAULT_DUE_TIME = '09:00';
+/** The time of day a due date without one counts at (server local time),
+ *  when the setting `projects.cards.dueTime` is not given. */
+export const DEFAULT_DUE_TIME = DEFAULT_CARD_DUE_TIME;
+
+/** The due time of day in force: `projects.cards.dueTime`, else the default. */
+export function dueTimeOf(config: Pick<Config, 'projects'> | undefined): string {
+  return config?.projects?.cards?.dueTime ?? DEFAULT_DUE_TIME;
+}
+
+/** When a card is due, as an ISO timestamp (what the clients get as
+ *  `dueAt`); undefined without a due date. */
+export function dueAtIso(due: CardDue | undefined, dueTime: string = DEFAULT_DUE_TIME): string | undefined {
+  return due ? dueDate(due.at, dueTime)?.toISOString() : undefined;
+}
 
 export const OVERVIEW_SCOPES = ['default', 'all'] as const;
 export type OverviewScope = (typeof OVERVIEW_SCOPES)[number];
@@ -88,14 +100,14 @@ function holderMatches(holder: Assignee | null, wanted: string): boolean {
 }
 
 /** Does the entry pass the query (scope and filters)? */
-export function overviewMatches(e: OverviewEntry, q: OverviewQuery, now: Date = new Date()): boolean {
+export function overviewMatches(e: OverviewEntry, q: OverviewQuery, now: Date = new Date(), dueTime: string = DEFAULT_DUE_TIME): boolean {
   if (e.card.archived) return false;
   if ((q.scope ?? 'default') === 'default' && !inDefaultScope(e)) return false;
   if (q.holder && !holderMatches(e.holder, q.holder)) return false;
   if (q.project && e.project.slug !== q.project) return false;
   if (q.tag && !(e.card.tags ?? []).some((t) => t.toLowerCase() === q.tag!.toLowerCase())) return false;
   if (q.column && e.card.column !== q.column) return false;
-  if (q.due && !dueMatches(e.card.due, q.due, now)) return false;
+  if (q.due && !dueMatches(e.card.due, q.due, now, dueTime)) return false;
   return true;
 }
 

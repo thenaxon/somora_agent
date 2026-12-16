@@ -12,7 +12,9 @@
 //   - after a restart a round goes on where it was cut, and a card whose
 //     session is gone says so instead of sitting In progress;
 //   - the card's state (queued, running, needs you, …) is derived here,
-//     never stored.
+//     never stored;
+//   - a card with a due date gets its early warning and its due reminder
+//     (reminders.ts), each once per due time.
 //
 // A card the person took into In progress ("I am working on it") has no
 // run: nothing here starts, resumes, reminds or watches it — every
@@ -38,10 +40,13 @@ import {
   effectiveSpec,
   holderNow,
   noticeKey,
+  openItems,
   ownerOf,
   specFor,
   startCard,
 } from './service.ts';
+import { dueDate, dueTimeOf } from './overview.ts';
+import { dueMessage, dueNotice, firstFireMs, notifyTarget, owedReminder } from './reminders.ts';
 import { appendCardEvent, readCard, readCardHistory, withCardsLock } from './store.ts';
 import type { Card, CardEvent, CardState, CardUsed } from './types.ts';
 
@@ -485,8 +490,9 @@ export const NEEDS_YOU_NOTICE_MS = 60_000;
 const needsSince = new Map<string, number>();
 const lastKind = new Map<string, string>();
 
-/** Start what can start, raise "needs you" notices that persist, and
- *  tell the clients about states that changed without a card event. */
+/** Start what can start, raise "needs you" notices that persist, tell
+ *  the clients about states that changed without a card event, and send
+ *  the due reminders that are owed. */
 export async function cardTick(nowMs = Date.now()): Promise<void> {
   if (!enabled()) return;
   await runScheduler();
@@ -513,6 +519,76 @@ export async function cardTick(nowMs = Date.now()): Promise<void> {
     }
   }
   for (const k of [...lastKind.keys()]) if (!seen.has(k)) lastKind.delete(k);
+  await dueReminders(all, nowMs);
+}
+
+// ── due reminders ──────────────────────────────────────────────────
+
+/** Reminders known to be sent (`<slug>/<id>|<for>|<kind>`), so a card
+ *  past its due time is not read again on every tick. Only a shortcut:
+ *  the history is the record, and after a restart it is read again. */
+const remindedSeen = new Set<string>();
+
+/** Forget the shortcut (tests: a restart). */
+export function resetReminderMemory(): void {
+  remindedSeen.clear();
+}
+
+/**
+ * Every live card with a due date, not Done: the reminder owed now
+ * (reminders.ts), each once per due time. Cheap: a card whose first
+ * reminder time has not come is passed by without reading its history,
+ * and one whose reminders are known to be sent too.
+ */
+async function dueReminders(all: Entry[], nowMs: number): Promise<void> {
+  const dueTime = dueTimeOf(rt.config());
+  for (const { project, card } of all) {
+    if (!card.due || card.column === 'done' || card.archived) continue;
+    const first = firstFireMs(card.due, dueTime);
+    const at = dueDate(card.due.at, dueTime);
+    if (first === null || !at || nowMs < first) continue;
+    const base = `${project.slug}/${card.id}|${at.toISOString()}`;
+    if (remindedSeen.has(`${base}|due`) || (nowMs < at.getTime() && remindedSeen.has(`${base}|warning`))) continue;
+    try {
+      await sendDueReminder(project, card.id, nowMs, dueTime);
+    } catch (err) {
+      logger.warn({ msg: 'cards.due_reminder_failed', project: project.slug, id: card.id, err: (err as Error).message });
+    }
+  }
+}
+
+/** Under the cards lock, from the card as it is now: record the owed
+ *  reminder (`due_notified`), raise its notice (one per card: the due one
+ *  replaces the warning) and tell the notify agent when it asks for `due`. */
+async function sendDueReminder(project: ProjectFrontmatter, id: string, nowMs: number, dueTime: string): Promise<void> {
+  const slug = project.slug;
+  const sent = await withCardsLock(slug, async () => {
+    const card = await readCard(slug, id);
+    if (!card?.due || card.archived || card.column === 'done') return null;
+    const history = await readCardHistory(slug, id);
+    const owed = owedReminder(card.due, dueTime, history, nowMs);
+    const base = `${slug}/${id}|${dueDate(card.due.at, dueTime)?.toISOString()}`;
+    if (!owed) {
+      // Sent before (this run or an earlier one): skip it from now on.
+      for (const ev of history) if (ev.type === 'due_notified' && base.endsWith(`|${ev.for}`)) remindedSeen.add(`${base}|${ev.kind}`);
+      return null;
+    }
+    await appendCardEvent(slug, id, { ts: new Date(nowMs).toISOString(), by: 'somora', round: card.round, type: 'due_notified', kind: owed.kind, for: owed.for });
+    remindedSeen.add(`${base}|${owed.kind}`);
+    return { card, owed, ctx: { card, holder: holderNow(project, card, history), open: openItems(project, card) } };
+  });
+  if (!sent) return;
+  const { card, owed, ctx } = sent;
+  const now = new Date(nowMs);
+  rt.raiseNotice(noticeKey('due', slug, id), { ...dueNotice(owed, ctx, now), url: cardUrl(slug, id) });
+  rt.changed(slug, id);
+  logger.info({ msg: 'cards.due_reminder', project: slug, id, kind: owed.kind, for: owed.for });
+  const to = await notifyTarget(rt.config(), 'due');
+  if (to) {
+    void rt
+      .dispatchWake({ ...to, text: dueMessage(owed, ctx, now), ref: `card-${card.id}-${owed.kind}-${owed.for}` })
+      .catch((err: unknown) => logger.warn({ msg: 'cards.notify_failed', project: slug, id, err: (err as Error).message }));
+  }
 }
 
 // ── after a restart ────────────────────────────────────────────────

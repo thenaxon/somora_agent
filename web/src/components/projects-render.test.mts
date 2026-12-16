@@ -12,8 +12,8 @@ import { renderToString } from 'react-dom/server';
 import { ALL_CARDS_ENTRY, draftFrom, normDefaults, pointerKind, projectDiffOps, ProjectsWindow, slugFromName, newRowKey } from './ProjectsWindow';
 import type { CardEventInfo, CardInfo, OverviewCardInfo, ProjectInfo } from '../lib/api';
 import {
-  checklistBody, checklistProgress, DEFAULT_DUE_TIME, DEFAULT_OVERVIEW_PREFS, dueBadge, dueDate, dueFromDraft, dueMatches, filterOverview, holderLabel, isMine, leadTimeLabel,
-  mayTakeIntoProgress, moveRow, NO_OVERVIEW_FILTERS, overviewColumnCards, overviewColumns, overviewOptions, parseOverviewPrefs, parseTags, personAtWork,
+  checklistBody, checklistProgress, DEFAULT_DUE_TIME, DEFAULT_OVERVIEW_PREFS, dropRefusal, dueBadge, dueDate, dueFromDraft, dueInstant, dueMatches, filterOverview, holderLabel, isMine, leadTimeLabel,
+  mayTakeIntoProgress, moveRow, NO_OVERVIEW_FILTERS, overviewColumnCards, overviewColumns, overviewDropTarget, overviewOptions, parseOverviewPrefs, parseTags, personAtWork,
   readOverviewPrefs, todoDraftFrom, todoPatch,
 } from './card-todo';
 import { ProjectsOverview } from './ProjectsOverview';
@@ -261,6 +261,22 @@ t('due date: local, a date alone at the due time; the badge', () => {
   assert(leadTimeLabel('3h') === '3 hours' && leadTimeLabel('1w') === '1 week' && leadTimeLabel('30m') === '30 minutes', 'lead times');
 });
 
+t("due date: the server's dueAt counts (its configured time of day)", () => {
+  const dueAt = new Date(2026, 11, 16, 7, 30).toISOString();
+  assert(dueInstant({ at: '2026-12-16' }, dueAt)!.getTime() === new Date(2026, 11, 16, 7, 30).getTime(), 'dueAt wins');
+  assert(dueInstant({ at: '2026-12-16' })!.getHours() === 9, 'without it: the default time of day');
+  assert(dueInstant({ at: '2026-12-16' }, 'garbage')!.getHours() === 9, 'an unreadable dueAt: the default');
+  assert(dueInstant(undefined, dueAt) === null, 'no due date');
+  const at8 = new Date(2026, 11, 16, 8, 0);
+  assert(dueBadge({ at: '2026-12-16' }, at8, dueAt)!.kind === 'overdue', '07:30 has passed at 08:00');
+  assert(dueBadge({ at: '2026-12-16' }, at8)!.kind === 'today', 'at 09:00 it has not');
+  assert(dueMatches({ at: '2026-12-16' }, 'overdue', at8, dueAt) && !dueMatches({ at: '2026-12-16' }, 'overdue', at8), 'the filter too');
+  const oc = (id: string, over: Partial<OverviewCardInfo>): OverviewCardInfo => ({ ...card, id, project: { slug: 'kino', name: 'Kino' }, column: 'ready', ...over });
+  const list = [oc('A', { due: { at: '2026-12-16T08:30' } }), oc('B', { due: { at: '2026-12-16' }, dueAt })];
+  assert(j(overviewColumnCards(list, 'ready').map((c) => c.id)) === j(['B', 'A']), 'sorted by dueAt');
+  assert(j(filterOverview(list, { ...NO_OVERVIEW_FILTERS, due: 'overdue' }, at8).map((c) => c.id)) === j(['B']), 'filtered by dueAt');
+});
+
 t('the todo draft: untouched gives nothing; owner, checklist, tags, due', () => {
   const todo: CardInfo = {
     ...card, owner: { person: true }, tags: ['admin'], due: { at: '2026-12-20T14:00', warn: { before: '3h' } },
@@ -341,6 +357,15 @@ t('the person takes a card they hold into In progress', () => {
   assert(!personAtWork({ ...card, column: 'in_progress', run: { agent: 'ada', session: 's', startedAt: 't' } }), "an agent's round");
   assert(stateBadge({ kind: 'yours' }, false, 'in_progress')!.text === "you're on it", 'yours, In progress');
   assert(stateBadge({ kind: 'yours' }, false, 'ready')!.text === 'waiting for you', 'yours, Ready');
+});
+
+t('dropping a card: the board and All cards ask the same', () => {
+  assert(dropRefusal({ ...card, holder: { agent: 'ada' } }, 'in_progress')!.startsWith('In progress means started'), "an agent's card: started only");
+  assert(dropRefusal({ ...card, holder: { person: true } }, 'in_progress') === null, 'one you hold: by hand');
+  assert(dropRefusal({ ...card, holder: { agent: 'ada' } }, 'review') === null && dropRefusal({ ...card, holder: { agent: 'ada' } }, 'done') === null, 'other columns');
+  assert(dropRefusal({ ...card, column: 'in_progress', holder: { agent: 'ada' } }, 'in_progress') === null, 'already there');
+  assert(overviewDropTarget({ column: 'ready' }, 'ready') === null, 'All cards: its own column does nothing');
+  assert(overviewDropTarget({ column: 'ready' }, 'review') === 'review', 'another column: there');
 });
 
 t('ProjectsOverview renders its loading state', () => {
