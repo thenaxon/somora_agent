@@ -178,7 +178,8 @@ export interface CardHandoff {
  * In progress — `running`, `needs_you`, `idle` (nothing runs; with
  * `waitingFor` when the agent waits for tmux or a builder), `stuck`,
  * `error`. A card in Ready held by the person is `yours`: it never
- * starts by itself. Null where there is nothing to say.
+ * starts by itself; so is a card the person took into In progress
+ * (no run: they are at work on it). Null where there is nothing to say.
  */
 export type CardState =
   | { kind: 'yours' }

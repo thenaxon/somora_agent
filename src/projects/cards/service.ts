@@ -6,12 +6,19 @@
 //     Review (by handing it in). Ready, Done and "send back" are the
 //     person's, through the routes the clients use.
 //   - Nobody drags a card into In progress: that column means "started",
-//     and only a start puts a card there, with its session.
+//     and only a start puts a card there, with its session. Except the
+//     person, with a card they hold right now: "I am working on it". Such
+//     a card sits In progress without a run — no session, nothing starts,
+//     resumes or watches it — and goes back to Ready (handed_over) as
+//     soon as an agent holds it.
 //   - The relay (cards as todos): a card with a checklist is held by
 //     whoever the first open item belongs to. A hand-in with items for
 //     someone else still open sends it back to Ready for the next holder
 //     instead of to Review: an agent holder starts by itself, the person
 //     gets a notice. A card held by the person never starts by itself.
+//     The person ticking the last open item sends the card to Review,
+//     unless an agent's round runs on it (its hand-in decides) or it is
+//     in Review or Done already.
 //
 // Writes run under the project's cards lock (store.ts), so two starts of
 // the same card cannot both win: the second sees In progress and gets 409.
@@ -266,6 +273,8 @@ export function tickedOffByPerson(card: Card, history: CardEvent[]): boolean {
   for (let i = history.length - 1; i >= 0; i--) {
     const ev = history[i]!;
     if (ev.type === 'checked') return ev.by === 'human';
+    // The person taking it into In progress keeps it theirs.
+    if (ev.type === 'moved' && ev.to === 'in_progress') continue;
     if (ev.type === 'moved' || ev.type === 'done' || ev.type === 'sent_back' || ev.type === 'queued' || ev.type === 'unarchived' || ev.type === 'created' || ev.type === 'handed_over' || ev.type === 'started') return false;
   }
   return false;
@@ -287,6 +296,12 @@ export function holderName(a: Assignee): string {
 }
 
 const isPerson = (a: Assignee | null): boolean => Boolean(a && 'person' in a);
+
+/** In progress without a run: the person took the card ("I am working on
+ *  it"). No agent round, no session. */
+export function personAtWork(card: Card): boolean {
+  return card.column === 'in_progress' && !card.run;
+}
 
 /** The folder a card's work happens in, for "one card per agent and
  *  folder" (design §0.8): the project's working folder as a real path,
@@ -627,10 +642,13 @@ export async function editCard(slug: string, id: string, patch: CardEditInput, c
     if (fields.length === 0) return card;
     const project = await projectOrThrow(slug);
     if (next.column === 'ready') requireAgentForReady(project, next);
+    const handOver = personAtWork(next) && !isPerson(holderNow(project, next, await readCardHistory(slug, id)));
+    if (handOver) requireAgentForReady(project, next);
     next.updated = now();
     await writeCard(slug, next);
     await record(slug, next, { ts: next.updated, by: 'human', round: next.round, type: 'edited', fields });
     if (!isPerson(holderOf(project, next))) resolveNotices(slug, id, ['yours']);
+    if (handOver) return handOverToReady(slug, project, next);
     runtime.changed(slug, id);
     return next;
   });
@@ -638,38 +656,66 @@ export async function editCard(slug: string, id: string, patch: CardEditInput, c
 
 /** The person moves a card to a column, at `index` within it (default: the end). */
 export async function moveCard(slug: string, id: string, to: CardColumn, index?: number): Promise<Card> {
-  return withCardsLock(slug, async () => {
-    const card = await cardOrThrow(slug, id);
-    if (card.archived) throw new CardError(`card ${id} is archived — restore it first`, 409);
-    if (to === 'in_progress' && card.column !== 'in_progress') {
+  return withCardsLock(slug, async () => moveLocked(slug, await cardOrThrow(slug, id), to, index));
+}
+
+/** A move by the person, under the cards lock: the bookkeeping of every
+ *  move (order, history, notices). */
+async function moveLocked(slug: string, card: Card, to: CardColumn, index?: number): Promise<Card> {
+  const id = card.id;
+  if (card.archived) throw new CardError(`card ${id} is archived — restore it first`, 409);
+  // Into In progress only a start puts a card — or the person, with a
+  // card they hold: "I am working on it" (no run, nothing starts).
+  const taking = to === 'in_progress' && card.column !== 'in_progress';
+  if (taking) {
+    const project = await projectOrThrow(slug);
+    if (!isPerson(holderNow(project, card, await readCardHistory(slug, id)))) {
       throw new CardError(`In progress means started: ask the card's agent to start ${id} (card_start), it then moves there with its session`, 409);
     }
-    if (to === 'ready' && card.column !== 'ready') requireAgentForReady(await projectOrThrow(slug), card);
-    const cards = (await listCards(slug)).filter((c) => !c.archived && c.column === to && c.id !== id);
-    cards.sort((a, b) => a.order - b.order);
-    const at = index === undefined ? cards.length : Math.max(0, Math.min(index, cards.length));
-    cards.splice(at, 0, card);
-    const ts = now();
-    // Renumber the column; only the cards whose order changes are written.
-    for (let i = 0; i < cards.length; i++) {
-      const c = cards[i]!;
-      if (c.id === id) continue;
-      if (c.order !== i) await writeCard(slug, { ...c, order: i });
-    }
-    const from = card.column;
-    const next: Card = { ...card, column: to, order: at, updated: ts };
-    // Out of Ready, a chat's wish to have it started is gone.
-    if (to !== 'ready') delete next.requestedFrom;
-    await writeCard(slug, next);
-    if (from !== to) {
-      // Out of Review (done, back to Ready …) or out of a stuck round: the person dealt with it.
-      resolveNotices(slug, id);
-      await record(slug, next, to === 'done' ? { ts, by: 'human', round: next.round, type: 'done' } : { ts, by: 'human', round: next.round, type: 'moved', from, to });
-      logger.info({ msg: 'cards.moved', project: slug, id, from, to });
-    }
-    runtime.changed(slug, id);
-    return next;
-  });
+  }
+  if (to === 'ready' && card.column !== 'ready') requireAgentForReady(await projectOrThrow(slug), card);
+  const cards = (await listCards(slug)).filter((c) => !c.archived && c.column === to && c.id !== id);
+  cards.sort((a, b) => a.order - b.order);
+  const at = index === undefined ? cards.length : Math.max(0, Math.min(index, cards.length));
+  cards.splice(at, 0, card);
+  const ts = now();
+  // Renumber the column; only the cards whose order changes are written.
+  for (let i = 0; i < cards.length; i++) {
+    const c = cards[i]!;
+    if (c.id === id) continue;
+    if (c.order !== i) await writeCard(slug, { ...c, order: i });
+  }
+  const from = card.column;
+  const next: Card = { ...card, column: to, order: at, updated: ts };
+  // Out of Ready, a chat's wish to have it started is gone.
+  if (to !== 'ready') delete next.requestedFrom;
+  // The person's own work: no agent round, so nothing takes it for one.
+  if (taking) delete next.run;
+  await writeCard(slug, next);
+  if (from !== to) {
+    // Out of Review (done, back to Ready …) or out of a stuck round: the person dealt with it.
+    resolveNotices(slug, id);
+    await record(slug, next, to === 'done' ? { ts, by: 'human', round: next.round, type: 'done' } : { ts, by: 'human', round: next.round, type: 'moved', from, to });
+    logger.info({ msg: 'cards.moved', project: slug, id, from, to });
+  }
+  runtime.changed(slug, id);
+  return next;
+}
+
+/** The person was at work on the card (In progress, no run) and now an
+ *  agent holds it: back to Ready with `handed_over`, as in the relay, so
+ *  the agent starts it the normal way. Under the cards lock. */
+async function handOverToReady(slug: string, project: ProjectFrontmatter, card: Card): Promise<Card> {
+  const holder = holderNow(project, card, await readCardHistory(slug, card.id));
+  const ts = now();
+  const next: Card = { ...card, column: 'ready', order: endOrder(await listCards(slug), 'ready', card.id), updated: ts };
+  await writeCard(slug, next);
+  const toName = holder ? holderName(holder) : 'somora';
+  await record(slug, next, { ts, by: 'human', round: card.round, type: 'handed_over', from: 'human', to: toName });
+  resolveNotices(slug, card.id, ['yours']);
+  logger.info({ msg: 'cards.handed_over', project: slug, id: card.id, round: card.round, from: 'human', to: toName });
+  runtime.changed(slug, card.id);
+  return next;
 }
 
 /** Review did not pass: the notes go on the card, the card goes back to
@@ -713,6 +759,7 @@ export async function addNote(slug: string, id: string, text: string, by: CardAc
 }
 
 function requireCardAgent(card: Card, by: CardActor, what: string): void {
+  if (personAtWork(card)) throw new CardError(`card ${card.id} is held by the person — they are working on it (In progress, no agent round); ${what} belongs to a started card`, 409);
   if (card.column !== 'in_progress' || !card.run) throw new CardError(`card ${card.id} is not in progress (it is in ${card.column}) — ${what} belongs to a started card`, 409);
   if (!isAgent(by) || by.agent !== card.run.agent) {
     throw new CardError(`only the card's agent (${card.run.agent}) can ${what} ${card.id}`, 403);
@@ -781,6 +828,17 @@ export async function checkItem(slug: string, id: string, input: CheckInput, by:
     // The person did their part: the next holder is an agent (it starts
     // from Ready by itself), and "yours" is over.
     if (!isPerson(holderOf(project, next))) resolveNotices(slug, id, ['yours']);
+    // The person ticked the last open item: the card goes to Review, as
+    // their move — unless an agent's round runs on it (its hand-in
+    // decides) or it is in Review or Done already.
+    if (!isAgent(by) && input.done && !next.checklist!.some((i) => !i.done) && (next.column === 'ideas' || next.column === 'ready' || personAtWork(next))) {
+      return moveLocked(slug, next, 'review');
+    }
+    // The person was at work on it and an agent holds it now: back to Ready.
+    if (personAtWork(next)) {
+      const holder = holderNow(project, next, await readCardHistory(slug, id));
+      if (holder && !isPerson(holder)) return handOverToReady(slug, project, next);
+    }
     runtime.changed(slug, id);
     return next;
   });
@@ -1101,6 +1159,7 @@ export async function startCard(slug: string, id: string, by: CardActor, config:
     const project = await projectOrThrow(slug);
     const card = await cardOrThrow(slug, id);
     if (card.archived) throw new CardError(`card ${id} is archived`, 409);
+    if (personAtWork(card)) throw new CardError(`card ${id} is held by the person — they are working on it (In progress); no agent has anything to do on it now`, 409);
     if (card.column === 'in_progress') throw new CardError(`card ${id} is already started (${card.run ? `${card.run.agent}, session ${card.run.session}` : 'no session'})`, 409);
     if (card.column === 'review') throw new CardError(`card ${id} is in Review — it is started again after the person sends it back`, 409);
     if (card.column === 'done') throw new CardError(`card ${id} is done`, 409);

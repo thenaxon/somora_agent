@@ -103,7 +103,7 @@ const P = '/projects/home-cinema/cards';
   assert.equal((await req('PATCH', '/projects/hydro-cell', { ops: [{ op: 'set_card_prefix', prefix: 'hy' }] })).json.project.cardPrefix, 'HY');
 }
 
-// ── moves: nobody drags into In progress; order within a column ────
+// ── moves: an agent's card is not dragged into In progress; order ──
 {
   assert.equal((await req('POST', `${P}/HC-2/move`, { column: 'in_progress' })).status, 409);
   await req('POST', P, { title: 'Third', column: 'ready' });

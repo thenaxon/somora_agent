@@ -2,7 +2,10 @@
 // and edit; who holds a card (holderOf, holderNow); the relay along the checklist
 // (a hand-in with items for someone else open goes back to Ready for the
 // next holder); a card the person holds never starts; ticking items and
-// who may; the spec hash; the agents' tools for it; an old card unchanged.
+// who may; the person's last tick sends a card to Review; the person
+// takes a card they hold into In progress (no run) and an agent holder
+// sends it back to Ready; the spec hash; the agents' tools for it; an old
+// card unchanged.
 // Run: npm test src/projects/cards/todo.test.mts (SOMORA_HOME is a throwaway dir)
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -22,7 +25,7 @@ const { setConfig } = await import('../../server/server-state.ts');
 const { registerCardRoutes } = await import('../../server/routes/cards.ts');
 const { sessionMetaStore } = await import('../../storage/sessions.ts');
 const { writeProject, readProject } = await import('../store.ts');
-const { configureCardAuto, deriveState, runScheduler } = await import('./auto.ts');
+const { cardTick, configureCardAuto, deriveState, reconcileCardsAfterRestart, runScheduler } = await import('./auto.ts');
 const { configureCardRuntime, effectiveSpec, holderNow, holderOf, specHash } = await import('./service.ts');
 const { readCard } = await import('./store.ts');
 type Card = import('./types.ts').Card;
@@ -243,19 +246,58 @@ const finish = async (id: string) => {
   assert.match(n.text, /Open for you: Sign it/);
   assert.ok(!notices.has(`card:review:todos/${c.id}`), 'no review notice');
   assert.deepEqual(await runScheduler(), [], 'the person holds it: nothing starts');
-  // The person ticks the last item: nothing automatic, also with an agent owner.
-  assert.equal((await req('POST', `${T}/${c.id}/check`, { item: 'c2', done: true })).status, 200);
+  // The person ticks the last item: the card goes to Review, as their move, also with an agent owner.
+  const last = await req('POST', `${T}/${c.id}/check`, { item: 'c2', done: true });
+  assert.equal(last.status, 200);
+  assert.equal(last.json.card.column, 'review');
   assert.ok(!notices.has(`card:yours:todos/${c.id}`), 'their part is done: the notice is gone');
+  assert.ok(!notices.has(`card:review:todos/${c.id}`), 'their own move: no review notice');
+  const moved = (await get(c.id)).history.slice(-2);
+  assert.deepEqual(moved.map((ev: any) => [ev.type, ev.by]), [['checked', 'human'], ['moved', 'human']]);
+  assert.deepEqual({ from: moved[1].from, to: moved[1].to }, { from: 'ready', to: 'review' });
   assert.deepEqual(await runScheduler(), []);
+  // In Review the person's ticks move nothing; the last one ticked there makes it theirs until it moves on.
+  assert.equal((await req('POST', `${T}/${c.id}/check`, { item: 'c2', done: false })).json.card.column, 'review', 'unticking never moves a card');
+  assert.equal((await req('POST', `${T}/${c.id}/check`, { item: 'c2', done: true })).json.card.column, 'review', 'not from Review');
   const ticked = await get(c.id);
-  assert.deepEqual(ticked.card.state, { kind: 'yours' });
-  assert.deepEqual(ticked.card.holder, { person: true }, 'the view says the person too, as the state does');
+  assert.deepEqual(ticked.card.holder, { person: true }, 'the view says the person');
   assert.deepEqual(holderNow((await readProject('todos'))!, (await readCard('todos', c.id))!, ticked.history), { person: true });
   assert.deepEqual(holderOf((await readProject('todos'))!, (await readCard('todos', c.id))!), { agent: 'td-ada' }, 'without the history: the owner');
   const board = (await req('GET', T)).json.cards.find((x: any) => x.id === c.id);
   assert.deepEqual(board.holder, { person: true }, 'the board says it too');
   await req('POST', `${T}/${c.id}/move`, { column: 'done' });
   assert.deepEqual((await get(c.id)).card.holder, { agent: 'td-ada' }, 'moved on: the owner again');
+  // Not from Done either.
+  await req('POST', `${T}/${c.id}/check`, { item: 'c2', done: false });
+  assert.equal((await req('POST', `${T}/${c.id}/check`, { item: 'c2', done: true })).json.card.column, 'done', 'not from Done');
+}
+
+// ── the person ticks the last item: Review — not while an agent round runs ─
+{
+  // From Ideas, the person's own card.
+  const idea = await create({ title: 'Buy stamps', owner: { person: true }, checklist: [{ text: 'Go to the post office' }] });
+  const r = await req('POST', `${T}/${idea.id}/check`, { item: 'c1', done: true });
+  assert.equal(r.json.card.column, 'review');
+  assert.deepEqual((await get(idea.id)).history.at(-1).from, 'ideas');
+  await req('POST', `${T}/${idea.id}/move`, { column: 'done' });
+  // A tick that leaves items open moves nothing.
+  const two = await create({ title: 'Two steps', owner: { person: true }, column: 'ready', checklist: [{ text: 'one' }, { text: 'two' }] });
+  assert.equal((await req('POST', `${T}/${two.id}/check`, { item: 'c1', done: true })).json.card.column, 'ready');
+  assert.equal((await req('POST', `${T}/${two.id}/check`, { item: 'c1', done: false })).json.card.column, 'ready', 'untick: nothing');
+  await finish(two.id);
+  // An agent round runs: the person's last tick, or the agent's with a note, changes nothing; the hand-in decides.
+  const live = await create({ title: 'Agent at work', column: 'ready', checklist: [{ text: 'Code' }, { text: 'Approve', assignee: { person: true } }] });
+  assert.deepEqual(await runScheduler(), [live.id]);
+  const run = (await get(live.id)).card.run;
+  const ada = { agent: 'td-ada', session: run.session };
+  await req('POST', `${T}/${live.id}/check`, { item: 'c1', done: true, by: ada });
+  assert.equal((await req('POST', `${T}/${live.id}/check`, { item: 'c2', done: true })).json.card.column, 'in_progress', 'the person: not while the round runs');
+  await req('POST', `${T}/${live.id}/check`, { item: 'c2', done: false });
+  const noted = await req('POST', `${T}/${live.id}/check`, { item: 'c2', done: true, note: 'The person said yes.', by: ada });
+  assert.equal(noted.json.card.column, 'in_progress', 'the agent ticking the person\'s item: nothing');
+  const sub = await req('POST', `${T}/${live.id}/submit`, { by: ada, summary: 'done' });
+  assert.equal(sub.json.card.column, 'review', 'the hand-in decides');
+  await req('POST', `${T}/${live.id}/move`, { column: 'done' });
 }
 
 // ── relay: from one agent to another, which starts by itself ───────
@@ -403,6 +445,96 @@ for (const execution of [
   await finish(c.id);
 }
 
+// ── the person takes a card they hold into In progress ─────────────
+{
+  // An agent's card: the rule and its error stay.
+  const agents = await create({ title: 'Agent work', column: 'ready' });
+  const refused = await req('POST', `${T}/${agents.id}/move`, { column: 'in_progress' });
+  assert.equal(refused.status, 409);
+  assert.match(refused.json.error, /^In progress means started: ask the card's agent to start/);
+  await finish(agents.id);
+  // A card handed over to the person after an agent's round (it has a run from then).
+  const c = await create({ title: 'Sign and post', column: 'ready', checklist: [{ text: 'Print' }, { text: 'Sign', assignee: { person: true } }, { text: 'Post', assignee: { person: true } }] });
+  assert.deepEqual(await runScheduler(), [c.id]);
+  const r1 = (await get(c.id)).card.run;
+  const ada = { agent: 'td-ada', session: r1.session };
+  await req('POST', `${T}/${c.id}/check`, { item: 'c1', done: true, by: ada });
+  assert.equal((await req('POST', `${T}/${c.id}/submit`, { by: ada, summary: 'printed' })).json.card.column, 'ready');
+  const taken = await req('POST', `${T}/${c.id}/move`, { column: 'in_progress' });
+  assert.equal(taken.status, 200, JSON.stringify(taken.json));
+  assert.equal(taken.json.card.column, 'in_progress');
+  assert.equal(taken.json.card.run, undefined, 'no run: no agent round');
+  assert.deepEqual(taken.json.card.state, { kind: 'yours' });
+  assert.deepEqual(taken.json.card.holder, { person: true });
+  assert.equal(taken.json.card.running, false);
+  assert.ok(!notices.has(`card:yours:todos/${c.id}`), 'a move: the notice is dealt with');
+  const ev = (await get(c.id)).history.at(-1);
+  assert.deepEqual({ type: ev.type, by: ev.by, from: ev.from, to: ev.to }, { type: 'moved', by: 'human', from: 'ready', to: 'in_progress' });
+  // Nothing takes it for an agent round: the scheduler, a tick, a restart.
+  const turnsBefore = turns.length;
+  const wakesBefore = wakes.length;
+  const eventsBefore = (await get(c.id)).history.length;
+  assert.deepEqual(await runScheduler(), []);
+  await cardTick();
+  const handled = await reconcileCardsAfterRestart([{ agent: 'td-ada', session: r1.session }]);
+  assert.equal(handled.size, 0, 'the restart resumes nothing');
+  assert.equal(turns.length, turnsBefore, 'no order sent');
+  assert.equal(wakes.length, wakesBefore, 'nobody woken');
+  assert.equal((await get(c.id)).history.length, eventsBefore, 'no lost, resumed, reminded or stuck');
+  assert.ok(![...notices.keys()].some((k) => k.endsWith(`/${c.id}`)), 'no notice');
+  assert.deepEqual((await get(c.id)).card.state, { kind: 'yours' });
+  assert.deepEqual(deriveState({ card: (await readCard('todos', c.id))!, history: [], yours: true }), { kind: 'yours' });
+  // The agent has nothing to do on it: no tick, no hand-in.
+  assert.equal((await req('POST', `${T}/${c.id}/check`, { item: 'c2', done: true, by: ada })).status, 409);
+  assert.equal((await req('POST', `${T}/${c.id}/submit`, { by: ada, summary: 'mine?' })).status, 409);
+  // The person ticks one of theirs: still theirs, still In progress.
+  assert.equal((await req('POST', `${T}/${c.id}/check`, { item: 'c2', done: true })).json.card.column, 'in_progress');
+  // Rule 3 applies too: the last one sends it to Review.
+  const last = await req('POST', `${T}/${c.id}/check`, { item: 'c3', done: true });
+  assert.equal(last.json.card.column, 'review');
+  // Untick in Review moves nothing; back to Ready, the person takes it again.
+  await req('POST', `${T}/${c.id}/check`, { item: 'c3', done: false });
+  assert.equal((await get(c.id)).card.column, 'review');
+  assert.equal((await req('POST', `${T}/${c.id}/move`, { column: 'ready' })).json.card.column, 'ready');
+  assert.equal((await req('POST', `${T}/${c.id}/move`, { column: 'in_progress' })).status, 200);
+  // The checklist is edited: an agent's item comes first — back to Ready, handed over, and it starts the normal way.
+  const items = (await get(c.id)).card.checklist.map((i: any) => ({ id: i.id, text: i.text, ...(i.assignee ? { assignee: i.assignee } : {}) }));
+  const edited = await req('PATCH', `${T}/${c.id}`, { checklist: [{ text: 'Check the address', assignee: { agent: 'td-bo' } }, ...items] });
+  assert.equal(edited.status, 200, JSON.stringify(edited.json));
+  assert.equal(edited.json.card.column, 'ready');
+  assert.deepEqual(edited.json.card.holder, { agent: 'td-bo' });
+  const h = (await get(c.id)).history;
+  assert.deepEqual(h.slice(-2).map((e: any) => e.type), ['edited', 'handed_over']);
+  assert.deepEqual({ from: h.at(-1).from, to: h.at(-1).to }, { from: 'human', to: 'td-bo' });
+  assert.deepEqual(await runScheduler(), [c.id], 'the agent starts it from Ready');
+  assert.equal((await get(c.id)).card.run.agent, 'td-bo');
+  await finish(c.id);
+}
+{
+  // The person ticks their item and an agent's item is next: back to Ready.
+  const c = await create({ title: 'Measure then order', owner: { person: true }, column: 'ready', checklist: [{ text: 'Measure the window' }, { text: 'Order the blinds', assignee: { agent: 'td-bo' } }] });
+  assert.equal((await req('POST', `${T}/${c.id}/move`, { column: 'in_progress' })).status, 200);
+  const t = await req('POST', `${T}/${c.id}/check`, { item: 'c1', done: true });
+  assert.equal(t.json.card.column, 'ready');
+  assert.deepEqual(t.json.card.holder, { agent: 'td-bo' });
+  const ev = (await get(c.id)).history.at(-1);
+  assert.deepEqual({ type: ev.type, from: ev.from, to: ev.to }, { type: 'handed_over', from: 'human', to: 'td-bo' });
+  assert.deepEqual(await runScheduler(), [c.id]);
+  await finish(c.id);
+  // The owner changes to an agent while the person is at work on it: back to Ready.
+  const o = await create({ title: 'Mine for now', owner: { person: true }, column: 'ready' });
+  assert.equal((await req('POST', `${T}/${o.id}/move`, { column: 'in_progress' })).status, 200);
+  const back = await req('PATCH', `${T}/${o.id}`, { owner: { agent: 'td-ada' } });
+  assert.equal(back.json.card.column, 'ready');
+  assert.equal((await get(o.id)).history.at(-1).type, 'handed_over');
+  await finish(o.id);
+  // Other edits leave it where it is; the person moves it on as usual.
+  const k = await create({ title: 'Keep going', owner: { person: true }, column: 'ideas' });
+  assert.equal((await req('POST', `${T}/${k.id}/move`, { column: 'in_progress' })).status, 200, 'from Ideas too');
+  assert.equal((await req('PATCH', `${T}/${k.id}`, { tags: ['home'] })).json.card.column, 'in_progress');
+  assert.equal((await req('POST', `${T}/${k.id}/move`, { column: 'done' })).json.card.column, 'done');
+}
+
 // ── an old card (no new fields) behaves as before ──────────────────
 {
   const c = await create({ title: 'Old style', description: 'Plain', column: 'ready' });
@@ -482,35 +614,32 @@ for (const execution of [
     await cardCheck.handler({ card: relay.id, item: 'c1' }, ada);
     const passed = (await cardSubmit.handler({ card: relay.id, summary: 'my part' }, ada)) as { column: string; passedTo: string };
     assert.deepEqual({ column: passed.column, passedTo: passed.passedTo }, { column: 'ready', passedTo: 'person' });
-    // The person off the last item of an agent's card: it is theirs, and
-    // no start takes it (route, the person's Start, card_start) until it moves on.
+    // The person ticks off the last item of an agent's card: Review. There
+    // a last item ticked again is theirs; sent back, the wait is over.
     const off = await create({ title: 'Ticked off', column: 'ready', checklist: [{ text: 'Prepare' }, { text: 'Sign', assignee: { person: true } }] });
     for (const item of ['c1', 'c2']) assert.equal((await req('POST', `${T}/${off.id}/check`, { item, done: true })).status, 200);
-    assert.deepEqual((await get(off.id)).card.holder, { person: true });
-    for (const body of [{ by: { agent: 'td-ada', session: 'chat-1' } }, {}]) {
-      const r = await req('POST', `${T}/${off.id}/start`, body);
-      assert.equal(r.status, 409, JSON.stringify(r.json));
-      assert.match(r.json.error, /held by the person/);
-    }
-    await assert.rejects(cardStart.handler({ card: off.id }, ctx), /held by the person/);
-    assert.deepEqual(await runScheduler(), []);
-    // Moved (here to Ideas): the wait is over, its owner starts it.
-    await req('POST', `${T}/${off.id}/move`, { column: 'ideas' });
-    assert.deepEqual((await get(off.id)).card.holder, { agent: 'td-ada' });
-    const again = (await cardStart.handler({ card: off.id }, ctx)) as { agent: string; session: string };
-    assert.equal(again.agent, 'td-ada');
-    // In Review the person ticks the last item again; sent back, the wait is over too.
-    const owner = { config, agent: 'td-ada', session: again.session } as never;
-    assert.equal(((await cardSubmit.handler({ card: off.id, summary: 'done' }, owner)) as { column: string }).column, 'review');
+    assert.equal((await get(off.id)).card.column, 'review');
     await req('POST', `${T}/${off.id}/check`, { item: 'c2', done: false });
     await req('POST', `${T}/${off.id}/check`, { item: 'c2', done: true });
     assert.deepEqual((await get(off.id)).card.holder, { person: true }, 'ticked off by the person in Review');
     assert.equal((await req('POST', `${T}/${off.id}/send-back`, { notes: 'One more pass' })).status, 200);
     assert.deepEqual((await get(off.id)).card.holder, { agent: 'td-ada' });
-    const round2 = (await cardStart.handler({ card: off.id }, ctx)) as { agent: string; round: number };
-    assert.deepEqual({ agent: round2.agent, round: round2.round }, { agent: 'td-ada', round: 2 });
+    const again = (await cardStart.handler({ card: off.id }, ctx)) as { agent: string; round: number; session: string };
+    assert.deepEqual({ agent: again.agent, round: again.round }, { agent: 'td-ada', round: 1 });
+    const owner = { config, agent: 'td-ada', session: again.session } as never;
     await cardSubmit.handler({ card: off.id, summary: 'done again' }, owner);
     await req('POST', `${T}/${off.id}/move`, { column: 'done' });
+    // A card the person took into In progress: no start takes it (route, the person's Start, card_start).
+    const busy = await create({ title: 'On it', owner: { person: true }, column: 'ready' });
+    assert.equal((await req('POST', `${T}/${busy.id}/move`, { column: 'in_progress' })).status, 200);
+    for (const body of [{ by: { agent: 'td-ada', session: 'chat-1' } }, {}]) {
+      const r = await req('POST', `${T}/${busy.id}/start`, body);
+      assert.equal(r.status, 409, JSON.stringify(r.json));
+      assert.match(r.json.error, /held by the person/);
+    }
+    await assert.rejects(cardStart.handler({ card: busy.id }, ctx), /held by the person/);
+    await assert.rejects(cardSubmit.handler({ card: busy.id, summary: 'not mine' }, owner), /held by the person/);
+    await req('POST', `${T}/${busy.id}/move`, { column: 'done' });
 
     assert.ok(cardTools().some((t) => t.name === 'card_check'));
     for (const id of [made.id, relay.id]) await req('POST', `${T}/${id}/move`, { column: 'done' });

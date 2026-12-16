@@ -5,7 +5,9 @@
 //
 // The person moves cards anywhere but into In progress: a card gets
 // there by being started — by itself from Ready when its agent is free
-// in its folder, with Start, or by "do HC-12" in a chat. In Review the
+// in its folder, with Start, or by "do HC-12" in a chat. Except a card
+// the person holds: they may take it into In progress ("I'm on it") —
+// no agent starts, and it shows "you're on it". In Review the
 // panel offers Mark done and Send back with notes. Each card shows the
 // state the server reports (queued, running, needs you, stuck …), who
 // holds it ("You" or an agent), its due date, tags, star and checklist
@@ -40,8 +42,10 @@ import {
   holderLabel,
   isMine,
   LEAD_TIMES,
+  mayTakeIntoProgress,
   moveRow,
   newChecklistKey,
+  personAtWork,
   todoDraftFrom,
   todoPatch,
   type TodoDraft,
@@ -150,13 +154,15 @@ const hhmm = (iso: string): string => new Date(iso).toTimeString().slice(0, 5);
 /** The badge for a card's state: what it says, its colour, the longer
  *  reason for the tooltip. `running` comes from the live stream when the
  *  board has one (the state is as of the last fetch). */
-export function stateBadge(state: CardStateInfo | null, running: boolean): { text: string; color: string; title: string } | null {
+export function stateBadge(state: CardStateInfo | null, running: boolean, column?: CardColumn): { text: string; color: string; title: string } | null {
   // A question or an approval waiting during the turn still needs the person.
   if (running && state?.kind !== 'needs_you') return { text: `running${state?.kind === 'running' && state.since ? ` ${ago(state.since)}` : ''}`, color: 'var(--ok)', title: 'The agent is at work on it' };
   if (!state || state.kind === 'running') return null;
   switch (state.kind) {
     case 'yours':
-      return { text: 'waiting for you', color: 'var(--accent)', title: 'You hold this card: it does not start by itself' };
+      return column === 'in_progress'
+        ? { text: "you're on it", color: 'var(--accent)', title: 'You took this card into In progress: no agent works on it' }
+        : { text: 'waiting for you', color: 'var(--accent)', title: 'You hold this card: it does not start by itself' };
     case 'queued':
       return { text: `queued behind ${state.behind}`, color: 'var(--text-3)', title: `Its agent finishes ${state.behind} in the same folder first` };
     case 'waiting_quota':
@@ -316,7 +322,7 @@ export function ProjectBoard({
     if (!id || !cards) return;
     const card = cards.find((c) => c.id === id);
     if (!card) return;
-    if (column === 'in_progress' && card.column !== 'in_progress') {
+    if (column === 'in_progress' && card.column !== 'in_progress' && !mayTakeIntoProgress(card)) {
       setError(`In progress means started: put ${id} into Ready (it starts when its agent is free) or press Start on the card.`);
       return;
     }
@@ -519,7 +525,7 @@ export function CardFront({
           </span>
         )}
         {(() => {
-          const b = stateBadge(card.state, running);
+          const b = stateBadge(card.state, running, card.column);
           if (!b) return null;
           return (
             <span data-testid={running ? 'card-running' : `card-state-${card.state?.kind}`} title={b.title}
@@ -675,12 +681,12 @@ export function CardPanel({
               <span data-testid="card-column" style={{ fontSize: 11, padding: '1px 6px', borderRadius: 4, background: 'var(--bg-3)', color: 'var(--text-1)' }}>{columnTitle(card.column)}</span>
               {card.round > 0 && <span style={{ fontSize: 11, color: 'var(--text-3)' }}>round {card.round}</span>}
               {(() => {
-                const b = stateBadge(card.state, running);
+                const b = stateBadge(card.state, running, card.column);
                 return b ? <span data-testid="card-panel-state" title={b.title} style={{ fontSize: 11, color: b.color }}>● {b.text}</span> : null;
               })()}
               {card.changedSinceStart && <span style={{ fontSize: 11, color: 'var(--warn)' }} title="This round runs with what the card said when it started">changed since start</span>}
               <span style={{ flex: 1 }} />
-              <button type="button" data-testid="card-star" style={iconBtn} disabled={busy} aria-pressed={Boolean(card.starred)} title={card.starred ? 'Unstar' : 'Star: it shows in the overview'}
+              <button type="button" data-testid="card-star" style={iconBtn} disabled={busy} aria-pressed={Boolean(card.starred)} title={card.starred ? 'Unstar' : 'Star: it shows in All cards'}
                 onClick={() => void run(() => api.patchCard(project.slug, id, { starred: !card.starred }))}>
                 <Star size={16} color={card.starred ? 'var(--warn)' : 'var(--text-2)'} fill={card.starred ? 'var(--warn)' : 'none'} />
               </button>
@@ -711,6 +717,22 @@ export function CardPanel({
                   Move to Ready
                 </button>
               )}
+              {mayTakeIntoProgress(card) && card.column !== 'done' && (
+                <button type="button" data-testid="card-take" style={btn(false, busy)} disabled={busy} title="You hold this card: move it to In progress while you work on it (no agent starts)"
+                  onClick={() => void run(() => api.moveCard(project.slug, id, 'in_progress'))}>
+                  <User size={13} /> I'm on it
+                </button>
+              )}
+              {personAtWork(card) && (
+                <>
+                  <button type="button" data-testid="card-to-review" style={btn(true, busy)} disabled={busy} onClick={() => void run(() => api.moveCard(project.slug, id, 'review'))}>
+                    Move to Review
+                  </button>
+                  <button type="button" data-testid="card-done" style={btn(false, busy)} disabled={busy} onClick={() => void run(() => api.moveCard(project.slug, id, 'done'))}>
+                    <SquareCheckBig size={13} /> Mark done
+                  </button>
+                </>
+              )}
               {card.run && onOpenChat && (
                 <button type="button" data-testid="card-open-session" style={btn()} onClick={() => onOpenChat(card.run!.agent, card.run!.session)}>
                   <MessageSquare size={13} /> Open session
@@ -726,9 +748,15 @@ export function CardPanel({
                   {card.archived ? <><ArchiveRestore size={13} /> Restore</> : <><Archive size={13} /> Archive</>}
                 </button>
               )}
-              {card.column === 'in_progress' && (
+              {card.column === 'in_progress' && !personAtWork(card) && (
                 <button type="button" style={btn(false, busy)} disabled={busy} title="Back to Ready: it starts again once its agent is free (a running turn is not stopped: stop it in its session first)"
                   onClick={() => { if (window.confirm(`Move ${id} back to Ready? A running turn is not stopped by this.`)) void run(() => api.moveCard(project.slug, id, 'ready')); }}>
+                  <Undo2 size={13} /> Back to Ready
+                </button>
+              )}
+              {personAtWork(card) && (
+                <button type="button" data-testid="card-back-to-ready" style={btn(false, busy)} disabled={busy} title="Back to Ready: you stop working on it for now"
+                  onClick={() => void run(() => api.moveCard(project.slug, id, 'ready'))}>
                   <Undo2 size={13} /> Back to Ready
                 </button>
               )}
@@ -904,7 +932,7 @@ export function CardPanel({
                   <Save size={13} /> Save
                 </button>
                 <button type="button" style={btn(false, busy)} disabled={busy} onClick={() => { setDraft(cardDraftFrom(card)); setTodo(todoDraftFrom(card)); }}><Undo2 size={13} /> Discard</button>
-                {card.column === 'in_progress' && <span style={{ fontSize: 11, color: 'var(--warn)' }}>The running round keeps what it started with; add a note to tell the agent.</span>}
+                {card.column === 'in_progress' && card.run && <span style={{ fontSize: 11, color: 'var(--warn)' }}>The running round keeps what it started with; add a note to tell the agent.</span>}
               </div>
             )}
 

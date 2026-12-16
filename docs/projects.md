@@ -344,7 +344,10 @@ summary, so a difference from the working instructions shows.
   *Review*, by handing it in. *Ready*, *Done* and sending back are
   yours.
 - Nobody drags a card into *In progress*: it gets there by being
-  started, with its session.
+  started, with its session. The one exception is a card you hold
+  right now: you may move it there yourself ("I am working on it"). No
+  agent starts and no session is made; if an agent comes to hold it,
+  it goes back to *Ready* and starts from there.
 - Only the card's own agent can plan and hand it in.
 - A card is started once: a second start answers `409`, and so does a
   new start while a turn of its previous round still runs.

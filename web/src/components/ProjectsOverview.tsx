@@ -1,10 +1,11 @@
-// The cross-project overview (Projects window, "Overview" above the
+// The cross-project overview (Projects window, "All cards" above the
 // projects): the board's columns across every project, from GET /cards.
 // By default what concerns the person — cards they hold, cards in Review,
 // cards that need them, starred cards, every card of a project shown in
 // the overview; "Everything" is every live card. Ideas and Done are
 // hidden until asked for. Filters for holder, project, tag and due date
-// work on what the server sent. A card opens the board's card panel;
+// work on what the server sent. Scope, filters and the Ideas/Done toggles
+// are remembered in the browser (card-todo.ts). A card opens the board's card panel;
 // cards move through it (no dragging here: a column mixes projects, the
 // board's drop order is per project). Refreshes on every card change.
 
@@ -14,7 +15,7 @@ import { api, type AgentInfo, type ModelOption, type OverviewCardInfo, type Proj
 import { inkVars } from '../lib/colors';
 import { useActivity } from './ActivityProvider';
 import { CardFront, CardPanel, COLUMNS } from './ProjectBoard';
-import { filterOverview, NO_OVERVIEW_FILTERS, overviewColumnCards, overviewColumns, overviewOptions, type OverviewFilters } from './card-todo';
+import { filterOverview, NO_OVERVIEW_FILTERS, overviewColumnCards, overviewColumns, overviewOptions, readOverviewPrefs, writeOverviewPrefs, type OverviewFilters } from './card-todo';
 import { btn, iconBtn, input, mono } from './projects-ui';
 
 /** The chip naming a card's project, in the project's colour. */
@@ -52,10 +53,12 @@ export function ProjectsOverview({
   onOpenTmux?: (name: string) => void;
 }) {
   const activity = useActivity();
-  const [scope, setScope] = useState<'default' | 'all'>('default');
+  const [prefs] = useState(readOverviewPrefs);
+  const [scope, setScope] = useState<'default' | 'all'>(prefs.scope);
   const [cards, setCards] = useState<OverviewCardInfo[] | null>(null);
-  const [filters, setFilters] = useState<OverviewFilters>(NO_OVERVIEW_FILTERS);
-  const [show, setShow] = useState({ ideas: false, done: false });
+  const [filters, setFilters] = useState<OverviewFilters>(prefs.filters);
+  const [show, setShow] = useState(prefs.show);
+  useEffect(() => writeOverviewPrefs({ scope, filters, show }), [scope, filters, show]);
   const [open, setOpen] = useState<{ project: string; id: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -85,13 +88,13 @@ export function ProjectsOverview({
   const set = (p: Partial<OverviewFilters>) => setFilters((f) => ({ ...f, ...p }));
   const filtered = filters.holder || filters.project || filters.tag || filters.due;
 
-  if (!cards) return <div style={{ padding: 16, color: 'var(--text-2)' }}>Loading the overview…</div>;
+  if (!cards) return <div style={{ padding: 16, color: 'var(--text-2)' }}>Loading all cards…</div>;
 
   return (
     <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} data-testid="overview">
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 12px', borderBottom: '1px solid var(--bg-3)', fontSize: 12, flexWrap: 'wrap' }}>
         <select data-testid="overview-scope" style={select} value={scope} onChange={(e) => setScope(e.target.value as 'default' | 'all')}
-          title="Default: what concerns you — cards you hold, in Review, needing you, starred, and projects shown in the overview">
+          title="Default: what concerns you — cards you hold, in Review, needing you, starred, and every card of a project shown in All cards">
           <option value="default">Default</option>
           <option value="all">Everything</option>
         </select>

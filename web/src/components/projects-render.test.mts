@@ -1,18 +1,20 @@
 // Projects window and board: the pure helpers (draft → server ops, slug,
 // pointer kind, card defaults, card edits, columns, history by round;
 // cards as todos: holder label, due badge, checklist progress, the todo
-// draft, overview filtering) and render smokes.
+// draft, overview filtering and what it remembers, taking a card into
+// In progress) and render smokes.
 // Run: npm test web/src/components/projects-render.test.mts
 //
 // renderToString runs no effects, so the window shows its loading state;
 // that still catches broken imports, JSX and hook order.
 import React from 'react';
 import { renderToString } from 'react-dom/server';
-import { draftFrom, normDefaults, pointerKind, projectDiffOps, ProjectsWindow, slugFromName, newRowKey } from './ProjectsWindow';
+import { ALL_CARDS_ENTRY, draftFrom, normDefaults, pointerKind, projectDiffOps, ProjectsWindow, slugFromName, newRowKey } from './ProjectsWindow';
 import type { CardEventInfo, CardInfo, OverviewCardInfo, ProjectInfo } from '../lib/api';
 import {
-  checklistBody, checklistProgress, DEFAULT_DUE_TIME, dueBadge, dueDate, dueFromDraft, dueMatches, filterOverview, holderLabel, isMine, leadTimeLabel,
-  moveRow, NO_OVERVIEW_FILTERS, overviewColumnCards, overviewColumns, overviewOptions, parseTags, todoDraftFrom, todoPatch,
+  checklistBody, checklistProgress, DEFAULT_DUE_TIME, DEFAULT_OVERVIEW_PREFS, dueBadge, dueDate, dueFromDraft, dueMatches, filterOverview, holderLabel, isMine, leadTimeLabel,
+  mayTakeIntoProgress, moveRow, NO_OVERVIEW_FILTERS, overviewColumnCards, overviewColumns, overviewOptions, parseOverviewPrefs, parseTags, personAtWork,
+  readOverviewPrefs, todoDraftFrom, todoPatch,
 } from './card-todo';
 import { ProjectsOverview } from './ProjectsOverview';
 import { COLUMNS } from './ProjectBoard';
@@ -317,9 +319,33 @@ t('overview: filters, options, columns', () => {
   assert(j(overviewColumnCards(ready, 'ready').map((c) => c.id)) === j(['D', 'C', 'B', 'A']), 'soonest due first, then starred');
 });
 
+t('All cards: the overview remembers scope, filters and the Ideas/Done toggles', () => {
+  assert(j(parseOverviewPrefs(null)) === j(DEFAULT_OVERVIEW_PREFS), 'a first visit: the default');
+  assert(!DEFAULT_OVERVIEW_PREFS.show.ideas && !DEFAULT_OVERVIEW_PREFS.show.done && DEFAULT_OVERVIEW_PREFS.scope === 'default', 'Ideas and Done hidden');
+  const kept = { scope: 'all' as const, filters: { holder: 'person', project: 'kino', tag: 'tax', due: 'week' as const }, show: { ideas: true, done: false } };
+  assert(j(parseOverviewPrefs(JSON.stringify(kept))) === j(kept), 'round trip');
+  assert(j(parseOverviewPrefs('{oops')) === j(DEFAULT_OVERVIEW_PREFS), 'corrupt: the default');
+  const odd = parseOverviewPrefs(JSON.stringify({ scope: 'x', filters: { holder: 3, due: 'soon' }, show: { ideas: 'yes', done: true } }));
+  assert(j(odd) === j({ scope: 'default', filters: NO_OVERVIEW_FILTERS, show: { ideas: false, done: true } }), j(odd));
+  // Without a usable localStorage (here, or blocked): no throw.
+  assert(['default', 'all'].includes(readOverviewPrefs().scope), 'reads without storage');
+  assert(ALL_CARDS_ENTRY === ':all-cards', 'the list entry');
+});
+
+t('the person takes a card they hold into In progress', () => {
+  assert(mayTakeIntoProgress({ ...card, holder: { person: true } }), 'held by you, in Ready');
+  assert(!mayTakeIntoProgress({ ...card, holder: { agent: 'ada' } }), "an agent's: started only");
+  assert(!mayTakeIntoProgress({ ...card, holder: { person: true }, archived: true }), 'archived');
+  assert(!mayTakeIntoProgress({ ...card, holder: { person: true }, column: 'in_progress' }), 'already there');
+  assert(personAtWork({ ...card, column: 'in_progress' }), 'In progress without a run');
+  assert(!personAtWork({ ...card, column: 'in_progress', run: { agent: 'ada', session: 's', startedAt: 't' } }), "an agent's round");
+  assert(stateBadge({ kind: 'yours' }, false, 'in_progress')!.text === "you're on it", 'yours, In progress');
+  assert(stateBadge({ kind: 'yours' }, false, 'ready')!.text === 'waiting for you', 'yours, Ready');
+});
+
 t('ProjectsOverview renders its loading state', () => {
   const html = renderToString(React.createElement(ProjectsOverview, { projects: [server], agents: [], models: [], tools: [] }));
-  assert(html.includes('Loading the overview'), html.slice(0, 200));
+  assert(html.includes('Loading all cards'), html.slice(0, 200));
 });
 
 console.log(`\n${ok} ok, ${bad} failed`);

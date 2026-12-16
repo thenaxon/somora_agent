@@ -14,6 +14,11 @@
 //   - the card's state (queued, running, needs you, …) is derived here,
 //     never stored.
 //
+// A card the person took into In progress ("I am working on it") has no
+// run: nothing here starts, resumes, reminds or watches it — every
+// probe, the queue and the restart look at cards with a run only. Its
+// state is `yours`, as in Ready.
+//
 // The probes into the running server (session locks, open questions,
 // tmux, the work ledger, model marks) come in through configureCardAuto;
 // the tests wire fakes.
@@ -149,7 +154,8 @@ export interface StateInput {
   history: CardEvent[];
   /** The agent who works it, or would. */
   agent?: string;
-  /** Ready: the person holds the card (the relay); it waits for them. */
+  /** Ready, or In progress without a run: the person holds the card (the
+   *  relay); it waits for them, or they are at work on it. */
   yours?: boolean;
   probe?: CardProbe;
   /** Ready: the card the agent has to finish first. */
@@ -169,7 +175,9 @@ export function deriveState(i: StateInput): CardState | null {
     if (i.modelWait) return { kind: 'waiting_quota', model: i.modelWait.model, until: new Date(i.modelWait.until).toISOString() };
     return null;
   }
-  if (card.column !== 'in_progress' || !card.run) return null;
+  if (card.column !== 'in_progress') return null;
+  // The person took it ("I am working on it"): no round to watch.
+  if (!card.run) return i.yours ? { kind: 'yours' } : null;
   const p = i.probe ?? IDLE_PROBE;
   const trouble = roundTrouble(i.history, card.run.agent);
   if (p.question) return { kind: 'needs_you', reason: 'a question waits for your answer in the card session' };
@@ -292,7 +300,8 @@ async function stateOfEntry(e: Entry, queue: Queue): Promise<CardState | null> {
     return deriveState({ card: e.card, history, ...(agent ? { agent } : {}), ...(behind ? { behind } : {}), modelWait });
   }
   // Read again since the caller's snapshot: it may have moved on.
-  if (e.card.column !== 'in_progress' || !e.card.run) return deriveState({ card: e.card, history });
+  if (e.card.column !== 'in_progress') return deriveState({ card: e.card, history });
+  if (!e.card.run) return deriveState({ card: e.card, history, yours: starterOf(e.project, e.card, history) === 'person' });
   const run = e.card.run;
   return deriveState({ card: e.card, history, agent: run.agent, probe: await rt.probe(run.agent, run.session) });
 }

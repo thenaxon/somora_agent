@@ -1,8 +1,8 @@
 // Cards as todos in the web client: the pure helpers behind the card
 // front (holder chip, due badge, checklist progress), the card panel's
 // todo fields (owner, checklist, tags, due date, early warning) and the
-// cross-project overview (filters, columns). The person is always "You".
-// Tested in projects-render.test.mts.
+// cross-project overview (filters, columns, what it remembers in the
+// browser). The person is always "You". Tested in projects-render.test.mts.
 
 import type { CardAssignee, CardColumn, CardDueInfo, CardInfo, ChecklistItemInfo, OverviewCardInfo } from '../lib/api';
 
@@ -18,6 +18,15 @@ export function holderLabel(holder: CardAssignee | null | undefined): string | n
 }
 
 export const heldByYou = (card: Pick<CardInfo, 'holder'>): boolean => Boolean(card.holder && 'person' in card.holder);
+
+/** In progress without a run: the person took the card ("I am working
+ *  on it"); no agent round, no session. */
+export const personAtWork = (card: Pick<CardInfo, 'column' | 'run'>): boolean => card.column === 'in_progress' && !card.run;
+
+/** The person may take a card into In progress only while they hold it;
+ *  every other card gets there by being started. */
+export const mayTakeIntoProgress = (card: Pick<CardInfo, 'column' | 'holder' | 'archived'>): boolean =>
+  heldByYou(card) && card.column !== 'in_progress' && !card.archived;
 
 /** The board's "Mine": cards the person holds, Done left out. */
 export function isMine(card: CardInfo): boolean {
@@ -236,4 +245,54 @@ export function overviewColumnCards(cards: OverviewCardInfo[], column: CardColum
   return cards
     .filter((c) => c.column === column)
     .sort((a, b) => dueMs(a) - dueMs(b) || Number(Boolean(b.starred)) - Number(Boolean(a.starred)) || a.project.name.localeCompare(b.project.name) || a.order - b.order);
+}
+
+/** What the overview remembers in this browser: the scope, the filters
+ *  and which of Ideas and Done it shows. */
+export interface OverviewPrefs {
+  scope: 'default' | 'all';
+  filters: OverviewFilters;
+  show: { ideas: boolean; done: boolean };
+}
+/** A first visit: what concerns the person, no filters, Ideas and Done hidden. */
+export const DEFAULT_OVERVIEW_PREFS: OverviewPrefs = { scope: 'default', filters: NO_OVERVIEW_FILTERS, show: { ideas: false, done: false } };
+const OVERVIEW_PREFS_KEY = 'somora.web.cards.overview';
+
+/** The stored choice, field by field: anything missing or malformed
+ *  falls back to the first-visit default. */
+export function parseOverviewPrefs(raw: string | null): OverviewPrefs {
+  let v: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) v = parsed as Record<string, unknown>;
+  } catch {
+    /* corrupt: the default */
+  }
+  const obj = (x: unknown): Record<string, unknown> => (x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>) : {});
+  const str = (x: unknown): string => (typeof x === 'string' ? x : '');
+  const f = obj(v.filters);
+  const show = obj(v.show);
+  const due = str(f.due);
+  return {
+    scope: v.scope === 'all' ? 'all' : 'default',
+    filters: { holder: str(f.holder), project: str(f.project), tag: str(f.tag), due: due === 'overdue' || due === 'today' || due === 'week' ? due : '' },
+    show: { ideas: show.ideas === true, done: show.done === true },
+  };
+}
+
+export function readOverviewPrefs(): OverviewPrefs {
+  try {
+    return parseOverviewPrefs(localStorage.getItem(OVERVIEW_PREFS_KEY));
+  } catch {
+    // Blocked storage (private mode): the default.
+    return DEFAULT_OVERVIEW_PREFS;
+  }
+}
+
+export function writeOverviewPrefs(prefs: OverviewPrefs): void {
+  try {
+    localStorage.setItem(OVERVIEW_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // Blocked storage: the choice holds while the pane is open.
+  }
 }

@@ -7,7 +7,7 @@
 // the draft into the same ops the agents' project_update tool uses
 // (PATCH /projects/:slug), and the server checks them all or writes
 // nothing. Thin-client rule, as in the Team window. Above the projects,
-// "Overview" shows the cards of every board that concern the person
+// "All cards" shows the cards of every board that concern the person
 // (ProjectsOverview.tsx).
 
 import { OPEN_CARD_EVENT, takeOpenCardRequest, type OpenCardRequest } from '../lib/open-card';
@@ -53,8 +53,8 @@ export interface ProjectDraft {
   showInOverview: boolean;
 }
 
-/** The fixed "Overview" entry of the list; no project slug looks like it. */
-export const OVERVIEW_ENTRY = ':overview';
+/** The fixed "All cards" entry of the list; no project slug looks like it. */
+export const ALL_CARDS_ENTRY = ':all-cards';
 
 let rowSeq = 0;
 export const newRowKey = (): string => `row-${++rowSeq}`;
@@ -174,7 +174,7 @@ export function ProjectsWindow({
   const [models, setModels] = useState<ModelOption[]>([]);
   const [tools, setTools] = useState<string[]>([]);
   const [sessions, setSessions] = useState<GlobalSessionRow[]>([]);
-  const [selected, setSelected] = useState<string | null>(null); // a slug, 'new' or OVERVIEW_ENTRY
+  const [selected, setSelected] = useState<string | null>(null); // a slug, 'new' or ALL_CARDS_ENTRY
   const [draft, setDraft] = useState<ProjectDraft | null>(null);
   const [search, setSearch] = useState('');
   const [entityFilter, setEntityFilter] = useState('');
@@ -386,17 +386,17 @@ export function ProjectsWindow({
           </div>
           <div style={{ overflowY: 'auto', flex: 1, padding: 6 }}>
             <div
-              data-testid="projects-item-overview"
-              onClick={() => select(OVERVIEW_ENTRY)}
+              data-testid="projects-item-all-cards"
+              onClick={() => select(ALL_CARDS_ENTRY)}
               style={{
                 padding: '6px 8px', borderRadius: 8, marginBottom: 6, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8,
-                background: selected === OVERVIEW_ENTRY ? 'var(--bg-3)' : 'transparent', borderLeft: '3px solid var(--accent)',
+                background: selected === ALL_CARDS_ENTRY ? 'var(--bg-3)' : 'transparent', borderLeft: '3px solid var(--accent)',
               }}
             >
               <LayoutDashboard size={14} color="var(--accent)" />
               <div>
-                <div style={{ fontWeight: 600, color: 'var(--text-0)', fontSize: 13 }}>Overview</div>
-                <div style={{ fontSize: 11, color: 'var(--text-2)' }}>Cards across all projects</div>
+                <div style={{ fontWeight: 600, color: 'var(--text-0)', fontSize: 13 }}>All cards</div>
+                <div style={{ fontSize: 11, color: 'var(--text-2)' }}>Across every project</div>
               </div>
             </div>
             {visible.length === 0 && <div style={{ padding: 10, color: 'var(--text-3)', fontSize: 12 }}>No projects match.</div>}
@@ -422,16 +422,16 @@ export function ProjectsWindow({
 
         {/* Detail */}
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-          {selected === OVERVIEW_ENTRY && (
+          {selected === ALL_CARDS_ENTRY && (
             <>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: '1px solid var(--bg-3)' }}>
-                <span style={{ fontWeight: 700, color: 'var(--text-0)' }}>Overview</span>
+                <span data-testid="all-cards-title" style={{ fontWeight: 700, color: 'var(--text-0)' }}>All cards</span>
                 <span style={{ fontSize: 11, color: 'var(--text-3)' }}>the cards of every board that concern you</span>
               </div>
               <ProjectsOverview projects={projects} agents={agents} models={models} tools={tools} onOpenChat={onOpenChat} onOpenTmux={onOpenTmux} />
             </>
           )}
-          {!draft && selected !== OVERVIEW_ENTRY && <div style={{ padding: 16, color: 'var(--text-2)' }}>Select a project on the left, or create a new one.</div>}
+          {!draft && selected !== ALL_CARDS_ENTRY && <div style={{ padding: 16, color: 'var(--text-2)' }}>Select a project on the left, or create a new one.</div>}
           {draft && (
             <>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: '1px solid var(--bg-3)' }}>
@@ -524,7 +524,7 @@ export function ProjectsWindow({
                 </Field>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-1)', cursor: 'pointer', marginBottom: 12 }}>
                   <input type="checkbox" data-testid="projects-show-in-overview" checked={draft.showInOverview} onChange={(e) => upd({ showInOverview: e.target.checked })} />
-                  Show this project's cards in the overview
+                  Show this project's cards in All cards
                 </label>
 
                 {/* Pointers */}
