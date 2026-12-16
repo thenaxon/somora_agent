@@ -65,7 +65,8 @@ export function ProjectsOverview({
   const [filters, setFilters] = useState<OverviewFilters>(prefs.filters);
   const [show, setShow] = useState(prefs.show);
   const [newCardProject, setNewCardProject] = useState(prefs.newCardProject);
-  useEffect(() => writeOverviewPrefs({ scope, filters, show, newCardProject }), [scope, filters, show, newCardProject]);
+  const [newCardColumn, setNewCardColumn] = useState(prefs.newCardColumn);
+  useEffect(() => writeOverviewPrefs({ scope, filters, show, newCardProject, newCardColumn }), [scope, filters, show, newCardProject, newCardColumn]);
   // The New card form: open or not, its title and project.
   const [adding, setAdding] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -128,15 +129,17 @@ export function ProjectsOverview({
     setNewProject(defaultNewCardProject(projects, newCardProject));
     setAdding(true);
   };
-  /** A new card in Ready of the chosen project; it is the person's when
-   *  that project has no default agent (the server decides). */
+  /** A new card in Ideas or Ready of the chosen project; it is the
+   *  person's when that project has no default agent (the server decides). */
   const create = async () => {
     const title = newTitle.trim();
     if (!title || !newProject) return;
     setError(null);
     try {
-      const card = await api.createCard(newProject, { title, column: 'ready' });
+      const card = await api.createCard(newProject, { title, column: newCardColumn });
       setNewCardProject(newProject);
+      // Show the column it went to.
+      if (newCardColumn === 'ideas' && !show.ideas) setShow({ ...show, ideas: true });
       setAdding(false);
       setNewTitle('');
       await load();
@@ -195,10 +198,14 @@ export function ProjectsOverview({
           <input data-testid="overview-new-title" autoFocus style={{ ...input, flex: 1, padding: '3px 6px', fontSize: 12 }} placeholder="Title of the new card" value={newTitle}
             onChange={(e) => setNewTitle(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') void create(); }} />
-          <select data-testid="overview-new-project" style={select} value={newProject} onChange={(e) => setNewProject(e.target.value)} title="The project the card goes to (in Ready)">
+          <select data-testid="overview-new-project" style={select} value={newProject} onChange={(e) => setNewProject(e.target.value)} title="The project the card goes to">
             {targets.map((p) => <option key={p.slug} value={p.slug}>{p.name}</option>)}
           </select>
-          <button type="button" data-testid="overview-new-create" style={btn(true, !newTitle.trim() || !newProject)} disabled={!newTitle.trim() || !newProject} onClick={() => void create()}>Add to Ready</button>
+          <select data-testid="overview-new-column" style={select} value={newCardColumn} onChange={(e) => setNewCardColumn(e.target.value === 'ready' ? 'ready' : 'ideas')} title="The column the card goes to">
+            <option value="ideas">Ideas</option>
+            <option value="ready">Ready</option>
+          </select>
+          <button type="button" data-testid="overview-new-create" style={btn(true, !newTitle.trim() || !newProject)} disabled={!newTitle.trim() || !newProject} onClick={() => void create()}>Add</button>
           <button type="button" style={btn()} onClick={() => setAdding(false)}>Cancel</button>
         </div>
       )}

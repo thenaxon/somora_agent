@@ -281,9 +281,11 @@ export interface OverviewPrefs {
   filters: OverviewFilters;
   show: { ideas: boolean; done: boolean };
   newCardProject: string;
+  /** The column a new card from All cards goes to. */
+  newCardColumn: 'ideas' | 'ready';
 }
 /** A first visit: what concerns the person, no filters, Ideas and Done hidden. */
-export const DEFAULT_OVERVIEW_PREFS: OverviewPrefs = { scope: 'default', filters: NO_OVERVIEW_FILTERS, show: { ideas: false, done: false }, newCardProject: '' };
+export const DEFAULT_OVERVIEW_PREFS: OverviewPrefs = { scope: 'default', filters: NO_OVERVIEW_FILTERS, show: { ideas: false, done: false }, newCardProject: '', newCardColumn: 'ideas' };
 const OVERVIEW_PREFS_KEY = 'somora.web.cards.overview';
 
 /** The stored choice, field by field: anything missing or malformed
@@ -306,6 +308,7 @@ export function parseOverviewPrefs(raw: string | null): OverviewPrefs {
     filters: { holder: str(f.holder), project: str(f.project), tag: str(f.tag), due: due === 'overdue' || due === 'today' || due === 'week' ? due : '' },
     show: { ideas: show.ideas === true, done: show.done === true },
     newCardProject: str(v.newCardProject),
+    newCardColumn: v.newCardColumn === 'ready' ? 'ready' : 'ideas',
   };
 }
 

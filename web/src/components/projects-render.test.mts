@@ -338,13 +338,15 @@ t('overview: filters, options, columns', () => {
 t('All cards: the overview remembers scope, filters and the Ideas/Done toggles', () => {
   assert(j(parseOverviewPrefs(null)) === j(DEFAULT_OVERVIEW_PREFS), 'a first visit: the default');
   assert(!DEFAULT_OVERVIEW_PREFS.show.ideas && !DEFAULT_OVERVIEW_PREFS.show.done && DEFAULT_OVERVIEW_PREFS.scope === 'default', 'Ideas and Done hidden');
-  const kept = { scope: 'all' as const, filters: { holder: 'person', project: 'kino', tag: 'tax', due: 'week' as const }, show: { ideas: true, done: false }, newCardProject: 'kino' };
+  const kept = { scope: 'all' as const, filters: { holder: 'person', project: 'kino', tag: 'tax', due: 'week' as const }, show: { ideas: true, done: false }, newCardProject: 'kino', newCardColumn: 'ready' as const };
   assert(j(parseOverviewPrefs(JSON.stringify(kept))) === j(kept), 'round trip');
   assert(j(parseOverviewPrefs('{oops')) === j(DEFAULT_OVERVIEW_PREFS), 'corrupt: the default');
   const odd = parseOverviewPrefs(JSON.stringify({ scope: 'x', filters: { holder: 3, due: 'soon' }, show: { ideas: 'yes', done: true } }));
-  assert(j(odd) === j({ scope: 'default', filters: NO_OVERVIEW_FILTERS, show: { ideas: false, done: true }, newCardProject: '' }), j(odd));
+  assert(j(odd) === j({ scope: 'default', filters: NO_OVERVIEW_FILTERS, show: { ideas: false, done: true }, newCardProject: '', newCardColumn: 'ideas' }), j(odd));
   assert(parseOverviewPrefs(JSON.stringify({ newCardProject: 7 })).newCardProject === '', 'a project that is no text: none');
   assert(parseOverviewPrefs(JSON.stringify({ scope: 'all' })).newCardProject === '', 'stored before New card existed: none');
+  assert(parseOverviewPrefs(JSON.stringify({ scope: 'all' })).newCardColumn === 'ideas', 'a new card goes to Ideas by default');
+  assert(parseOverviewPrefs(JSON.stringify({ newCardColumn: 'done' })).newCardColumn === 'ideas', 'only Ideas or Ready');
   // Without a usable localStorage (here, or blocked): no throw.
   assert(['default', 'all'].includes(readOverviewPrefs().scope), 'reads without storage');
   assert(ALL_CARDS_ENTRY === ':all-cards', 'the list entry');
