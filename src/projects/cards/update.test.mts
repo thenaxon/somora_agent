@@ -155,9 +155,10 @@ const at = (y: number, mo: number, d: number, h = 0, mi = 0) => new Date(y, mo -
   assert.deepEqual(card.holder, { agent: 'up-bo' }, 'reordered: the first open item holds it');
   const ev = await lastEdit(c.id);
   assert.equal(ev.by, 'up-bo');
-  // It added an item for the person: "New todo for you" too, and its marker.
-  assert.equal((await lastEvent(c.id)).type, 'notified_new');
-  assert.ok(notices.has(newKey(c.id)));
+  // An item for the person on a card that is theirs already: the
+  // "changed" notice says it, no "New todo for you" beside it.
+  assert.equal((await lastEvent(c.id)).type, 'edited');
+  assert.ok(!notices.has(newKey(c.id)));
   assert.deepEqual(ev.type === 'edited' && ev.fields, ['checklist', 'tags', 'due', 'title', 'description']);
   // The person's card: one notice, naming the fields.
   const n = notices.get(changedKey(c.id))!;

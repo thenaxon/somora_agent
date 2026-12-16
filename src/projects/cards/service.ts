@@ -701,14 +701,6 @@ export function alreadyNotifiedNew(history: CardEvent[]): boolean {
   return history.some((ev) => ev.type === 'notified_new');
 }
 
-/** Ids of checklist items an update added for the person: new items whose
- *  holder (their assignee, else the owner) is the person. */
-function personItemsAdded(project: ProjectFrontmatter, before: Card, after: Card): string[] {
-  const had = new Set((before.checklist ?? []).map((i) => i.id));
-  const owner = ownerOf(project, after);
-  return (after.checklist ?? []).filter((i) => !had.has(i.id) && !i.done && isPerson(i.assignee ?? owner)).map((i) => i.id);
-}
-
 /**
  * Edit a card. The person (`by` absent or human) any field; an agent
  * (card_update) only title, description, due, tags and the checklist's
@@ -718,7 +710,7 @@ function personItemsAdded(project: ProjectFrontmatter, before: Card, after: Card
  *
  * After an agent's edit the person hears of it when the card is theirs or
  * they hold it (`changed`), and "New todo for you" once per card when the
- * edit gave them an item. A person at work whose card an agent now holds
+ * edit made a card that did not concern them theirs. A person at work whose card an agent now holds
  * gets it back in Ready (handed_over), as with the person's own edit.
  */
 export async function editCard(slug: string, id: string, patch: CardEditInput, config: Config, by: CardActor = { human: true }): Promise<Card> {
@@ -798,9 +790,11 @@ export async function editCard(slug: string, id: string, patch: CardEditInput, c
           url: cardUrl(slug, id),
         });
       }
-      // It gave the person an item (or made the card theirs): "New todo for you", once per card.
+      // It made a card that did not concern the person theirs (an item for
+      // them, or theirs to own): "New todo for you", once per card. On a
+      // card that was theirs already the "changed" notice says it.
       const becameTheirs = !forThePerson(card) && forThePerson(next);
-      if ((becameTheirs || personItemsAdded(project, card, next).length > 0) && !alreadyNotifiedNew(before)) {
+      if (becameTheirs && !alreadyNotifiedNew(before)) {
         await newTodoForPerson(slug, project, next, agent, 'updated', config);
       }
     } else {
