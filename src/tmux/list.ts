@@ -30,44 +30,19 @@ export interface TmuxSessionInfo {
   /** Origin metadata when somora's `tmux create` produced this
    *  session. Absent → user/host-shell-created → "orphan" in UI. */
   origin?: TmuxOrigin;
+  /** The SSH resource the session runs on; absent = this machine. */
+  target?: string;
 }
 
-/**
- * List local tmux sessions, joined with origin metadata.
- *
- * Returns [] when no tmux server is running (tmux ls exits non-zero
- * with "no server running" — not an error condition for us).
- */
-export async function listTmuxSessions(): Promise<TmuxSessionInfo[]> {
-  // Format string fields are tab-separated to survive session names
-  // with spaces in them. Order: name, windows, activeCmd, activeTitle,
-  // created (epoch), lastAttached (epoch).
-  const fmt = '#{session_name}\t#{session_windows}\t#{pane_current_command}\t#{window_name}\t#{session_created}\t#{session_last_attached}\t#{session_id}';
-  let raw: string;
-  try {
-    // Do NOT pipe stderr to /dev/null — we want to read it in the
-    // catch branch below to distinguish "no tmux server running" (the
-    // overwhelmingly common case, ~2300x/day on machines without an
-    // active tmux) from real failures (tmux missing, perms, …). Pre-fix
-    // we redirected stderr and then tried to pattern-match against an
-    // err.message that no longer contained the discriminating text →
-    // every poll spammed a warn-level log.
-    const { stdout } = await execP(`tmux list-sessions -F '${fmt}'`, {
-      timeout: 5_000,
-    });
-    raw = stdout;
-  } catch (err) {
-    const stderr = (err as Error & { stderr?: string }).stderr ?? '';
-    const message = (err as Error).message ?? '';
-    // Either source is fine; tmux prints to stderr but child_process
-    // sometimes folds it into err.message ("Command failed: … no server
-    // running").
-    if (/no server running/i.test(stderr) || /no server running/i.test(message)) return [];
-    logger.warn({ msg: 'tmux.list_failed', err: message, stderr: stderr.slice(0, 200) });
-    return [];
-  }
+/** The `tmux list-sessions -F` format both listings use: tab-separated
+ *  (session names may hold spaces) name, windows, active command, window
+ *  name, created, last attached, session id. */
+export const TMUX_LIST_FORMAT =
+  '#{session_name}\t#{session_windows}\t#{pane_current_command}\t#{window_name}\t#{session_created}\t#{session_last_attached}\t#{session_id}';
 
-  const origins = new Map(listTmuxOrigins('local').map((o) => [o.name, o]));
+/** Parse `tmux list-sessions -F TMUX_LIST_FORMAT` output, joined with the
+ *  origins of that machine (by session name). */
+export function parseTmuxList(raw: string, origins: Map<string, TmuxOrigin>): TmuxSessionInfo[] {
   const out: TmuxSessionInfo[] = [];
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
@@ -92,4 +67,42 @@ export async function listTmuxSessions(): Promise<TmuxSessionInfo[]> {
     });
   }
   return out;
+}
+
+/**
+ * List local tmux sessions, joined with origin metadata.
+ *
+ * Returns [] when no tmux server is running (tmux ls exits non-zero
+ * with "no server running" — not an error condition for us).
+ */
+export async function listTmuxSessions(): Promise<TmuxSessionInfo[]> {
+  // Format string fields are tab-separated to survive session names
+  // with spaces in them. Order: name, windows, activeCmd, activeTitle,
+  // created (epoch), lastAttached (epoch).
+  const fmt = TMUX_LIST_FORMAT;
+  let raw: string;
+  try {
+    // Do NOT pipe stderr to /dev/null — we want to read it in the
+    // catch branch below to distinguish "no tmux server running" (the
+    // overwhelmingly common case, ~2300x/day on machines without an
+    // active tmux) from real failures (tmux missing, perms, …). Pre-fix
+    // we redirected stderr and then tried to pattern-match against an
+    // err.message that no longer contained the discriminating text →
+    // every poll spammed a warn-level log.
+    const { stdout } = await execP(`tmux list-sessions -F '${fmt}'`, {
+      timeout: 5_000,
+    });
+    raw = stdout;
+  } catch (err) {
+    const stderr = (err as Error & { stderr?: string }).stderr ?? '';
+    const message = (err as Error).message ?? '';
+    // Either source is fine; tmux prints to stderr but child_process
+    // sometimes folds it into err.message ("Command failed: … no server
+    // running").
+    if (/no server running/i.test(stderr) || /no server running/i.test(message)) return [];
+    logger.warn({ msg: 'tmux.list_failed', err: message, stderr: stderr.slice(0, 200) });
+    return [];
+  }
+
+  return parseTmuxList(raw, new Map(listTmuxOrigins('local').map((o) => [o.name, o])));
 }

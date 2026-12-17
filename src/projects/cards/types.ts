@@ -101,7 +101,7 @@ export interface CardTmux {
   /** When its current task started. */
   taskSince?: string;
   createdAt: string;
-  /** The tmux session still exists; null when not checked (remote). */
+  /** The tmux session still exists; null when it could not be checked (its resource did not answer). */
   alive: boolean | null;
 }
 

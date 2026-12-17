@@ -156,7 +156,7 @@ export function ProjectsWindow({
 }: {
   onOpenChat?: (agent: string, sessionId: string) => void;
   /** Open a tmux session in its terminal window (a card's "Open tmux"). */
-  onOpenTmux?: (name: string) => void;
+  onOpenTmux?: (name: string, target?: string) => void;
 }) {
   const [projects, setProjects] = useState<ProjectInfo[] | null>(null);
   const [entities, setEntities] = useState<ProjectEntityInfo[]>([]);

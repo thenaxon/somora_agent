@@ -338,6 +338,18 @@ export interface TmuxSessionInfo {
     card?: { project: string; id: string };
     createdAt: string;
   };
+  /** The SSH resource it runs on (a session somora started there); absent = this machine. */
+  target?: string;
+}
+
+/** A tmux session's key in the client: its name, `@<target>/<name>` on an SSH resource. */
+export function tmuxKey(name: string, target?: string): string {
+  return target ? `@${target}/${name}` : name;
+}
+
+/** The WebSocket path that attaches to a tmux session. */
+export function tmuxAttachPath(name: string, target?: string): string {
+  return `/tmux/attach?session=${encodeURIComponent(name)}${target ? `&target=${encodeURIComponent(target)}` : ''}`;
 }
 
 export interface LoopState {
@@ -1159,6 +1171,12 @@ export const api = {
   external: () => getJson<ExternalStatus>('/external'),
   tmuxSessions: () =>
     getJson<{ sessions: TmuxSessionInfo[] }>('/tmux/sessions').then((r) => r.sessions),
+  /** Local sessions plus those somora started on SSH resources, and the resources that did not answer. */
+  tmuxListing: () =>
+    getJson<{ sessions: TmuxSessionInfo[]; unreachable?: Array<{ target: string; error: string }> }>('/tmux/sessions').then((r) => ({
+      sessions: r.sessions,
+      unreachable: r.unreachable ?? [],
+    })),
   sessions: (agent: string) =>
     getJson<SessionSummary[]>(`/agents/${encodeURIComponent(agent)}/sessions`),
   loopState: () => getJson<LoopState>('/dream/loop-state'),

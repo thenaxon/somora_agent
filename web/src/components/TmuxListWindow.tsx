@@ -10,20 +10,22 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Activity, RefreshCw, Terminal as TerminalIcon } from 'lucide-react';
-import { api, type TmuxSessionInfo } from '../lib/api';
+import { api, tmuxKey, type TmuxSessionInfo } from '../lib/api';
 
 interface Props {
-  onAttach: (tmuxName: string) => void;
+  onAttach: (tmuxName: string, target?: string) => void;
 }
 
 export function TmuxListWindow({ onAttach }: Props) {
   const [sessions, setSessions] = useState<TmuxSessionInfo[] | null>(null);
+  const [unreachable, setUnreachable] = useState<Array<{ target: string; error: string }>>([]);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     try {
-      const list = await api.tmuxSessions();
-      setSessions(list);
+      const list = await api.tmuxListing();
+      setSessions(list.sessions);
+      setUnreachable(list.unreachable);
       setError(null);
     } catch (err) {
       setError((err as Error).message);
@@ -83,6 +85,11 @@ export function TmuxListWindow({ onAttach }: Props) {
         {error && (
           <div style={{ color: 'var(--danger)', fontSize: 11, padding: 8 }}>{error}</div>
         )}
+        {unreachable.map((u) => (
+          <div key={u.target} data-testid={`tmux-unreachable-${u.target}`} title={u.error} style={{ color: 'var(--warn)', fontSize: 11, padding: '4px 8px' }}>
+            {u.target}: {u.error} — its sessions are not shown
+          </div>
+        ))}
         {sessions === null && !error ? (
           <div style={{ color: 'var(--text-3)', textAlign: 'center', padding: 24, fontSize: 11 }}>
             loading…
@@ -96,7 +103,7 @@ export function TmuxListWindow({ onAttach }: Props) {
           </div>
         ) : (
           (sessions ?? []).map((s) => (
-            <SessionRow key={s.name} session={s} onAttach={() => onAttach(s.name)} />
+            <SessionRow key={tmuxKey(s.name, s.target)} session={s} onAttach={() => onAttach(s.name, s.target)} />
           ))
         )}
       </div>
@@ -115,7 +122,7 @@ function SessionRow({
   return (
     <div
       onClick={onAttach}
-      title={`attach to ${session.name}`}
+      title={`attach to ${session.name}${session.target ? ` on ${session.target}` : ''}`}
       style={{
         cursor: 'pointer',
         padding: '8px 10px',
@@ -139,6 +146,11 @@ function SessionRow({
         <span style={{ color: 'var(--text-1)', fontSize: 12, fontWeight: 600 }}>
           {session.name}
         </span>
+        {session.target && (
+          <span data-testid="tmux-target" style={{ color: 'var(--accent)', fontSize: 10, border: '1px solid var(--line-2)', borderRadius: 3, padding: '0 4px' }}>
+            on {session.target}
+          </span>
+        )}
         <span style={{ color: 'var(--text-3)', fontSize: 10 }}>
           · {session.windows} window{session.windows === 1 ? '' : 's'}
         </span>

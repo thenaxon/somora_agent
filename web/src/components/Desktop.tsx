@@ -382,7 +382,7 @@ export function Desktop() {
                 onMove={wm.move}
                 onResize={wm.resize}
               >
-                <TmuxListWindow onAttach={(tmuxName) => wm.openTmuxTerm(tmuxName)} />
+                <TmuxListWindow onAttach={(tmuxName, target) => wm.openTmuxTerm(tmuxName, target)} />
               </Window>
             );
           }
@@ -484,7 +484,7 @@ export function Desktop() {
                 onMove={wm.move}
                 onResize={wm.resize}
               >
-                <TmuxTerminalWindow tmuxName={win.tmuxName} />
+                <TmuxTerminalWindow tmuxName={win.tmuxName} tmuxTarget={win.tmuxTarget} />
               </Window>
             );
           }
@@ -630,7 +630,7 @@ export function Desktop() {
                       ...(agentInfo?.kind === 'builder' ? { size: BUILDER_WINDOW_SIZE } : {}),
                     });
                   }}
-                  onOpenTmux={(name) => wm.openTmuxTerm(name)}
+                  onOpenTmux={(name, target) => wm.openTmuxTerm(name, target)}
                 />
               </Window>
             );

@@ -320,8 +320,7 @@ The card view lists what the card's agent started:
   agent and what they do: working, done, waiting for an approval (with
   the rule that saw it), ended. **Open tmux** in the card's header
   opens the one waiting for an approval, else the newest; **Open** on a
-  row opens that one. Sessions on an SSH resource are listed without
-  a button.
+  row opens that one, on this machine or on an SSH resource.
 - **Handed to**: work given to a builder or another agent, with its
   state (queued, working, asks a question, reported back) and **Open
   session** for the session it runs in.

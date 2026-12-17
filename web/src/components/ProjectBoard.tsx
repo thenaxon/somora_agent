@@ -169,10 +169,10 @@ export function tmuxStateText(t: CardTmuxInfo): { text: string; color: string } 
   return { text: 'not looked at yet', color: 'var(--text-3)' };
 }
 
-/** The tmux session "Open tmux" opens: on this machine and still there;
- *  one that waits for an approval first, else the newest. */
+/** The tmux session "Open tmux" opens: one still there (here or on an SSH
+ *  resource); one that waits for an approval first, else the newest. */
 export function preferredTmux(list: CardTmuxInfo[]): CardTmuxInfo | null {
-  const open = list.filter((t) => !t.target && t.alive !== false);
+  const open = list.filter((t) => t.alive !== false);
   return open.find((t) => t.state === 'blocked') ?? open.at(-1) ?? null;
 }
 
@@ -220,7 +220,7 @@ export function ProjectBoard({
   tools: string[];
   onOpenChat?: (agent: string, sessionId: string) => void;
   /** Open a tmux session in its terminal window. */
-  onOpenTmux?: (name: string) => void;
+  onOpenTmux?: (name: string, target?: string) => void;
   /** Open this card (an inbox notice's "Open card"). */
   focus?: { id: string; seq: number } | null;
 }) {
@@ -512,7 +512,7 @@ function CardPanel({
   onClose: () => void;
   onChanged: () => void;
   onOpenChat?: (agent: string, sessionId: string) => void;
-  onOpenTmux?: (name: string) => void;
+  onOpenTmux?: (name: string, target?: string) => void;
 }) {
   const [card, setCard] = useState<CardInfo | null>(null);
   const [history, setHistory] = useState<CardEventInfo[]>([]);
@@ -637,7 +637,7 @@ function CardPanel({
                 </button>
               )}
               {openTmux && onOpenTmux && (
-                <button type="button" data-testid="card-open-tmux" style={btn()} title={`Open tmux session ${openTmux.name}`} onClick={() => onOpenTmux(openTmux.name)}>
+                <button type="button" data-testid="card-open-tmux" style={btn()} title={`Open tmux session ${openTmux.name}${openTmux.target ? ` on ${openTmux.target}` : ''}`} onClick={() => onOpenTmux(openTmux.name, openTmux.target)}>
                   <SquareTerminal size={13} /> Open tmux
                 </button>
               )}
@@ -689,8 +689,8 @@ function CardPanel({
                           {t.kind && <span style={{ color: 'var(--text-3)' }}>{t.kind}</span>}
                           {t.target && <span style={{ color: 'var(--text-3)' }}>on {t.target}</span>}
                           <span style={{ color: st.color }}>{st.text}</span>
-                          {!t.target && t.alive !== false && onOpenTmux && (
-                            <button type="button" style={{ ...btn(), marginLeft: 'auto', padding: '2px 8px' }} onClick={() => onOpenTmux(t.name)}>Open</button>
+                          {t.alive !== false && onOpenTmux && (
+                            <button type="button" style={{ ...btn(), marginLeft: 'auto', padding: '2px 8px' }} onClick={() => onOpenTmux(t.name, t.target)}>Open</button>
                           )}
                         </div>
                       );

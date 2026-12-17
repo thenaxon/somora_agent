@@ -35,6 +35,7 @@ import type { TurnOrigin } from '../../types/turn-origin.ts';
 import { cardTick, configureCardAuto, kickScheduler, onCardTurnSettled, statesFor, usedFromRows, type CardProbe } from '../../projects/cards/auto.ts';
 import type { CardHandoff, CardState, CardTmux } from '../../projects/cards/types.ts';
 import { listTmuxSessions } from '../../tmux/list.ts';
+import { listRemoteTmuxSessions } from '../../tmux/remote-sessions.ts';
 import { modelForKind, resolveAnyRef } from '../../config/types.ts';
 import { loadPersona } from '../../persona/loader.ts';
 import { modelRef, modelUnavailable } from '../../engine/model-availability.ts';
@@ -169,9 +170,17 @@ async function cardTmux(agent: string, session: string): Promise<CardTmux[]> {
   if (mine.length === 0) return [];
   const attention = readAttentionMirror();
   const live = mine.some((o) => !o.target) ? new Map((await listTmuxSessions().catch(() => null))?.map((t) => [t.name, t] as const) ?? []) : null;
+  // Remote ones from the tmux app's listing (cached a few seconds); a
+  // resource that cannot be asked, or not within a second, leaves them
+  // unknown. That listing only holds the sessions the origins started.
+  const remote = mine.some((o) => o.target) ? await listRemoteTmuxSessions({ maxWaitMs: 1_000 }).catch(() => null) : null;
+  const remoteLive = new Map(remote?.sessions.map((t) => [originKey(t.target, t.name), t] as const) ?? []);
+  const unreachable = new Set(remote?.unreachable.map((u) => u.target) ?? []);
   // The session the card started, not a later one under the same name:
   // it was there when the origin was recorded (right after create).
-  const same = (o: (typeof mine)[number]): boolean => {
+  const same = (o: (typeof mine)[number]): boolean | null => {
+    if (o.target && (!remote || unreachable.has(o.target))) return null;
+    if (o.target) return remoteLive.has(originKey(o.target, o.name));
     const t = live?.get(o.name);
     if (!t) return false;
     return t.createdEpoch === null || t.createdEpoch * 1000 <= Date.parse(o.createdAt) + 5_000;
@@ -187,7 +196,7 @@ async function cardTmux(agent: string, session: string): Promise<CardTmux[]> {
         ...(a?.state === 'blocked' && a.rule ? { rule: a.rule } : {}),
         ...(a?.task_started_at ? { taskSince: new Date(a.task_started_at).toISOString() } : {}),
         createdAt: o.createdAt,
-        alive: o.target ? null : live ? same(o) : null,
+        alive: o.target || live ? same(o) : null,
       };
     })
     .sort((x, y) => x.createdAt.localeCompare(y.createdAt));

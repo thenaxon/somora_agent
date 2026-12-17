@@ -576,22 +576,23 @@ export function useWindowManager() {
    *  twice in the list focuses the existing terminal instead of
    *  spawning a second attach. Phase 1.5. */
   const openTmuxTerm = useCallback(
-    (tmuxName: string) => {
+    (tmuxName: string, tmuxTarget?: string) => {
       const existing = windows.find(
-        (w) => w.kind === 'tmux-term' && w.tmuxName === tmuxName,
+        (w) => w.kind === 'tmux-term' && w.tmuxName === tmuxName && (w.tmuxTarget ?? '') === (tmuxTarget ?? ''),
       );
       if (existing) {
         focus(existing.id);
         return;
       }
       const pos = randomPos(720, 520, zCounter + 1);
-      const id = `tmux-term-${tmuxName}-${Date.now()}`;
+      const id = `tmux-term-${tmuxTarget ? `${tmuxTarget}-` : ''}${tmuxName}-${Date.now()}`;
       const next: WindowState = {
         id,
         kind: 'tmux-term',
-        title: tmuxName,
+        title: tmuxTarget ? `${tmuxName} @ ${tmuxTarget}` : tmuxName,
         meta: 'tmux',
         tmuxName,
+        ...(tmuxTarget ? { tmuxTarget } : {}),
         ...pos,
         minimized: false,
       };

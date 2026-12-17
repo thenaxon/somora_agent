@@ -61,6 +61,8 @@ export interface WindowState {
   sessionId?: string;
   // tmux-term specific — which tmux session this xterm is attached to.
   tmuxName?: string;
+  /** The SSH resource of a tmux-term window's session; absent = this machine. */
+  tmuxTarget?: string;
   // pin-note specific — the captured message snapshot.
   pinNote?: PinNote;
   // file-view specific — absolute path to the artefact being viewed.

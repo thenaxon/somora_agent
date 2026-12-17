@@ -107,7 +107,7 @@ restart. Dream states refresh every 30 seconds.
 
 | Icon | Window | Shown |
 |---|---|---|
-| `tmux` | List of tmux sessions on the host. Click one to attach. | always |
+| `tmux` | List of tmux sessions on the host and those somora started on SSH resources. Click one to attach. | always |
 | `terminal` | A fresh shell in the somora workspace. | always |
 | `sessions` | All sessions of all agents. | always |
 | `sentinel` | Triggers: list, history, test or dry run, pause, resume, delete. | always |
@@ -685,7 +685,8 @@ and media bytes come from `GET /files/raw`.
 is its own shell, and closing the window ends it.
 
 **tmux** lists the tmux sessions on the host and refreshes every 5
-seconds. A row shows which agent and session created it, or `orphan`
+seconds, plus those somora started on SSH resources, marked "on
+<resource>". A row shows which agent and session created it, or `orphan`
 for one started outside somora. Click a row to attach: output streams
 live and your keys go straight through. When the session ends and is
 started anew under the same name, the open window attaches again by

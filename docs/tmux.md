@@ -28,7 +28,9 @@ session that nobody kills stays around.
 
 tmux must be installed on the machine that runs the session
 (`sudo apt install tmux`, `brew install tmux`), and the coding agent you
-want to drive. Then ask the agent:
+want to drive. On an SSH resource somora also looks in `/opt/homebrew/bin`
+and `/usr/local/bin`, where Homebrew puts it, since a shell opened over
+SSH often lacks them in its `PATH`. Then ask the agent:
 
 ```
 Start Codex in a tmux session called review-1 in /path/to/project and
@@ -72,8 +74,8 @@ on. Any other value is the name of an SSH resource the agent may use
 running when the connection drops between calls.
 
 Remote sessions get everything local ones do: the agent's state,
-`start` and `prompt`, and the attention watcher. Only
-`inherit_agent_env` and the web client's tmux app are local.
+`start` and `prompt`, the attention watcher, and the web client's tmux
+app. Only `inherit_agent_env` is local.
 
 ## Coding agents
 
@@ -482,6 +484,21 @@ chat session that created it. A session started outside somora is
 labelled "orphan". Open a row to attach in a terminal window and type
 into the same pane the agent uses.
 
+Sessions somora started on an SSH resource are listed too, marked
+"on <resource>", and open the same way, over the resource's SSH
+connection. Other sessions on a resource are not shown, nor one started
+later under the name of a somora session that has ended.
+
+Only the resources that have such sessions are asked, at most every 10
+seconds, each for up to 5 seconds. One that does not answer is named at
+the top of the list, and its sessions are left out until it answers
+again. When the connection drops, an open window attaches again by
+itself.
+
+Each open window uses one SSH channel on the resource's connection.
+OpenSSH allows 10 per connection unless its `MaxSessions` says
+otherwise, and the agents' tmux calls to that resource need one too.
+
 For a session somora created, the
 window shows all of it, every column and row, and sets the font as large
 as the window allows; it never changes the session's size. A session
@@ -563,8 +580,8 @@ wait at a dialog.
 
 | Route | What it does |
 |---|---|
-| `GET /tmux/sessions` | Lists local tmux sessions as `{ sessions: [...] }`. Each has `name`, `windows`, `activeCommand`, `activeTitle`, `createdEpoch`, `lastActivityEpoch`, `sessionId` (tmux's id, new for a session started anew under the same name) and, for sessions somora created, `origin` with `agent`, `session`, `kind` and `createdAt`. |
-| `WS /tmux/attach?session=<name>` | Attaches to a local session. Binary frames carry the terminal stream. Text frames: the client sends `{type:'resize',cols,rows}` and answers `{type:'ping'}` with `{type:'pong'}`; the server sends `{type:'attached',sessionId,createdEpoch}` once attached. Sessions somora created are attached with `ignore-size`, so the viewer never changes their size. |
+| `GET /tmux/sessions` | Lists local tmux sessions and those somora started on SSH resources (with `target`) as `{ sessions: [...], unreachable: [...] }`. Each has `name`, `windows`, `activeCommand`, `activeTitle`, `createdEpoch`, `lastActivityEpoch`, `sessionId` (tmux's id, new for a session started anew under the same name) and, for sessions somora created, `origin` with `agent`, `session`, `kind` and `createdAt`. |
+| `WS /tmux/attach?session=<name>&target=<resource>` | Attaches to a session, local without `target`, otherwise one somora started on that resource (over SSH). Binary frames carry the terminal stream. Text frames: the client sends `{type:'resize',cols,rows}` and answers `{type:'ping'}` with `{type:'pong'}`; the server sends `{type:'attached',sessionId,createdEpoch}` (plus `target` for a remote one) once attached. Sessions somora created are attached with `ignore-size`, so the viewer never changes their size. |
 
 | File in `~/.somora/` | Content |
 |---|---|

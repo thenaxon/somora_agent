@@ -190,11 +190,13 @@ t('tmux and handoff rows on a card', () => {
   const b = { name: 'b', state: 'blocked' as const, rule: 'permission_required', createdAt: at, alive: true };
   const c = { name: 'c', state: 'running' as const, createdAt: at, alive: true };
   const gone = { name: 'g', state: 'running' as const, createdAt: at, alive: false };
-  const remote = { name: 'r', target: 'spark', state: 'blocked' as const, createdAt: at, alive: null };
-  // The one waiting for an approval first; never a remote or ended one.
+  const remote = { name: 'r', target: 'spark', state: 'blocked' as const, createdAt: at, alive: true };
+  const remoteGone = { ...remote, name: 'rg', alive: false };
+  // The one waiting for an approval first, here or on an SSH resource; never an ended one.
   assert(preferredTmux([a, b, c])?.name === 'b');
   assert(preferredTmux([a, c, gone])?.name === 'c');
-  assert(preferredTmux([remote, gone]) === null);
+  assert(preferredTmux([a, remote, c])?.name === 'r');
+  assert(preferredTmux([remoteGone, gone]) === null);
   assert(tmuxStateText(b).text === 'waits for an approval (permission_required)');
   assert(tmuxStateText(gone).text === 'ended');
   assert(tmuxStateText(c).text === 'working');

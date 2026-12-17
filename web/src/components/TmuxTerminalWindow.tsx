@@ -3,16 +3,18 @@
 // logic is shared with the plain-shell terminal window.
 
 import { useCallback, useRef } from 'react';
-import { api } from '../lib/api';
+import { api, tmuxAttachPath } from '../lib/api';
 import { XTermBridge } from './XTermBridge';
 
 interface Props {
   /** Tmux session name to attach to. Comes from the list-window's
    *  click handler via the window manager. */
   tmuxName: string;
+  /** The SSH resource it runs on; absent = this machine. */
+  tmuxTarget?: string;
 }
 
-export function TmuxTerminalWindow({ tmuxName }: Props) {
+export function TmuxTerminalWindow({ tmuxName, tmuxTarget }: Props) {
   // A session that ended (an agent's coordinator killed it) may be
   // started again under the same name: the open window attaches again.
   // Only a NEW session counts: tmux's id plus its start second (ids start
@@ -29,14 +31,14 @@ export function TmuxTerminalWindow({ tmuxName }: Props) {
   const isBack = useCallback(
     () =>
       api.tmuxSessions().then((list) => {
-        const s = list.find((x) => x.name === tmuxName);
+        const s = list.find((x) => x.name === tmuxName && (x.target ?? '') === (tmuxTarget ?? ''));
         return !!s && identity(s.sessionId, s.createdEpoch) !== attached.current;
       }),
-    [tmuxName],
+    [tmuxName, tmuxTarget],
   );
   return (
     <XTermBridge
-      attachPath={`/tmux/attach?session=${encodeURIComponent(tmuxName)}`}
+      attachPath={tmuxAttachPath(tmuxName, tmuxTarget)}
       busyLabel="tmux attach"
       isBack={isBack}
       onAttached={onAttached}

@@ -7,9 +7,11 @@ import type { Hono } from 'hono';
 import type * as Server from '../index.ts';
 import { listTmuxSessions } from '../../tmux/list.ts';
 import { getTmuxOrigin } from '../../tmux/origin-store.ts';
+import { attachRemoteTmux, listRemoteTmuxSessions, remoteFullViewSize } from '../../tmux/remote-sessions.ts';
 import { logger } from '../logger.ts';
 import { config } from '../server-state.ts';
 import { upgradeWebSocket } from '@hono/node-server';
+import type { WSContext } from 'hono/ws';
 import { homedir } from 'node:os';
 import { resolve as resolvePath } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -43,9 +45,11 @@ export function registerTerminalRoutes(app: Hono, routeDeps: TerminalRoutesDeps)
   // Tmux session listing for the web tmux-app. Joins live `tmux ls`
   // output with somora's origin store. Empty list when no tmux server
   // is running — that's a normal state, not an error.
+  // Sessions somora started on SSH resources come along with `target`;
+  // a resource that cannot be asked right now is named in `unreachable`.
   app.get('/tmux/sessions', async (c) => {
-    const sessions = await listTmuxSessions();
-    return c.json({ sessions });
+    const [local, remote] = await Promise.all([listTmuxSessions(), listRemoteTmuxSessions()]);
+    return c.json({ sessions: [...local, ...remote.sessions], unreachable: remote.unreachable });
   });
 
   interface PtyWsBag {
@@ -215,10 +219,91 @@ export function registerTerminalRoutes(app: Hono, routeDeps: TerminalRoutesDeps)
     }),
   );
 
+  /** Attach to a session somora started on an SSH resource: `tmux attach`
+   *  in an SSH PTY on the resource's pooled connection. Only sessions with
+   *  an origin there, the same rules as locally (its own size kept). */
+  async function openRemote(
+    ws: WSContext,
+    target: string,
+    session: string,
+  ): Promise<void> {
+    // A close reason may hold 123 bytes; a longer one makes close() throw.
+    const close = (code: number, reason: string) => {
+      const b = Buffer.from(reason);
+      ws.close(code, b.length <= 120 ? reason : b.subarray(0, 120).toString().replace(/\uFFFD$/, ''));
+    };
+    if (!/^[A-Za-z0-9_.-]{1,64}$/.test(target)) {
+      close(1008, 'invalid target');
+      return;
+    }
+    if (!getTmuxOrigin(session, target)) {
+      close(1008, `only tmux sessions somora started on ${target} can be opened here`);
+      return;
+    }
+    const listing = await listRemoteTmuxSessions({ fresh: true, target });
+    const found = listing.sessions.find((s) => s.name === session);
+    if (!found) {
+      const why = listing.unreachable[0]?.error;
+      // A resource that does not answer may answer soon (4002: the client
+      // keeps trying); a session that is not there is final.
+      if (why) close(4002, `${target}: ${why}`);
+      else close(1008, `tmux session '${session}' not found on ${target}`);
+      return;
+    }
+    const fixedSize = await remoteFullViewSize(target, session);
+    try {
+      const term = await attachRemoteTmux(target, session, {
+        onData: (d) => {
+          try {
+            ws.send(new Uint8Array(d));
+          } catch {
+            /* socket closed mid-write */
+          }
+        },
+        // A lost SSH channel is not the session ending: 4001 lets the
+        // client attach again (1000 would leave the window closed).
+        onExit: (reason, lost) => {
+          try {
+            close(lost ? 4001 : 1000, reason);
+          } catch {
+            /* ignore */
+          }
+        },
+      });
+      try {
+        ws.send(
+          JSON.stringify({
+            type: 'attached',
+            sessionId: found.sessionId ?? null,
+            createdEpoch: found.createdEpoch,
+            target,
+            ...(fixedSize ? { fixedCols: fixedSize.cols, fixedRows: fixedSize.rows } : {}),
+          }),
+        );
+      } catch {
+        /* socket closed mid-write */
+      }
+      const raw = ws.raw as PtyWsBag | undefined;
+      if (raw) {
+        if (raw.__closed) {
+          term.kill();
+          return;
+        }
+        raw.__pty = term;
+        applyEarlySize(raw);
+        armTerminalHeartbeat(ws, raw, 'tmux.attach');
+      }
+      logger.info({ msg: 'tmux.attach.open', session, target });
+    } catch (err) {
+      logger.error({ msg: 'tmux.attach.remote_failed', session, target, err: (err as Error).message });
+      close(4002, `failed to attach on ${target}: ${(err as Error).message}`);
+    }
+  }
+
   // Tmux attach: WebSocket bridge to a `tmux attach-session -d -t <name>`
   // PTY. Bidirectional binary frames carry tmux's terminal stream;
-  // text frames carry control messages (resize). Sessions only —
-  // remote tmux is not browse-able from here yet.
+  // text frames carry control messages (resize). With `target`, a session
+  // somora started on that SSH resource (openRemote above).
   //
   // Flow:
   //   1. Client opens WSS .../tmux/attach?session=<name>
@@ -232,10 +317,15 @@ export function registerTerminalRoutes(app: Hono, routeDeps: TerminalRoutesDeps)
     '/tmux/attach',
     upgradeWebSocket((c) => {
       const session = c.req.query('session') ?? '';
+      const target = c.req.query('target') ?? '';
       return {
         async onOpen(_evt, ws) {
           if (!session || !/^[A-Za-z0-9_./-]+$/.test(session)) {
             ws.close(1008, 'invalid session name');
+            return;
+          }
+          if (target && target !== 'local') {
+            await openRemote(ws, target, session);
             return;
           }
           const sessions = await listTmuxSessions();

@@ -16,6 +16,7 @@ import { getConnection, remoteExec } from '../../ssh/index.ts';
 import { resolveVisibleResourceFresh } from '../resources/visibility.ts';
 import { logger } from '../../server/logger.ts';
 import { AGENT_PANE_SIZE, fixWindowSize } from './local.ts';
+import { REMOTE_PATH_PREFIX } from '../../tmux/remote-sessions.ts';
 
 const DEFAULT_CAPTURE_LINES = 200;
 
@@ -73,7 +74,7 @@ async function runRemoteTmux(
     throw new Error(`tmux: resource '${target}' has unsupported type '${resource.type}'`);
   }
   const conn = await getConnection(target, resource);
-  const r = await remoteExec(conn, command, { timeoutMs });
+  const r = await remoteExec(conn, REMOTE_PATH_PREFIX + command, { timeoutMs });
   return {
     ok: r.code === 0,
     exit_code: r.code,

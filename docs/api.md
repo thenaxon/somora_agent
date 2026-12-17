@@ -3228,22 +3228,36 @@ shell.
 
 ### `GET /tmux/sessions`
 
-The tmux sessions on the server.
+The tmux sessions on the server, and those somora started on SSH
+resources.
 
 ```bash
 curl -H "Authorization: Bearer $KEY" $BASE/tmux/sessions
 ```
 
-Returns `{sessions: [{name, windows, activeCommand, activeTitle, createdEpoch, lastActivityEpoch, sessionId, origin?}]}`.
+Returns `{sessions: [{name, windows, activeCommand, activeTitle, createdEpoch, lastActivityEpoch, sessionId, origin?, target?}], unreachable: [{target, error}]}`.
 The two `…Epoch` fields are in seconds. `origin` says which agent and
 session created the tmux session, when somora did, with `card`
 (`{project, id}`) when that session was a board card's.
 
-### `WS /tmux/attach?session=<name>`
+A session with `target` runs on that SSH resource. Only sessions somora
+started there are listed, never others on the resource. Each resource
+with such sessions is asked at most every 10 seconds, for up to 5
+seconds; one that did not answer is in `unreachable` with the error,
+and its sessions are missing until it answers again.
+
+### `WS /tmux/attach?session=<name>&target=<resource>`
 
 A WebSocket to `tmux attach-session -d -t <name>`. A session somora
 created is attached with `-f ignore-size`, so the viewer never changes
 its size.
+
+With `target`, the session runs on that SSH resource: tmux is attached
+there in a terminal over the resource's SSH connection, with the same
+frames. Only a session somora started on that resource can be opened
+this way (`1008` otherwise); a session started later under the same
+name, after somora's had ended, is not one. The `attached` message then
+carries `target` as well.
 
 | Direction | Frame | Meaning |
 |---|---|---|
@@ -3256,8 +3270,13 @@ its size.
 Any message from the client counts as a sign of life. After 80 seconds
 without one the server closes the socket with code `4000`, so answer
 each ping, for example with `{"type":"pong"}`. Code `1008` means the
-session name is invalid or unknown, `1011` that tmux could not start,
-`1000` that tmux exited.
+session name is invalid or unknown (or, with `target`, not one somora
+started there), `1011` that tmux could not start, `1000` that tmux
+exited.
+
+With `target`, `4001` means the SSH connection was lost and
+`4002` that the resource did not answer; the session may still be
+there, so connect again after a pause.
 
 ### `WS /terminal/attach`
 

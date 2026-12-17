@@ -70,7 +70,7 @@ const FIELD = {
   action: 'create | start | prompt | new_conversation | send | capture | read | wait_idle | list | explain | kill.',
   target:
     '"local" (default) = the somora server. Otherwise a resource name from resource_list. ' +
-    'tmux must be installed there.',
+    'tmux must be installed there (found in the shell\'s PATH, /opt/homebrew/bin or /usr/local/bin).',
   name:
     'Session name, required for every action except list. Letters, digits, - and _; ' +
     'pick a readable one like "codex-auth-fix".',
