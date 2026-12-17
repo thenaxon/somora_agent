@@ -49,6 +49,8 @@ const sshRun: RemoteRun = async (target, command, timeoutMs) => {
   if (!resource) throw new Error(`'${target}' is not a configured SSH resource`);
   const conn = await getConnection(target, resource);
   const r = await remoteExec(conn, REMOTE_PATH_PREFIX + command, { timeoutMs });
+  // A cut-off listing is not evidence that the sessions past the cut ended.
+  if (r.truncated) return { ok: false, stdout: '', stderr: 'output too long, cut off' };
   return { ok: r.code === 0, stdout: r.stdout, stderr: r.stderr };
 };
 
@@ -67,13 +69,14 @@ let LIST_TIMEOUT_MS = 5_000;
 export function setRemoteListTimeoutForTests(ms: number): void {
   LIST_TIMEOUT_MS = ms;
 }
-const cache = new Map<string, { at: number; result: { sessions: TmuxSessionInfo[] } | { error: string } }>();
+const cache = new Map<string, { at: number; seq: number; covers: Set<string>; result: { sessions: TmuxSessionInfo[] } | { error: string } }>();
 
 /** Forget cached listings (tests; a session just started or ended). */
 export function clearRemoteListCache(): void {
   cache.clear();
   inflight.clear();
   gone.clear();
+  lastAsked.clear();
 }
 
 /** How much later than its origin a session may have started and still
@@ -94,17 +97,39 @@ export function isOriginsSession(createdEpoch: number | null, origin: TmuxOrigin
 const gone = new Set<string>();
 const goneKey = (o: TmuxOrigin) => `${o.target}/${o.name}@${o.createdAt}`;
 
-const inflight = new Map<string, Promise<{ sessions: TmuxSessionInfo[] } | { error: string }>>();
+type TargetResult = { sessions: TmuxSessionInfo[] } | { error: string };
+
+/** A question to a resource: its order number (a later one wins) and
+ *  the origins it was matched against. */
+interface Asked {
+  seq: number;
+  covers: Set<string>;
+}
+let seq = 0;
+/** The last question put to each resource. */
+const lastAsked = new Map<string, number>();
+const inflight = new Map<string, Asked & { p: Promise<TargetResult> }>();
+
+/** A listing or question is reused only when it was matched against
+ *  every origin there now: one an agent just added may be missing from
+ *  it. One removed since is filtered out afterwards. Origins are written
+ *  by other processes too, so this is read from the origins each time
+ *  rather than cleared on write. */
+const coversAll = (asked: Asked, origins: TmuxOrigin[]) => origins.every((o) => asked.covers.has(goneKey(o)));
 
 /** One resource's sessions that somora started there. Callers at the
  *  same time share one question. */
-function listTarget(target: string, origins: TmuxOrigin[], run: RemoteRun, fresh: boolean): Promise<{ sessions: TmuxSessionInfo[] } | { error: string }> {
+function listTarget(target: string, origins: TmuxOrigin[], run: RemoteRun, fresh: boolean): Promise<TargetResult> {
   const hit = cache.get(target);
-  if (!fresh && hit && Date.now() - hit.at < CACHE_MS) return Promise.resolve(hit.result);
+  if (!fresh && hit && Date.now() - hit.at < CACHE_MS && coversAll(hit, origins)) return Promise.resolve(hit.result);
   const running = inflight.get(target);
-  if (running) return running;
-  const p = askTarget(target, origins, run).finally(() => inflight.delete(target));
-  inflight.set(target, p);
+  if (running && coversAll(running, origins)) return running.p;
+  const asked: Asked = { seq: ++seq, covers: new Set(origins.map(goneKey)) };
+  lastAsked.set(target, asked.seq);
+  const p = askTarget(target, origins, run, asked).finally(() => {
+    if (inflight.get(target)?.p === p) inflight.delete(target);
+  });
+  inflight.set(target, { ...asked, p });
   return p;
 }
 
@@ -119,8 +144,11 @@ function within<T>(p: Promise<T>, ms: number): Promise<T> {
   return Promise.race([p, limit]).finally(() => clearTimeout(timer));
 }
 
-async function askTarget(target: string, origins: TmuxOrigin[], run: RemoteRun): Promise<{ sessions: TmuxSessionInfo[] } | { error: string }> {
-  let result: { sessions: TmuxSessionInfo[] } | { error: string };
+async function askTarget(target: string, origins: TmuxOrigin[], run: RemoteRun, asked: Asked): Promise<TargetResult> {
+  let result: TargetResult;
+  // Only the newest answer counts: an older one that comes late neither
+  // replaces it nor marks sessions gone.
+  const newest = () => (cache.get(target)?.seq ?? 0) < asked.seq;
   try {
     const r = await within(run(target, `${REMOTE_TMUX} list-sessions -F ${shQuote(TMUX_LIST_FORMAT)}`, LIST_TIMEOUT_MS), LIST_TIMEOUT_MS);
     if (!r.ok && !/no server running|no sessions/i.test(r.stderr)) {
@@ -131,14 +159,17 @@ async function askTarget(target: string, origins: TmuxOrigin[], run: RemoteRun):
         .filter((s) => s.origin && isOriginsSession(s.createdEpoch, s.origin))
         .map((s) => ({ ...s, target }));
       const there = new Set(sessions.map((s) => s.name));
-      for (const o of origins) if (!there.has(o.name)) gone.add(goneKey(o));
+      // A session seen is not gone, whatever an earlier answer said; only
+      // the last question put may say one is.
+      for (const x of sessions) if (x.origin) gone.delete(goneKey(x.origin));
+      if (lastAsked.get(target) === asked.seq) for (const o of origins) if (!there.has(o.name)) gone.add(goneKey(o));
       result = { sessions };
     }
   } catch (err) {
     result = { error: (err as Error).message };
   }
   if ('error' in result) logger.debug({ msg: 'tmux.remote_list_failed', target, err: result.error });
-  cache.set(target, { at: Date.now(), result });
+  if (newest()) cache.set(target, { at: Date.now(), seq: asked.seq, covers: asked.covers, result });
   return result;
 }
 
@@ -159,10 +190,14 @@ export async function listRemoteTmuxSessions(opts: { run?: RemoteRun; fresh?: bo
     return opts.maxWaitMs === undefined ? p : within(p, opts.maxWaitMs).catch((err: Error) => ({ error: err.message }));
   };
   const results = await Promise.all([...byTarget].map(async ([target, origins]) => [target, await ask(target, origins)] as const));
+  // A listing (cached or shared) was matched against the origins of its
+  // time: one removed since (kill) is not listed any more.
+  // Read again: an origin removed while we were asking counts as removed.
+  const current = new Set(listTmuxOrigins('remote').map(goneKey));
   const out: RemoteListing = { sessions: [], unreachable: [] };
   for (const [target, r] of results) {
     if ('error' in r) out.unreachable.push({ target, error: r.error });
-    else out.sessions.push(...r.sessions);
+    else out.sessions.push(...r.sessions.filter((x) => x.origin && current.has(goneKey(x.origin))));
   }
   return out;
 }
@@ -184,6 +219,19 @@ export async function remoteFullViewSize(target: string, name: string, run: Remo
   }
 }
 
+/** The shell command that attaches: once the name still leads to the
+ *  session the listing saw (id and start second), so a session started
+ *  anew under the name in between is not opened (and its viewers not
+ *  detached). Exits 3 without attaching otherwise. Attached by exact
+ *  name, not id: ids start over when the tmux server restarts. */
+export function attachCommand(name: string, expect: { sessionId: string; createdEpoch: number | null } | null): string {
+  const attach = (t: string) => `exec ${REMOTE_TMUX} attach-session -d -f ignore-size -t ${shQuote(t)}`;
+  if (!expect || !/^\$\d+$/.test(expect.sessionId)) return attach(`=${name}`);
+  const want = `${expect.sessionId} ${expect.createdEpoch ?? ''}`.trimEnd();
+  const fmt = expect.createdEpoch === null ? '#{session_id}' : '#{session_id} #{session_created}';
+  return `[ "$(${REMOTE_TMUX} display-message -p -t ${shQuote(`=${name}:`)} ${shQuote(fmt)} 2>/dev/null)" = ${shQuote(want)} ] || { echo 'this tmux session was started anew meanwhile' >&2; exit 3; }; ${attach(`=${name}`)}`;
+}
+
 /** A terminal attached to a remote tmux session: what the WebSocket
  *  bridge writes to, resizes and ends (the same shape as a local PTY). */
 export interface RemoteTerm {
@@ -198,13 +246,16 @@ export interface RemoteTerm {
 export async function attachRemoteTmux(
   target: string,
   name: string,
+  /** The session as the listing saw it: only that one is attached, not
+   *  another started under its name in between. */
+  expect: { sessionId: string; createdEpoch: number | null } | null,
   handlers: { onData(data: Buffer): void; onExit(reason: string, lost: boolean): void },
 ): Promise<RemoteTerm> {
   const resource = await personSshResource(target);
   if (!resource) throw new Error(`'${target}' is not a configured SSH resource`);
   const held = await holdConnection(target, resource);
   const client: Client = held.client;
-  const command = `${REMOTE_PATH_PREFIX}exec ${REMOTE_TMUX} attach-session -d -f ignore-size -t ${shQuote(`=${name}`)}`;
+  const command = REMOTE_PATH_PREFIX + attachCommand(name, expect);
   return new Promise<RemoteTerm>((resolve, reject) => {
     const opened = (err: Error | undefined, stream: import('ssh2').ClientChannel) => {
       if (err) {

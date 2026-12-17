@@ -221,7 +221,10 @@ export function XTermBridge({ attachPath, busyLabel = 'terminal', isBack, onAtta
           clearInterval(backTimer);
           backTimer = null;
         }
-        attempt = 0;
+        // The retry count starts over once the terminal speaks (output or
+        // the attached frame), not on open: a server that accepts the
+        // socket and then cannot attach (a resource that is off) would
+        // otherwise be retried every second.
         announcedDrop = false;
         lastMsgAt = Date.now();
         setStatus('open');
@@ -233,6 +236,7 @@ export function XTermBridge({ attachPath, busyLabel = 'terminal', isBack, onAtta
         lastMsgAt = Date.now();
         const data = ev.data;
         if (data instanceof ArrayBuffer) {
+          attempt = 0;
           term.write(new Uint8Array(data));
         } else if (typeof data === 'string') {
           // Text frame = control message (heartbeat). Answer pings so
@@ -240,6 +244,7 @@ export function XTermBridge({ attachPath, busyLabel = 'terminal', isBack, onAtta
           try {
             const msg = JSON.parse(data) as { type?: string } & Record<string, unknown>;
             if (msg.type === 'attached') {
+              attempt = 0;
               onAttachedRef.current?.(msg);
               const cols = Number(msg.fixedCols);
               const rows = Number(msg.fixedRows);

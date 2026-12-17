@@ -5,7 +5,7 @@ import '../testing/own-home.mts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { recordTmuxOrigin, removeTmuxOrigin } from './origin-store.ts';
-import { clearRemoteListCache, listRemoteTmuxSessions, REMOTE_PATH_PREFIX, remoteFullViewSize, setRemoteListTimeoutForTests, type RemoteRun } from './remote-sessions.ts';
+import { attachCommand, clearRemoteListCache, listRemoteTmuxSessions, REMOTE_PATH_PREFIX, remoteFullViewSize, setRemoteListTimeoutForTests, type RemoteRun } from './remote-sessions.ts';
 
 const row = (name: string, created = 1797000000, id = '$1') => [name, '1', 'opencode', 'opencode', String(created), '0', id].join('\t');
 
@@ -125,6 +125,82 @@ test('a caller that must not wait gets "no answer yet"; the answer fills the cac
   const later = await listRemoteTmuxSessions({ run: async () => assert.fail('cached') });
   assert.deepEqual(later.sessions.map((x) => x.name), ['q']);
   removeTmuxOrigin('q', 'slow');
+});
+
+test('a session somora starts on a resource just asked is not hidden by the cached listing', async () => {
+  clearRemoteListCache();
+  recordTmuxOrigin({ name: 'first', target: 'busy', agent: 'ada' });
+  let names = ['first'];
+  const run: RemoteRun = async () => ({ ok: true, stdout: names.map((n) => row(n, Math.floor(Date.now() / 1000))).join('\n') + '\n', stderr: '' });
+  assert.deepEqual((await listRemoteTmuxSessions({ run })).sessions.map((x) => x.name), ['first']);
+  // Right away, in the same millisecond if need be.
+  names = ['first', 'second'];
+  recordTmuxOrigin({ name: 'second', target: 'busy', agent: 'ada' });
+  assert.deepEqual((await listRemoteTmuxSessions({ run })).sessions.map((x) => x.name).sort(), ['first', 'second']);
+  // An origin removed (kill) is not listed from the cache either.
+  removeTmuxOrigin('second', 'busy');
+  assert.deepEqual((await listRemoteTmuxSessions({ run: async () => assert.fail('cache is still good') })).sessions.map((x) => x.name), ['first']);
+  removeTmuxOrigin('first', 'busy');
+});
+
+test('attach goes to the session the listing saw, not to a new one under the name', () => {
+  const cmd = attachCommand('build-1', { sessionId: '$4', createdEpoch: 1797000000 });
+  assert.match(cmd, /display-message -p -t '=build-1:' '#\{session_id\} #\{session_created\}'/);
+  assert.match(cmd, /= '\$4 1797000000' \] \|\| \{/);
+  assert.match(cmd, /exit 3; \}; exec tmux -u attach-session -d -f ignore-size -t '=build-1'$/, 'by name: ids start over with a new tmux server');
+  // Without an id (older tmux): by exact name.
+  assert.equal(attachCommand('x', null), "exec tmux -u attach-session -d -f ignore-size -t '=x'");
+  assert.equal(attachCommand('x', { sessionId: '$1; rm -rf /', createdEpoch: 1 }), "exec tmux -u attach-session -d -f ignore-size -t '=x'");
+});
+
+test('a session whose origin is removed while the resource is asked is not listed; a late older answer does not replace a newer one', async () => {
+  clearRemoteListCache();
+  recordTmuxOrigin({ name: 'k', target: 'lag', agent: 'ada' });
+  let release!: () => void;
+  const slow: RemoteRun = () => new Promise((res) => { release = () => res({ ok: true, stdout: row('k') + '\n', stderr: '' }); });
+  const pending = listRemoteTmuxSessions({ run: slow });
+  await new Promise((r) => setTimeout(r, 5));
+  removeTmuxOrigin('k', 'lag'); // killed meanwhile
+  release();
+  assert.deepEqual((await pending).sessions, []);
+  // Older question answers after a newer one: the newer stays cached.
+  clearRemoteListCache();
+  recordTmuxOrigin({ name: 'k', target: 'lag', agent: 'ada' });
+  // The older question's answer lacks k (as if listed a moment too early).
+  let releaseOld!: () => void;
+  const old = listRemoteTmuxSessions({ run: () => new Promise((res) => { releaseOld = () => res({ ok: true, stdout: '', stderr: '' }); }) });
+  await new Promise((r) => setImmediate(r));
+  recordTmuxOrigin({ name: 'k2', target: 'lag', agent: 'ada' }); // newer origin: a new question
+  const fresh = await listRemoteTmuxSessions({ run: async () => ({ ok: true, stdout: [row('k'), row('k2')].join('\n') + '\n', stderr: '' }) });
+  assert.deepEqual(fresh.sessions.map((x) => x.name).sort(), ['k', 'k2']);
+  releaseOld();
+  await old;
+  const after = await listRemoteTmuxSessions({ run: async () => assert.fail('the newer answer is still cached') });
+  assert.deepEqual(after.sessions.map((x) => x.name).sort(), ['k', 'k2']);
+  const asked = await listRemoteTmuxSessions({ fresh: true, run: async () => ({ ok: true, stdout: [row('k'), row('k2')].join('\n') + '\n', stderr: '' }) });
+  assert.deepEqual(asked.sessions.map((x) => x.name).sort(), ['k', 'k2'], 'the late answer did not mark k gone');
+  removeTmuxOrigin('k', 'lag');
+  removeTmuxOrigin('k2', 'lag');
+});
+
+test('an earlier answer that arrives first and lacks a session does not mark it gone', async () => {
+  clearRemoteListCache();
+  recordTmuxOrigin({ name: 'p', target: 'race', agent: 'ada' });
+  let releaseOld!: () => void;
+  const old = listRemoteTmuxSessions({ run: () => new Promise((res) => { releaseOld = () => res({ ok: true, stdout: '', stderr: '' }); }) });
+  await new Promise((r) => setImmediate(r));
+  recordTmuxOrigin({ name: 'p2', target: 'race', agent: 'ada' });
+  let releaseNew!: () => void;
+  const newer = listRemoteTmuxSessions({ run: () => new Promise((res) => { releaseNew = () => res({ ok: true, stdout: [row('p'), row('p2')].join('\n') + '\n', stderr: '' }); }) });
+  await new Promise((r) => setImmediate(r));
+  releaseOld();
+  await old;
+  releaseNew();
+  assert.deepEqual((await newer).sessions.map((x) => x.name).sort(), ['p', 'p2']);
+  const again = await listRemoteTmuxSessions({ fresh: true, run: async () => ({ ok: true, stdout: [row('p'), row('p2')].join('\n') + '\n', stderr: '' }) });
+  assert.deepEqual(again.sessions.map((x) => x.name).sort(), ['p', 'p2']);
+  removeTmuxOrigin('p', 'race');
+  removeTmuxOrigin('p2', 'race');
 });
 
 test('the window size of a remote session, its status line included', async () => {

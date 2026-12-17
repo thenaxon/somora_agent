@@ -232,7 +232,9 @@ export function registerTerminalRoutes(app: Hono, routeDeps: TerminalRoutesDeps)
       const b = Buffer.from(reason);
       ws.close(code, b.length <= 120 ? reason : b.subarray(0, 120).toString().replace(/\uFFFD$/, ''));
     };
-    if (!/^[A-Za-z0-9_.-]{1,64}$/.test(target)) {
+    // Any name config.yaml allows; the origin check below only passes
+    // for a resource somora started a session on.
+    if (target.length > 256 || /[\x00-\x1f]/.test(target)) {
       close(1008, 'invalid target');
       return;
     }
@@ -251,8 +253,13 @@ export function registerTerminalRoutes(app: Hono, routeDeps: TerminalRoutesDeps)
       return;
     }
     const fixedSize = await remoteFullViewSize(target, session);
+    // Closed while asking: attaching now would only detach the viewers
+    // the session has (attach -d) for a window that is gone.
+    const bag = ws.raw as PtyWsBag | undefined;
+    if (bag?.__closed) return;
     try {
-      const term = await attachRemoteTmux(target, session, {
+      const expect = found.sessionId ? { sessionId: found.sessionId, createdEpoch: found.createdEpoch } : null;
+      const term = await attachRemoteTmux(target, session, expect, {
         onData: (d) => {
           try {
             ws.send(new Uint8Array(d));
