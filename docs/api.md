@@ -2693,12 +2693,12 @@ result with evidence.
   that hand-in is not the latest one of the round (a newer one came
   in), or its review is closed (it was approved or sent back, or the
   card left `review` since); or it carries no `proposal`.
+- `400`: `submittedAt` is empty, no agent is set on the card or the
+  project, or the body has a `by` (only the person approves).
 
 Moving the card to another column or archiving it before the next
 round starts withdraws the approval: that round is told not to carry
 the action out.
-- `400`: `submittedAt` is empty, no agent is set on the card or the
-  project, or the body has a `by` (only the person approves).
 
 #### `POST /projects/:slug/cards/:id/note`
 
