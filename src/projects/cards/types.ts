@@ -137,6 +137,14 @@ export type CardState =
   | { kind: 'stuck'; reason: string }
   | { kind: 'error'; reason: string };
 
+/** What a hand-in asks the person to approve (design §4.5): the action,
+ *  where it goes, and the exact version that would be carried out. */
+export interface CardProposal {
+  action: string;
+  target: string;
+  content: string;
+}
+
 /** One line of the history file. */
 export type CardEvent = { ts: string; by: string; round: number } & (
   | { type: 'created'; column: CardColumn }
@@ -171,8 +179,11 @@ export type CardEvent = { ts: string; by: string; round: number } & (
   | { type: 'turn_error'; error: string }
   | { type: 'plan'; items: Array<{ text: string; done?: boolean }> }
   | { type: 'note'; text: string }
-  | { type: 'submitted'; summary: string; evidence?: string; doneWhenMet?: string }
+  | { type: 'submitted'; summary: string; evidence?: string; doneWhenMet?: string; proposal?: CardProposal }
   | { type: 'sent_back'; notes: string }
+  /** The person approved the hand-in made at `submittedAt` (its proposal,
+   *  copied): the next round carries it out as it is. */
+  | { type: 'approved'; submittedAt: string; proposal: CardProposal }
   | { type: 'done' }
   | { type: 'archived' }
   | { type: 'unarchived' }

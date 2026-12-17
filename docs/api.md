@@ -2635,8 +2635,9 @@ first card. `includeArchived=true` adds archived cards.
 | `used` | `used`: `{turns, models, engines, durationMs, tokensIn, tokensOut, tmux: [{name, tool?, model?}], delegated: [{tool, to}]}`, collected by somora on hand-in |
 | `plan` | `items` (`[{text, done?}]`) |
 | `note` | `text` |
-| `submitted` | `summary`, `evidence?`, `doneWhenMet?` |
+| `submitted` | `summary`, `evidence?`, `doneWhenMet?`, `proposal?` (`{action, target, content}`: an action the agent asks you to approve) |
 | `sent_back` | `notes` |
+| `approved` | `submittedAt` (the `ts` of the hand-in approved), `proposal` (a copy of its proposal) |
 | `done`, `archived`, `unarchived` | none |
 
 Once the card has a session, the answer also has `tmux` and `handoffs`
@@ -2673,7 +2674,31 @@ is free in the project's working folder.
 
 `{notes}`, required. From `review` back to `ready`; the notes go into
 the history and into the order of the next round. `400` when no agent
-is set on the card or the project.
+is set on the card or the project, or when the body has a `by`: only
+the person decides a review.
+
+#### `POST /projects/:slug/cards/:id/approve`
+
+`{submittedAt}`, required: the `ts` of the `submitted` event you
+approve, as your client shows it. This is the person's **Approve &
+execute**. The card goes from `review` back to `ready`, and an
+`approved` event goes into the history.
+
+The next round's order tells the agent to carry out that proposal
+exactly as written; it replaces drafts in the description. The agent
+checks first that it was not carried out already, then hands in the
+result with evidence.
+
+- `409`: the card is archived or not in `review` (a second click);
+  that hand-in is not the latest one of the round (a newer one came
+  in), or its review is closed (it was approved or sent back, or the
+  card left `review` since); or it carries no `proposal`.
+
+Moving the card to another column or archiving it before the next
+round starts withdraws the approval: that round is told not to carry
+the action out.
+- `400`: `submittedAt` is empty, no agent is set on the card or the
+  project, or the body has a `by` (only the person approves).
 
 #### `POST /projects/:slug/cards/:id/note`
 
@@ -2707,11 +2732,17 @@ exist.
 #### `POST /projects/:slug/cards/:id/plan`, `…/submit`
 
 `plan`: `{by: {agent, session?}, items: [{text, done?}]}`. `submit`:
-`{by, summary, evidence?, doneWhenMet?}`; the card moves to `review`,
-and the chat that started it gets a `wake` with `about: "system"` and
-`cause: "card"`. Both only while the card is in progress, only for its
-agent, and only from the running round's session when `by.session` is
-given (`403` otherwise).
+`{by, summary, evidence?, doneWhenMet?, proposal?}`; the card moves to
+`review`, and the chat that started it gets a `wake` with `about:
+"system"` and `cause: "card"`. Both only while the card is in progress,
+only for its agent, and only from the running round's session when
+`by.session` is given (`403` otherwise).
+
+`proposal` is `{action, target, content}`: an action the agent asks the
+person to approve before it happens. All three are non-empty, `action`
+and `target` are one line each, and `content` is at most 100,000
+characters (`400` otherwise). `content` is kept as written; only blank
+lines around it are dropped.
 
 #### `GET /cards/:id`
 

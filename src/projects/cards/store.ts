@@ -3,7 +3,7 @@
 // keeps two writers from interleaving: a start racing another start, or
 // a move racing a submit, always reads the other's result.
 
-import { appendFile, mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, open, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import matter from 'gray-matter';
 import { projectsDir } from '../store.ts';
@@ -96,9 +96,51 @@ export async function listCards(slug: string): Promise<Card[]> {
   return out;
 }
 
-export async function appendCardEvent(slug: string, id: string, event: CardEvent): Promise<void> {
-  await mkdir(cardsDir(slug), { recursive: true });
-  await appendFile(`${cardBase(slug, id)}.jsonl`, `${JSON.stringify(event)}\n`, 'utf8');
+/** One append at a time per history file: background events (what ran,
+ *  a failed turn) come outside the cards lock, and a long event may take
+ *  more than one write. */
+const appendChains = new Map<string, Promise<void>>();
+
+export function appendCardEvent(slug: string, id: string, event: CardEvent): Promise<void> {
+  let file: string;
+  try {
+    file = `${cardBase(slug, id)}.jsonl`;
+  } catch (err) {
+    return Promise.reject(err); // callers chain .catch(): never a throw
+  }
+  // The place in the chain is taken now, in call order.
+  const prev = appendChains.get(file) ?? Promise.resolve();
+  const run = prev.then(async () => {
+    await mkdir(cardsDir(slug), { recursive: true });
+    // A torn last line from a crash: start on a line of our own, so this
+    // event is not glued to it and skipped with it (it may withdraw an approval).
+    await appendFile(file, `${(await endsMidLine(file)) ? '\n' : ''}${JSON.stringify(event)}\n`, 'utf8');
+  });
+  const settled = run.catch(() => undefined);
+  appendChains.set(file, settled);
+  void settled.then(() => {
+    if (appendChains.get(file) === settled) appendChains.delete(file);
+  });
+  return run;
+}
+
+async function endsMidLine(file: string): Promise<boolean> {
+  let fh;
+  try {
+    fh = await open(file, 'r');
+  } catch (err) {
+    if (isEnoent(err)) return false;
+    throw err;
+  }
+  try {
+    const { size } = await fh.stat();
+    if (size === 0) return false;
+    const buf = Buffer.alloc(1);
+    await fh.read(buf, 0, 1, size - 1);
+    return buf[0] !== 0x0a;
+  } finally {
+    await fh.close();
+  }
 }
 
 export async function readCardHistory(slug: string, id: string): Promise<CardEvent[]> {

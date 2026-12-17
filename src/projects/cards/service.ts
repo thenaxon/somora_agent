@@ -3,8 +3,8 @@
 //
 //   - An agent creates cards in Ideas only.
 //   - An agent moves a card only to In progress (by starting it) and to
-//     Review (by handing it in). Ready, Done and "send back" are the
-//     person's, through the routes the clients use.
+//     Review (by handing it in). Ready, Done, "send back" and "approve"
+//     are the person's, through the routes the clients use.
 //   - Nobody drags a card into In progress: that column means "started",
 //     and only a start puts a card there, with its session.
 //
@@ -14,7 +14,7 @@
 // Starting a turn and telling the clients live are the server's; it
 // wires them in with configureCardRuntime. The tests wire fakes.
 
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { resolve as resolvePath } from 'node:path';
@@ -36,6 +36,7 @@ import {
   type CardColumn,
   type CardEvent,
   type CardExecution,
+  type CardProposal,
   type CardUsed,
 } from './types.ts';
 
@@ -424,11 +425,13 @@ export async function moveCard(slug: string, id: string, to: CardColumn, index?:
     const next: Card = { ...card, column: to, order: at, updated: ts };
     // Out of Ready, a chat's wish to have it started is gone.
     if (to !== 'ready') delete next.requestedFrom;
+    // The event before the card: a move withdraws a standing approval
+    // (reviewVerdict), and a cut between the writes must not lose that.
+    if (from !== to) await record(slug, next, to === 'done' ? { ts, by: 'human', round: next.round, type: 'done' } : { ts, by: 'human', round: next.round, type: 'moved', from, to });
     await writeCard(slug, next);
     if (from !== to) {
       // Out of Review (done, back to Ready …) or out of a stuck round: the person dealt with it.
       resolveNotices(slug, id);
-      await record(slug, next, to === 'done' ? { ts, by: 'human', round: next.round, type: 'done' } : { ts, by: 'human', round: next.round, type: 'moved', from, to });
       logger.info({ msg: 'cards.moved', project: slug, id, from, to });
     }
     runtime.changed(slug, id);
@@ -447,10 +450,84 @@ export async function sendBack(slug: string, id: string, notes: string): Promise
     requireAgentForReady(await projectOrThrow(slug), card);
     const ts = now();
     const next: Card = { ...card, column: 'ready', order: endOrder(await listCards(slug), 'ready', id), updated: ts };
-    await writeCard(slug, next);
+    // The decision before the card becomes startable: it supersedes an
+    // approval that was cut off before its card moved (reviewVerdict).
     await record(slug, next, { ts, by: 'human', round: card.round, type: 'sent_back', notes: text });
+    await writeCard(slug, next);
     resolveNotices(slug, id);
     logger.info({ msg: 'cards.sent_back', project: slug, id, round: card.round });
+    runtime.changed(slug, id);
+    return next;
+  });
+}
+
+/** The hand-in the card is in Review with: the last one of its round,
+ *  as long as the review of it is still open. Once it was approved or
+ *  sent back, or the card left Review since (and came back), it is not
+ *  approvable any more: one approval per hand-in, never a withdrawn one
+ *  again. The web client's pendingProposal follows the same rule. */
+function lastHandIn(history: CardEvent[], round: number): { handIn: Extract<CardEvent, { type: 'submitted' }>; interrupted: boolean } | null {
+  // An approval recorded right after the hand-in while the card is still
+  // in Review was cut off before the card moved: it may be completed.
+  // Archived or restored after it, that approval was withdrawn instead.
+  let interrupted: string | null = null;
+  let archivedSince = false;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const ev = history[i]!;
+    if (ev.type === 'submitted') {
+      if (ev.round !== round || (interrupted !== null && interrupted !== ev.ts)) return null;
+      return { handIn: ev, interrupted: interrupted !== null };
+    }
+    if (ev.type === 'approved' && interrupted === null && !archivedSince) interrupted = ev.submittedAt;
+    else if (ev.type === 'approved' || ev.type === 'sent_back' || ev.type === 'moved' || ev.type === 'done') return null;
+    else if (ev.type === 'archived' || ev.type === 'unarchived') archivedSince = true;
+  }
+  return null;
+}
+
+/** Blank lines around a text go, nothing else (a linear scan: the text
+ *  has no length limit). */
+function trimBlankLines(text: string): string {
+  const lines = text.split('\n');
+  let a = 0;
+  let b = lines.length;
+  while (a < b && lines[a]!.trim() === '') a++;
+  while (b > a && lines[b - 1]!.trim() === '') b--;
+  const kept = lines.slice(a, b);
+  // "x\r\n\r\n": the \r before the removed line break belongs to it.
+  if (b < lines.length && kept.length) kept[kept.length - 1] = kept[kept.length - 1]!.replace(/\r$/, '');
+  return kept.join('\n');
+}
+
+/**
+ * The person approves the proposal of the hand-in they saw (design §4.5):
+ * the card goes back to Ready like a send-back, and the next round is
+ * told to carry the proposal out as it is. `submittedAt` names that
+ * hand-in; a newer one, or a card no longer in Review (a second click),
+ * is refused, so only what was seen is approved, and once.
+ */
+export async function approveCard(slug: string, id: string, submittedAt: string): Promise<Card> {
+  if (!cleanText(submittedAt)) throw new CardError('submittedAt is required: the time of the hand-in you approve', 400);
+  return withCardsLock(slug, async () => {
+    const card = await cardOrThrow(slug, id);
+    if (card.archived) throw new CardError(`card ${id} is archived — restore it first`, 409);
+    if (card.column !== 'review') throw new CardError(`card ${id} is in ${card.column}, not in review — nothing to approve`, 409);
+    const open = lastHandIn(await readCardHistory(slug, id), card.round);
+    const handIn = open?.handIn;
+    if (!open || !handIn || handIn.ts !== submittedAt) {
+      throw new CardError(`card ${id}: the hand-in you approved is no longer open for approval (a newer one came in, or it was approved, sent back or moved since) — look at the card again`, 409);
+    }
+    if (!handIn.proposal) throw new CardError(`card ${id}: its hand-in proposes no action to approve — mark it done or send it back`, 409);
+    requireAgentForReady(await projectOrThrow(slug), card);
+    const ts = now();
+    const next: Card = { ...card, column: 'ready', order: endOrder(await listCards(slug), 'ready', id), updated: ts };
+    // The approval first: a card must not become startable without it.
+    // Cut between the two writes, the card stays in Review, and approving
+    // again completes it without a second event.
+    if (!open.interrupted) await record(slug, next, { ts, by: 'human', round: card.round, type: 'approved', submittedAt, proposal: handIn.proposal });
+    await writeCard(slug, next);
+    resolveNotices(slug, id);
+    logger.info({ msg: 'cards.approved', project: slug, id, round: card.round, action: handIn.proposal.action, target: handIn.proposal.target });
     runtime.changed(slug, id);
     return next;
   });
@@ -504,11 +581,33 @@ export interface SubmitInput {
   summary: string;
   evidence?: string;
   doneWhenMet?: string;
+  /** An action for the person to approve (design §4.5). */
+  proposal?: { action?: string; target?: string; content?: string };
+}
+
+/** A version to approve is read by a person: a post, an email, a command. */
+const PROPOSAL_MAX_CHARS = 100_000;
+
+/** A proposal needs all three parts: what, where, and the exact version. */
+function cleanProposal(p: SubmitInput['proposal']): CardProposal | undefined {
+  if (!p) return undefined;
+  const action = cleanText(p.action);
+  const target = cleanText(p.target);
+  // The version is carried out as written: only empty lines around it go.
+  const content = typeof p.content === 'string' && p.content.trim() !== '' ? trimBlankLines(p.content) : undefined;
+  // A proposal given is a request for approval: an empty one is refused,
+  // not taken as an ordinary hand-in.
+  const missing = [!action && 'action', !target && 'target', !content && 'content'].filter(Boolean);
+  if (missing.length) throw new CardError(`proposal needs action, target and content — missing: ${missing.join(', ')}`, 400);
+  if (/[\r\n]/.test(action! + target!)) throw new CardError('proposal action and target are one line each; put longer text into content', 400);
+  if (content!.length > PROPOSAL_MAX_CHARS) throw new CardError(`proposal content is ${content!.length} characters, at most ${PROPOSAL_MAX_CHARS}: hand in a file path or a link to the full version instead`, 400);
+  return { action: action!, target: target!, content: content! };
 }
 
 export async function submitCard(slug: string, id: string, input: SubmitInput, by: CardActor): Promise<Card> {
   const summary = cleanText(input.summary);
   if (!summary) throw new CardError('summary is required', 400);
+  const proposal = cleanProposal(input.proposal);
   const result = await withCardsLock(slug, async () => {
     const card = await cardOrThrow(slug, id);
     requireCardAgent(card, by, 'submit');
@@ -525,13 +624,14 @@ export async function submitCard(slug: string, id: string, input: SubmitInput, b
       summary,
       ...(evidence ? { evidence } : {}),
       ...(doneWhenMet ? { doneWhenMet } : {}),
+      ...(proposal ? { proposal } : {}),
     });
-    logger.info({ msg: 'cards.submitted', project: slug, id, round: card.round, agent: card.run?.agent });
+    logger.info({ msg: 'cards.submitted', project: slug, id, round: card.round, agent: card.run?.agent, proposal: Boolean(proposal) });
     resolveNotices(slug, id, ['stuck', 'error', 'needs']);
     runtime.raiseNotice(noticeKey('review', slug, id), {
       level: 'info',
-      title: `${id} ready for review`,
-      text: `"${card.title}" (round ${card.round}, ${card.run?.agent ?? 'agent'}): ${summary}`,
+      title: proposal ? `${id} asks for approval` : `${id} ready for review`,
+      text: `"${card.title}" (round ${card.round}, ${card.run?.agent ?? 'agent'}): ${proposal ? `${proposal.action} → ${proposal.target}. ` : ''}${summary}`,
       url: cardUrl(slug, id),
     });
     runtime.changed(slug, id);
@@ -549,7 +649,7 @@ export async function submitCard(slug: string, id: string, input: SubmitInput, b
   // started from its own session (then the agent already knows).
   const from = result.run?.startedFrom;
   if (from && !(from.agent === result.run!.agent && from.session === result.run!.session)) {
-    const text = `[card ${id}] "${result.title}" is in Review (round ${result.round}), handed in by ${result.run!.agent}.\nSummary: ${summary}`;
+    const text = `[card ${id}] "${result.title}" is in Review (round ${result.round}), handed in by ${result.run!.agent}${proposal ? ', asking the person to approve an action' : ''}.\nSummary: ${summary}`;
     void runtime.dispatchWake({ agent: from.agent, session: from.session, text, ref: `card-${id}-r${result.round}` }).catch((err: unknown) => {
       logger.warn({ msg: 'cards.submit_wake_failed', project: slug, id, to: `${from.agent}/${from.session}`, err: (err as Error).message });
     });
@@ -600,8 +700,9 @@ export async function setArchived(slug: string, id: string, archived: boolean): 
       delete next.archivedAt;
       next.order = endOrder(await listCards(slug), card.column, id);
     }
-    await writeCard(slug, next);
+    // The event first, as in moveCard: archiving withdraws an approval.
     await record(slug, next, { ts, by: 'human', round: card.round, type: archived ? 'archived' : 'unarchived' });
+    await writeCard(slug, next);
     if (archived) resolveNotices(slug, id);
     runtime.changed(slug, id);
     return next;
@@ -626,7 +727,13 @@ function indent(text: string): string {
 }
 
 /** The order the card's turn carries. */
-export function cardBrief(project: ProjectFrontmatter, card: Card, spec: CardSpec, round: number, opts: { notes?: string; sameSession: boolean }): string {
+export function cardBrief(
+  project: ProjectFrontmatter,
+  card: Card,
+  spec: CardSpec,
+  round: number,
+  opts: { notes?: string; approved?: CardProposal; withdrawn?: CardProposal; sameSession: boolean },
+): string {
   const e = spec.execution;
   const lines: string[] = [];
   lines.push(`[card ${card.id} · round ${round}] Work on card ${card.id} of project "${project.name}" (${project.slug}).`);
@@ -647,6 +754,31 @@ export function cardBrief(project: ProjectFrontmatter, card: Card, spec: CardSpe
         ? 'Your earlier rounds are above in this session; reuse tmux sessions from them that are still alive. Fix what the notes name.'
         : 'This is a fresh session; the card history above is all you have of the earlier rounds. Fix what the notes name.',
     );
+  } else if (opts.approved) {
+    const p = opts.approved;
+    // Markers that do not occur in the version, so its end is unambiguous.
+    let tag = `APPROVED VERSION ${randomBytes(4).toString('hex')}`;
+    while (p.content.includes(tag)) tag = `APPROVED VERSION ${randomBytes(4).toString('hex')}`;
+    lines.push(
+      '',
+      `Round ${round}: the person APPROVED the action you proposed in round ${round - 1}. Carry it out exactly as approved; do not revise it.`,
+      `Action: ${p.action}`,
+      `Target: ${p.target}`,
+      'The approved version, exactly as written between the two marker lines (the markers are not part of it):',
+      `<<<${tag}`,
+      p.content,
+      `${tag}>>>`,
+      'This version replaces any draft in the description and in earlier rounds.',
+      'Before you carry it out, check whether it was carried out already (in this session, or at the target); never carry it out twice.',
+      'When it is done, hand in with card_submit: the result and the evidence (a link, a message id, a log).',
+    );
+  } else if (opts.withdrawn) {
+    const p = opts.withdrawn;
+    lines.push(
+      '',
+      `Round ${round}: the person's approval of your round ${round - 1} proposal (${p.action} → ${p.target}) no longer stands: the card was moved after it.`,
+      'Do not carry that action out. If it is still needed, prepare it again and hand in with a proposal, for a new approval.',
+    );
   }
   lines.push(
     '',
@@ -654,7 +786,9 @@ export function cardBrief(project: ProjectFrontmatter, card: Card, spec: CardSpe
     `1. First call card_plan (card ${card.id}) with how you will go about it: the sessions, tools and models you will use. It shows the person whether you read the working instructions right.`,
     '2. Use card_note for anything worth reporting on the way.',
     `3. Finish with card_submit: a summary, the evidence (commits, changed files, test results, screenshots) and what of "Done when" is met. It moves the card to Review; only the person marks it Done.`,
-    'If you cannot finish, say why with card_note and stop; the card stays In progress.',
+    opts.approved
+      ? 'If you cannot carry it out as approved, change nothing: say why with card_note and hand in with card_submit without carrying it out.'
+      : 'If you cannot finish, say why with card_note and stop; the card stays In progress.',
   );
   return lines.join('\n');
 }
@@ -674,23 +808,59 @@ export function unseenNotes(history: CardEvent[], agent: string): Array<{ by: st
   const out: Array<{ by: string; text: string }> = [];
   for (const ev of history.slice(from)) {
     if (ev.type === 'started') running = true;
-    else if (ev.type === 'submitted' || ev.type === 'sent_back' || ev.type === 'done') running = false;
+    else if (ev.type === 'submitted' || ev.type === 'sent_back' || ev.type === 'approved' || ev.type === 'done') running = false;
     else if (ev.type === 'moved') running = ev.to === 'in_progress';
     else if (ev.type === 'note' && ev.by !== agent && (!running || ev.by !== 'human')) out.push({ by: ev.by, text: ev.text });
   }
   return out;
 }
 
+/**
+ * How the review before `round` ended, for its order: the notes it was
+ * sent back with, or the proposal approved. An approval stands only while
+ * the card went straight on from it: moved (to Done, Ideas, …) or archived
+ * since, it is withdrawn, and the round is told not to carry it out.
+ * Exported for tests.
+ */
+export function reviewVerdict(history: CardEvent[], round: number): { notes?: string; approved?: CardProposal; withdrawn?: CardProposal } {
+  let at = -1;
+  history.forEach((ev, i) => {
+    if (ev.type === 'sent_back' || ev.type === 'approved') at = i;
+  });
+  const verdict = history[at];
+  if (!verdict || verdict.round !== round - 1) return {};
+  if (verdict.type === 'sent_back') return { notes: verdict.notes };
+  if (verdict.type !== 'approved') return {};
+  return withdrawnAfter(history, at) ? { withdrawn: verdict.proposal } : { approved: verdict.proposal };
+}
+
+/** Was the approval at `at` withdrawn before the next start: the card
+ *  moved, archived or restored since? */
+function withdrawnAfter(history: CardEvent[], at: number): boolean {
+  for (const ev of history.slice(at + 1)) {
+    if (ev.type === 'started') return false;
+    if (ev.type === 'moved' || ev.type === 'done' || ev.type === 'archived' || ev.type === 'unarchived' || ev.type === 'sent_back') return true;
+  }
+  return false;
+}
+
 /** A compact history of the rounds after `afterRound`, for an agent that
  *  did not see them in its session. */
 function historyDigest(history: CardEvent[], afterRound = 0): string {
   const out: string[] = [];
-  for (const ev of history) {
+  for (const [i, ev] of history.entries()) {
     if (ev.round <= afterRound) continue;
     if (ev.type === 'plan') out.push(`round ${ev.round} plan: ${ev.items.map((i) => i.text).join('; ')}`);
     else if (ev.type === 'note') out.push(`round ${ev.round} note (${ev.by}): ${ev.text}`);
-    else if (ev.type === 'submitted') out.push(`round ${ev.round} handed in: ${ev.summary}${ev.evidence ? ` — evidence: ${ev.evidence}` : ''}`);
+    else if (ev.type === 'submitted') {
+      const p = ev.proposal ? ` — proposed for approval: ${ev.proposal.action} → ${ev.proposal.target}, this version:\n${indent(ev.proposal.content)}` : '';
+      out.push(`round ${ev.round} handed in: ${ev.summary}${ev.evidence ? ` — evidence: ${ev.evidence}` : ''}${p}`);
+    }
     else if (ev.type === 'sent_back') out.push(`round ${ev.round} sent back: ${ev.notes}`);
+    else if (ev.type === 'approved') {
+      const what = `${ev.proposal.action} → ${ev.proposal.target}`;
+      out.push(withdrawnAfter(history, i) ? `round ${ev.round} approved by the person, then withdrawn (the card was moved): ${what} — not to be carried out` : `round ${ev.round} approved by the person: ${what}`);
+    }
   }
   return out.join('\n');
 }
@@ -889,21 +1059,23 @@ export async function dispatchRound(slug: string, claimed: Claimed): Promise<voi
       else delete next.modelOverride;
       return next as typeof m;
     });
-    const lastSentBack = [...history].reverse().find((ev) => ev.type === 'sent_back');
-    const notes = lastSentBack && lastSentBack.type === 'sent_back' && lastSentBack.round === round - 1 ? lastSentBack.notes : undefined;
-    let text = cardBrief(project, card, spec, round, { ...(notes ? { notes } : {}), sameSession: !freshSession });
+    // How the last round's review ended: sent back with notes, or approved.
+    const v = reviewVerdict(history, round);
+    let text = cardBrief(project, card, spec, round, { ...v, sameSession: !freshSession });
+    let withDigest = false;
     if (freshSession && round > 1) {
       const digest = historyDigest(history);
-      if (digest) text += `\n\nCard history so far:\n${indent(digest)}`;
+      if (digest) (text += `\n\nCard history so far:\n${indent(digest)}`), (withDigest = true);
     } else if (!freshSession) {
       // Back after another agent worked rounds in between: what they did.
       const lastHere = Math.max(0, ...history.flatMap((ev) => (ev.type === 'started' && ev.agent === agent && ev.session === session ? [ev.round] : [])));
       const digest = lastHere < round - 1 ? historyDigest(history, lastHere) : '';
-      if (digest) text += `\n\nWhat happened on the card since your round ${lastHere} (other agents' rounds):\n${indent(digest)}`;
+      if (digest) (text += `\n\nWhat happened on the card since your round ${lastHere} (other agents' rounds):\n${indent(digest)}`), (withDigest = true);
     }
     // Notes left on the card while it waited: the history digests above
     // carry them already; otherwise they go into the order here.
-    if (!text.includes('\n\nCard history so far:') && !text.includes('\n\nWhat happened on the card since')) {
+    // (Tracked, not looked for in the text: an approved version may say anything.)
+    if (!withDigest) {
       const pending = unseenNotes(history, agent);
       if (pending.length) {
         const head = round === 1 ? 'Notes on the card' : `Notes on the card since round ${round - 1} ended`;

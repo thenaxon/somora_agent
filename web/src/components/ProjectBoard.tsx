@@ -6,12 +6,13 @@
 // The person moves cards anywhere but into In progress: a card gets
 // there by being started — by itself from Ready when its agent is free
 // in its folder, with Start, or by "do HC-12" in a chat. In Review the
-// panel offers Mark done and Send back with notes. Each card shows the
+// panel offers Mark done and Send back with notes, and Approve & execute
+// when the hand-in proposes an action. Each card shows the
 // state the server reports (queued, running, needs you, stuck …). The
 // board refetches when the server announces a card change.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Archive, ArchiveRestore, CornerUpLeft, Hammer, MessageSquare, NotebookPen, Play, Plus, Save, SquareCheckBig, SquareTerminal, Undo2, User, X } from 'lucide-react';
+import { AlertTriangle, Archive, ArchiveRestore, CornerUpLeft, Hammer, MessageSquare, NotebookPen, Play, Plus, Save, ShieldCheck, SquareCheckBig, SquareTerminal, Undo2, User, X } from 'lucide-react';
 import {
   api,
   type AgentInfo,
@@ -19,6 +20,7 @@ import {
   type CardEventInfo,
   type CardExecutionInfo,
   type CardInfo,
+  type CardProposalInfo,
   type CardStateInfo,
   type CardHandoffInfo,
   type CardTmuxInfo,
@@ -157,6 +159,38 @@ export function needsMe(card: CardInfo): boolean {
   if (card.column === 'review') return true;
   const k = card.state?.kind;
   return k === 'needs_you' || k === 'stuck' || k === 'error';
+}
+
+/** The proposal waiting for approval: a card in Review whose last hand-in
+ *  (of its round) proposes an action and is still open — not approved,
+ *  sent back or moved out of Review since (the server's rule). The
+ *  hand-in's time names it to the server. */
+export function pendingProposal(card: CardInfo, history: CardEventInfo[]): { submittedAt: string; proposal: CardProposalInfo } | null {
+  if (card.column !== 'review' || card.archived) return null;
+  // An approval cut off before the card moved (still in Review) may be completed.
+  let interrupted: string | null = null;
+  let archivedSince = false;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const ev = history[i]!;
+    if (ev.type === 'archived' || ev.type === 'unarchived') { archivedSince = true; continue; }
+    if (ev.type === 'approved' && interrupted === null && !archivedSince) { interrupted = ev.submittedAt; continue; }
+    if (ev.type === 'approved' || ev.type === 'sent_back' || ev.type === 'moved' || ev.type === 'done') return null;
+    if (ev.type !== 'submitted') continue;
+    if (interrupted !== null && interrupted !== ev.ts) return null;
+    return ev.round === card.round && ev.proposal ? { submittedAt: ev.ts, proposal: ev.proposal } : null;
+  }
+  return null;
+}
+
+function ProposalBox({ proposal, testid }: { proposal: CardProposalInfo; testid?: string }) {
+  return (
+    <div data-testid={testid} style={{ border: '1px solid var(--bg-3)', borderRadius: 6, padding: '6px 8px', background: 'var(--bg-1)', fontSize: 12, marginTop: 4 }}>
+      <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}><span style={{ color: 'var(--text-2)' }}>Action: </span>{proposal.action}</div>
+      <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}><span style={{ color: 'var(--text-2)' }}>Target: </span>{proposal.target}</div>
+      <div style={{ color: 'var(--text-2)', marginTop: 4 }}>Exact version:</div>
+      <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 220, overflowY: 'auto', color: 'var(--text-0)' }}>{proposal.content}</div>
+    </div>
+  );
 }
 
 /** One line for what ran in a round. */
@@ -522,6 +556,9 @@ function CardPanel({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [sendBackOpen, setSendBackOpen] = useState(false);
+  /** The hand-in whose approval is being confirmed (its time); the
+   *  confirmation shows only while that hand-in is still the one shown. */
+  const [approveFor, setApproveFor] = useState<string | null>(null);
   const [notes, setNotes] = useState('');
   const [note, setNote] = useState('');
 
@@ -552,6 +589,7 @@ function CardPanel({
     return () => clearInterval(t);
   }, [inProgress, fetchCard]);
   const openTmux = preferredTmux(tmux);
+  const pending = card ? pendingProposal(card, history) : null;
 
   const fallbackMode = project.cardDefaults?.mode;
   const patch = card && draft ? cardPatch(card, draft, fallbackMode) : {};
@@ -609,7 +647,20 @@ function CardPanel({
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               {card.column === 'review' && (
                 <>
-                  <button type="button" data-testid="card-done" style={btn(true, busy)} disabled={busy} onClick={() => void run(() => api.moveCard(project.slug, id, 'done'))}>
+                  {pending && (
+                    <button type="button" data-testid="card-approve" style={btn(true, busy)} disabled={busy}
+                      title="Approve the proposed action as shown below: the card goes back to Ready and its agent carries out exactly this version"
+                      onClick={() => {
+                        setApproveFor((v) => (v === pending.submittedAt ? null : pending.submittedAt));
+                        // The question sits under the proposal, in the scrolling part.
+                        requestAnimationFrame(() => document.querySelector('[data-testid="card-approve-box"]')?.scrollIntoView({ block: 'nearest' }));
+                      }}>
+                      <ShieldCheck size={13} /> Approve &amp; execute
+                    </button>
+                  )}
+                  <button type="button" data-testid="card-done" style={btn(!pending, busy)} disabled={busy}
+                    title={pending ? 'Close the card without carrying out the proposed action' : undefined}
+                    onClick={() => void run(() => api.moveCard(project.slug, id, 'done'))}>
                     <SquareCheckBig size={13} /> Mark done
                   </button>
                   <button type="button" data-testid="card-send-back" style={btn(false, busy)} disabled={busy} onClick={() => setSendBackOpen((v) => !v)}>
@@ -675,6 +726,22 @@ function CardPanel({
           </div>
 
           <div style={{ padding: 12, overflowY: 'auto', flex: 1, minHeight: 0 }}>
+            {pending && (
+              <div data-testid="card-proposal" style={{ marginBottom: 14 }}>
+                <div style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 600 }}>Asks for your approval</div>
+                <ProposalBox proposal={pending.proposal} />
+                {approveFor === pending.submittedAt && (
+                  <div data-testid="card-approve-box" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                    <span style={{ fontSize: 12, color: 'var(--text-1)' }}>Carry out exactly this version?</span>
+                    <button type="button" data-testid="card-approve-confirm" style={btn(true, busy)} disabled={busy}
+                      onClick={() => void run(() => api.approveCard(project.slug, id, approveFor), () => setApproveFor(null))}>
+                      Yes, approve &amp; execute
+                    </button>
+                    <button type="button" style={btn(false, busy)} disabled={busy} onClick={() => setApproveFor(null)}>Cancel</button>
+                  </div>
+                )}
+              </div>
+            )}
             {(tmux.length > 0 || handoffs.length > 0) && (
               <div style={{ marginBottom: 14 }} data-testid="card-run">
                 {tmux.length > 0 && (
@@ -831,11 +898,14 @@ function HistoryRow({ ev }: { ev: CardEventInfo }) {
           {ev.summary}
           {ev.evidence && <><br /><span style={{ color: 'var(--text-2)' }}>Evidence: </span>{ev.evidence}</>}
           {ev.doneWhenMet && <><br /><span style={{ color: 'var(--text-2)' }}>Done when: </span>{ev.doneWhenMet}</>}
+          {ev.proposal && <><div style={{ color: 'var(--text-2)', marginTop: 4 }}>Proposed for approval:</div><ProposalBox proposal={ev.proposal} /></>}
         </>,
         'var(--ok)',
       );
     case 'sent_back':
       return line(<b>Sent back</b>, ev.notes, 'var(--warn)');
+    case 'approved':
+      return line(<b>Approved &amp; sent to execute</b>, `${ev.proposal.action} → ${ev.proposal.target}`, 'var(--ok)');
     case 'done':
       return line(<b>Done</b>, undefined, 'var(--ok)');
     case 'archived':

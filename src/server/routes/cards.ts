@@ -3,7 +3,7 @@
 // run in the engine's MCP child too, and only this process can start a
 // turn and tell the clients, so every card write comes through here.
 //
-// Human-only actions (move, send back, archive, edit) have routes the
+// Human-only actions (move, send back, approve, archive, edit) have routes the
 // card tools never call; the rules on what an agent may do live in the
 // service and key on `by` (an agent) versus no `by` (a person).
 
@@ -12,6 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   addNote,
+  approveCard,
   boardOf,
   CardError,
   changedSinceStart,
@@ -88,11 +89,16 @@ const EditBody = z
   })
   .strict();
 const MoveBody = z.object({ column: z.enum(CARD_COLUMNS), index: z.number().int().min(0).optional() });
-const SendBackBody = z.object({ notes: z.string() });
+/** The person's decisions on a review: a request that names an agent
+ *  (`by`) is refused, not taken as the person's with the name dropped. */
+const PersonOnly = { by: z.undefined({ error: 'only the person decides a review, not an agent' }).optional() };
+const SendBackBody = z.object({ notes: z.string(), ...PersonOnly });
 const NoteBody = z.object({ text: z.string(), by: ByAgent.optional() });
 const StartBody = z.object({ by: ByAgent.optional() });
 const PlanBody = z.object({ by: ByAgent, items: z.array(z.object({ text: z.string(), done: z.boolean().optional() })).min(1) });
-const SubmitBody = z.object({ by: ByAgent, summary: z.string(), evidence: z.string().optional(), doneWhenMet: z.string().optional() });
+const ProposalInput = z.object({ action: z.string(), target: z.string(), content: z.string() });
+const SubmitBody = z.object({ by: ByAgent, summary: z.string(), evidence: z.string().optional(), doneWhenMet: z.string().optional(), proposal: ProposalInput.optional() });
+const ApproveBody = z.object({ submittedAt: z.string(), ...PersonOnly });
 
 /** What a card looks like to a client: the card plus what the server knows about it right now. */
 export interface CardView extends Card {
@@ -419,6 +425,15 @@ export function registerCardRoutes(app: Hono, deps: { inbox?: Inbox; tick?: bool
       const b = await body(c, SendBackBody);
       if (!b.ok) return b.res;
       const card = await sendBack(slug, id, b.data.notes);
+      return c.json({ card: await view(await projectOf(slug), card) });
+    }),
+  );
+
+  app.post('/projects/:slug/cards/:id/approve', (c) =>
+    act(c, async (slug, id) => {
+      const b = await body(c, ApproveBody);
+      if (!b.ok) return b.res;
+      const card = await approveCard(slug, id, b.data.submittedAt);
       return c.json({ card: await view(await projectOf(slug), card) });
     }),
   );

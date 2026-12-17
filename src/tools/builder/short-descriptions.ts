@@ -77,7 +77,7 @@ export const BUILDER_SHORT_DESCRIPTIONS: Readonly<Record<string, string>> = {
   card_get: 'Read a board card by id (e.g. HC-12): its execution, working instructions, done-when, description and history.',
   card_plan: 'Set your plan for the card you work on (replaces the previous one). Call it first.',
   card_note: "Add a note to a card's history: progress, a problem, what blocks you.",
-  card_submit: 'Hand in your card for review: summary, evidence (commits, files, tests), what of done-when is met.',
+  card_submit: 'Hand in your card for review: summary, evidence (commits, files, tests), what of done-when is met; optionally an action for the person to approve first.',
   memory_search: 'Search your memory notes, the shared wiki and the vault for a query; returns matching notes.',
   memory_get: 'Read one memory or wiki note by slug.',
   time_now: 'Current date and time (optionally for a timezone).',

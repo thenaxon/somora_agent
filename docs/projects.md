@@ -236,13 +236,49 @@ from then on. Two projects cannot share a prefix.
    what of "done when" is met.
 3. **Review.** The card moves to *Review*. The inbox gets "HC-12 ready
    for review", and the chat that started it is told. Open the card:
-   **Mark done**, or **Send back with notes**.
+   **Mark done**, or **Send back with notes**. When the hand-in asks
+   you to approve an action, there is also **Approve & execute** (see
+   below).
 4. **Next round.** A card sent back goes to *Ready* with your notes and
    starts again by itself. Round 2 continues in the same card session,
    with your notes at the top of the order. If the card's agent changed in
    between, the new agent gets a session of its own and the card's
    history; an agent that comes back gets what the others did since.
    If a turn fails, the card shows why.
+
+### Approving an action
+
+Some cards prepare something with an effect outside: a post, an email,
+a deploy. The agent does not carry it out on its own. It hands in with
+a proposal: the action, its target, and the exact version, for example
+"Publish the post", "@your_account" and the full text. The inbox says
+"HC-12 asks for approval", and the card shows the proposal above its
+buttons.
+
+- **Approve & execute** approves exactly what the card shows. The card
+  goes back to *Ready* and starts again. The agent is told to carry out
+  that version as written, not to revise it: it replaces drafts in the
+  description and in earlier rounds. It checks first that it was not
+  carried out already, then hands in the result with evidence, such as
+  the link to the post.
+- When the agent hands in again meanwhile, an approval from a view that
+  was not refreshed is refused: you approve what it shows now. A second
+  click is refused too. Each hand-in can be approved once: after the
+  card left *Review*, even if it came back, it waits for a new one.
+- If it cannot be done as approved, the agent changes nothing: it says
+  why in a note and hands in without carrying it out.
+- Moving the card out of *Ready* after the approval (to *Ideas* or
+  *Done*) or archiving it withdraws the approval. When it starts again
+  later, the agent is told not to carry the action out; it hands in a
+  new proposal if the action is still needed.
+- **Send back with notes** works as before when the version needs
+  changes. **Mark done** closes the card without carrying it out.
+
+The history records the approval with its round and the hand-in it
+refers to. Cards whose hand-in has no proposal show only **Mark done**
+and **Send back with notes**. somora gives the agent the approved
+version word for word, but the agent carries it out with its own tools:
+check the evidence in the next review.
 
 ### One card per agent and folder
 
@@ -301,7 +337,9 @@ left alone.
 When somora starts, every card *In progress* is checked:
 
 - A round whose turn the restart cut goes on: the card session gets
-  "somora restarted, carry on", and the history says `resumed`.
+  "somora restarted, carry on", and the history says `resumed`. The
+  agent is told not to repeat a step that may already have had an
+  effect outside, such as an email sent, but to check first.
 - A round whose order never reached its session is sent again, with
   the card as it is now: a change made in between goes with it.
 - A card whose session is gone (deleted or archived) shows an error
@@ -492,8 +530,8 @@ session to your work. To delete one, remove the file yourself:
 | `/projekt`, `/project` in the slash popup | Suggests `unlink` first, then the projects. |
 | Project column in the Sessions window | The pinned project per session, in its color. |
 | **Projects** window (desktop tile and start menu) | Every project, filtered by entity and text, archived ones on request. **Overview**: edit name, entity, description, working folder, color, tags, pointers (add, label, reorder, remove), card prefix and card defaults; **New project**; **Archive** and **Restore**; the sessions the project is pinned to, each with **open**. **Board**: the five columns; drag cards between them, **+** in *Ideas* and *Ready* for a new card, the state on each card, a filter **Needs me** and per agent. |
-| Card view (click a card) | Title, state with its reason, execution, working instructions in a frame of their own, done-when, description; **Start** in *Ideas* and *Ready*, **Mark done** and **Send back with notes** in *Review*, **Move to Ready** in *Ideas*, **Back to Ready** in *In progress* (it starts again once its agent is free; a running turn is not stopped), **Open session** once started, **Open tmux** while a tmux session of the card is there, **Archive**; the card's tmux sessions and the work it handed out; notes and the history by round, with **Used** on each hand-in. The board follows changes live. |
-| Inbox notices | "HC-12 ready for review", "HC-12 is stuck", "HC-12 needs you", "HC-12 cannot start", "HC-12: a turn failed", "HC-12 was not resumed", "HC-12 lost its session". **Open card** shows the card on its board. Each goes away when the card moves on. |
+| Card view (click a card) | Title, state with its reason, execution, working instructions in a frame of their own, done-when, description; **Start** in *Ideas* and *Ready*, **Mark done** and **Send back with notes** in *Review* (and **Approve & execute** with the proposed action shown, when the hand-in has one), **Move to Ready** in *Ideas*, **Back to Ready** in *In progress* (it starts again once its agent is free; a running turn is not stopped), **Open session** once started, **Open tmux** while a tmux session of the card is there, **Archive**; the card's tmux sessions and the work it handed out; notes and the history by round, with **Used** on each hand-in. The board follows changes live. |
+| Inbox notices | "HC-12 ready for review", "HC-12 asks for approval", "HC-12 is stuck", "HC-12 needs you", "HC-12 cannot start", "HC-12: a turn failed", "HC-12 was not resumed", "HC-12 lost its session". **Open card** shows the card on its board. Each goes away when the card moves on. |
 
 The chip updates right away on every client when a pin is set or cleared
 by a command, the switcher or a route. A pin the agent sets with
@@ -580,7 +618,7 @@ The project tools belong to the `projects` toolset, the card tools to
 | `card_start` | `card` | Starts the card in its own session. For when you ask for it. Queues it at the top of *Ready* while its agent works on another card in the same folder. |
 | `card_plan` | `card`, `items` | The card agent's plan; replaces the previous one. |
 | `card_note` | `card`, `text` | A note in the card's history. |
-| `card_submit` | `card`, `summary`, optional `evidence`, `doneWhenMet` | Hands the card in: it moves to *Review*. |
+| `card_submit` | `card`, `summary`, optional `evidence`, `doneWhenMet`, `proposal` (`action`, `target`, `content`) | Hands the card in: it moves to *Review*. With `proposal`, it asks you to approve that action first ([Approving an action](#approving-an-action)). |
 
 A builder gets `card_get`, `card_plan`, `card_note` and `card_submit`
 in its short list, so it can be a card's own agent.
@@ -604,6 +642,7 @@ in its short list, so it can be a card's own agent.
 | `GET`, `PATCH` | `/projects/:slug/cards/:id` | One card with its history; changes its fields. |
 | `POST` | `/projects/:slug/cards/:id/move` | Moves it to a column and position. |
 | `POST` | `/projects/:slug/cards/:id/send-back` | Back from *Review* to *Ready* with notes. |
+| `POST` | `/projects/:slug/cards/:id/approve` | **Approve & execute**: back to *Ready*, the next round carries out the approved proposal. |
 | `POST` | `/projects/:slug/cards/:id/note` | A note. |
 | `POST` | `/projects/:slug/cards/:id/archive`, `…/unarchive` | Archives or restores it. |
 | `POST` | `/projects/:slug/cards/:id/start` | Starts it now, or queues it (**Start**, `card_start`). |

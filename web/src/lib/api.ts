@@ -230,6 +230,13 @@ export interface CardUsedInfo {
   delegated: Array<{ tool: string; to: string }>;
 }
 
+/** An action a hand-in asks the person to approve: what, where, the exact version. */
+export interface CardProposalInfo {
+  action: string;
+  target: string;
+  content: string;
+}
+
 /** One line of a card's history. */
 export type CardEventInfo = { ts: string; by: string; round: number } & (
   | { type: 'created'; column: CardColumn }
@@ -247,8 +254,9 @@ export type CardEventInfo = { ts: string; by: string; round: number } & (
   | { type: 'used'; used: CardUsedInfo }
   | { type: 'plan'; items: Array<{ text: string; done?: boolean }> }
   | { type: 'note'; text: string }
-  | { type: 'submitted'; summary: string; evidence?: string; doneWhenMet?: string }
+  | { type: 'submitted'; summary: string; evidence?: string; doneWhenMet?: string; proposal?: CardProposalInfo }
   | { type: 'sent_back'; notes: string }
+  | { type: 'approved'; submittedAt: string; proposal: CardProposalInfo }
   | { type: 'done' }
   | { type: 'archived' }
   | { type: 'unarchived' }
@@ -1619,6 +1627,9 @@ export const api = {
   startCard: (slug: string, id: string) =>
     cardJson<{ card: CardInfo; agent: string; queued?: boolean; behind?: string; session?: string }>('POST', cardsPath(slug, id, 'start'), {}),
   sendBackCard: (slug: string, id: string, notes: string) => cardJson<{ card: CardInfo }>('POST', cardsPath(slug, id, 'send-back'), { notes }).then((r) => r.card),
+  /** Approve the proposal of the hand-in made at `submittedAt` (409 when a newer one came in). */
+  approveCard: (slug: string, id: string, submittedAt: string) =>
+    cardJson<{ card: CardInfo }>('POST', cardsPath(slug, id, 'approve'), { submittedAt }).then((r) => r.card),
   noteCard: (slug: string, id: string, text: string) => cardJson<{ card: CardInfo }>('POST', cardsPath(slug, id, 'note'), { text }).then((r) => r.card),
   archiveCard: (slug: string, id: string, archived: boolean) =>
     cardJson<{ card: CardInfo }>('POST', cardsPath(slug, id, archived ? 'archive' : 'unarchive')).then((r) => r.card),

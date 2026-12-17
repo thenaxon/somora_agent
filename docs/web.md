@@ -883,7 +883,7 @@ controls on this page:
 | `GET /agents/:agent/sessions/:session/export?format=…` | Session export |
 | `GET /sessions` | Sessions window; pinned sessions in the Projects window |
 | `GET /projects`, `GET /projects/entities`, `GET /projects/card-options`, `POST /projects`, `PATCH /projects/:slug` | Projects window |
-| `GET`/`POST /projects/:slug/cards`, `GET`/`PATCH …/cards/:id`, `POST …/move`, `…/send-back`, `…/note`, `…/archive`, `…/unarchive`, `…/start` | The board |
+| `GET`/`POST /projects/:slug/cards`, `GET`/`PATCH …/cards/:id`, `POST …/move`, `…/send-back`, `…/approve`, `…/note`, `…/archive`, `…/unarchive`, `…/start` | The board |
 | `GET /activity/stream` | Status and unread dots |
 | `POST /sessions/:agent/:session/seen` | Marks a session as seen |
 | `GET /dream-states` | Pulse glow and badges |

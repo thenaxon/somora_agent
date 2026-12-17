@@ -98,7 +98,9 @@ export function readyError(history: CardEvent[]): string | null {
   let err: string | null = null;
   for (const ev of history) {
     if (ev.type === 'start_failed') err = ev.error;
-    else if (ev.type === 'moved' || ev.type === 'edited' || ev.type === 'created' || ev.type === 'unarchived' || ev.type === 'sent_back' || ev.type === 'started' || ev.type === 'queued') err = null;
+    // A move clears it only into Ready: a move out that was cut off before
+    // the card moved (the event is written first) leaves it held.
+    else if ((ev.type === 'moved' && ev.to === 'ready') || ev.type === 'edited' || ev.type === 'created' || ev.type === 'unarchived' || ev.type === 'sent_back' || ev.type === 'approved' || ev.type === 'started' || ev.type === 'queued') err = null;
   }
   return err;
 }
@@ -461,7 +463,8 @@ export async function cardTick(nowMs = Date.now()): Promise<void> {
 
 export const RESUME_TEXT = (id: string, round: number): string =>
   `[card ${id} · round ${round}] somora restarted while you were working on card ${id}. ` +
-  'Look at where you stopped (your last steps are above) and carry on; the card is still In progress. Finish with card_submit.';
+  'Look at where you stopped (your last steps are above) and carry on; the card is still In progress. ' +
+  'Do not repeat a step that may have taken effect outside (a message sent, a post published, a deploy): check first whether it did. Finish with card_submit.';
 
 /**
  * Every card In progress after a restart: a cut turn goes on with a

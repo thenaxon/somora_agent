@@ -288,13 +288,16 @@ const SubmitInput = z.object({
   summary: z.string().min(1),
   evidence: z.string().optional(),
   doneWhenMet: z.string().optional(),
+  proposal: z.object({ action: z.string().trim().min(1), target: z.string().trim().min(1), content: z.string().refine((v) => v.trim() !== '', 'content is empty') }).optional(),
 });
 
 export const cardSubmit: ToolDefinition<z.infer<typeof SubmitInput>> = {
   name: 'card_submit',
   description:
     'Hand in the card you worked on: it moves to Review for the person. Give a summary, the evidence (commits, changed files, test results, screenshot paths) and what of "Done when" is met. ' +
-    'Only the card\'s own agent can, and only while it is In progress. You cannot mark a card done; the person does after the review.',
+    'Only the card\'s own agent can, and only while it is In progress. You cannot mark a card done; the person does after the review. ' +
+    'If the card prepares an action with an effect outside (a post, an email, a deploy) that the person should approve before it happens, do not carry it out: hand in with a proposal (the action, its target, the exact version). ' +
+    'The person can then approve it, and the next round tells you to carry out exactly that version.',
   inputSchema: SubmitInput,
   jsonSchema: {
     type: 'object',
@@ -303,6 +306,17 @@ export const cardSubmit: ToolDefinition<z.infer<typeof SubmitInput>> = {
       summary: { type: 'string', description: 'What was done.' },
       evidence: { type: 'string', description: 'Commits, changed files, test results, screenshot paths.' },
       doneWhenMet: { type: 'string', description: 'Which parts of "Done when" are met, and which not.' },
+      proposal: {
+        type: 'object',
+        description: 'Only when you ask the person to approve an action before it happens.',
+        properties: {
+          action: { type: 'string', description: 'What would be done, e.g. "Publish the post", "Send the email", "Deploy the build".' },
+          target: { type: 'string', description: 'Where or to whom: the account, the recipients, the environment.' },
+          content: { type: 'string', description: 'The exact version that would be carried out: the full text, the build or commit, the command (at most 100,000 characters).' },
+        },
+        required: ['action', 'target', 'content'],
+        additionalProperties: false,
+      },
     },
     required: ['card', 'summary'],
     additionalProperties: false,

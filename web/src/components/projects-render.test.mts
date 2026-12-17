@@ -9,7 +9,7 @@ import React from 'react';
 import { renderToString } from 'react-dom/server';
 import { draftFrom, normDefaults, pointerKind, projectDiffOps, ProjectsWindow, slugFromName, newRowKey } from './ProjectsWindow';
 import type { CardEventInfo, CardInfo, ProjectInfo } from '../lib/api';
-import { cardDraftFrom, cardPatch, columnCards, dropIndex, effectiveExecution, handoffStateText, historyByRound, needsMe, normExecution, preferredTmux, ProjectBoard, stateBadge, tmuxStateText, usedLine } from './ProjectBoard';
+import { cardDraftFrom, cardPatch, columnCards, dropIndex, effectiveExecution, handoffStateText, historyByRound, needsMe, normExecution, pendingProposal, preferredTmux, ProjectBoard, stateBadge, tmuxStateText, usedLine } from './ProjectBoard';
 import { parseCardUrl } from '../lib/open-card';
 
 let ok = 0;
@@ -132,6 +132,29 @@ t('columnCards sorts by order; historyByRound newest round first', () => {
     { ts: '4', by: 'ada', round: 2, type: 'note', text: 'm' },
   ];
   assert(j(historyByRound(h).map((g) => [g.round, g.events.length])) === j([[2, 1], [1, 2], [0, 1]]), j(historyByRound(h)));
+});
+
+t('pendingProposal: only the last hand-in of the round in Review, with a proposal', () => {
+  const p = { action: 'Publish the post', target: '@acct', content: 'V2' };
+  const h: CardEventInfo[] = [
+    { ts: '1', by: 'ada', round: 1, type: 'submitted', summary: 's', proposal: p },
+  ];
+  const review = { ...card, column: 'review' as const, round: 1 };
+  assert(j(pendingProposal(review, h)) === j({ submittedAt: '1', proposal: p }), 'pending');
+  assert(pendingProposal({ ...review, column: 'ready' }, h) === null, 'not in review');
+  assert(pendingProposal({ ...review, archived: true }, h) === null, 'archived');
+  assert(pendingProposal({ ...review, round: 2 }, h) === null, 'an earlier round');
+  const later: CardEventInfo[] = [...h, { ts: '2', by: 'ada', round: 1, type: 'submitted', summary: 'no proposal' }];
+  assert(pendingProposal(review, later) === null, 'the newest hand-in counts');
+  const left: CardEventInfo[] = [...h, { ts: '2', by: 'human', round: 1, type: 'moved', from: 'review', to: 'ready' }, { ts: '3', by: 'human', round: 1, type: 'moved', from: 'ready', to: 'review' }];
+  assert(pendingProposal(review, left) === null, 'left Review and came back');
+  const noted: CardEventInfo[] = [...h, { ts: '2', by: 'human', round: 1, type: 'note', text: 'hm' }];
+  assert(pendingProposal(review, noted) !== null, 'a note keeps it open');
+  const cut: CardEventInfo[] = [...h, { ts: '2', by: 'human', round: 1, type: 'approved', submittedAt: '1', proposal: p }];
+  assert(pendingProposal(review, cut) !== null, 'an approval cut off before the card moved can be completed');
+  assert(pendingProposal(review, [...cut, { ts: '3', by: 'human', round: 1, type: 'moved', from: 'ready', to: 'review' }]) === null, 'not once it left Review');
+  assert(pendingProposal(review, [...cut, { ts: '3', by: 'human', round: 1, type: 'archived' }, { ts: '4', by: 'human', round: 1, type: 'unarchived' }]) === null, 'not after archive and restore');
+  assert(pendingProposal(review, [...h, { ts: '3', by: 'human', round: 1, type: 'archived' }, { ts: '4', by: 'human', round: 1, type: 'unarchived' }]) !== null, 'an ordinary hand-in stays approvable after a restore');
 });
 
 t('dropIndex counts like the server: moved card and archived ones out', () => {
