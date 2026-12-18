@@ -25,8 +25,6 @@ export type MacMessage =
   | { type: 'desktopReady' }
   /** Show this in a window of its own, about this large. */
   | { type: 'openWindow'; view: SingleView; title: string; width?: number; height?: number }
-  /** Close this window and show its chat on the desktop. */
-  | { type: 'backToDesktop'; view: SingleView }
   /** Show this chat wherever it is open, else on the desktop. */
   | { type: 'openChat'; agent: string; session: string }
   /** This window's chat moved to another session. */

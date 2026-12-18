@@ -182,7 +182,7 @@ a browser tab or window that holds nothing else:
 Links in such a window to files and other sessions open a new tab.
 `/session` and `/new` change the conversation in place, and the address
 with it. Pin notes and browser windows belong to the desktop and are not
-offered here.
+offered here. The theme is the one chosen on the desktop and follows it.
 
 Over plain `http://` a browser keeps at most six connections to a
 server. Every page of somora holds two of them and each open chat one

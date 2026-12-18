@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { macHas, singleViewSearch, tellMac, type SingleView } from '../lib/mac-app';
 import { agentTint, resolveAgentColor } from '../lib/colors';
 import { sessionSlug } from '../lib/session-label';
+import { startTheme } from '../lib/theme';
 import { useActivityStream } from '../hooks/useActivityStream';
 import { useAgents } from '../hooks/useAgents';
 import { ActivityProvider } from './ActivityProvider';
@@ -47,6 +48,14 @@ function openBeside(view: SingleView, title: string): void {
 const openFile = (path: string) => openBeside({ view: 'file', path }, path.split('/').pop() ?? path);
 
 export function SingleWindow({ view }: { view: SingleView }) {
+  // The theme is chosen on the desktop; this window has no menu for it.
+  useEffect(() => {
+    const follow = (e: StorageEvent) => {
+      if (e.key?.startsWith('somora.web.theme')) startTheme();
+    };
+    window.addEventListener('storage', follow);
+    return () => window.removeEventListener('storage', follow);
+  }, []);
   return view.view === 'chat' ? <SingleChat agentName={view.agent} initialSession={view.session} /> : <SingleFile path={view.path} />;
 }
 
