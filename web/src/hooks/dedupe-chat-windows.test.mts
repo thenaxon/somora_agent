@@ -1,7 +1,8 @@
 // One chat window per (agent, session) when a layout is restored.
 // Run (from web/): npx tsx src/hooks/dedupe-chat-windows.test.mts
 import assert from 'node:assert/strict';
-import { dedupeChatWindows, sameSession } from './useWindowManager';
+import { sameSession } from '../lib/session-match';
+import { dedupeChatWindows } from './useWindowManager';
 
 const ws = [
   { id: 'a', kind: 'chat', agentName: 'eve', sessionId: 'main' },

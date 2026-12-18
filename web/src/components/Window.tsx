@@ -7,7 +7,8 @@
 import { useCallback, useEffect, useRef, type ReactNode } from 'react';
 import type { WindowState } from '../types/window';
 import { clampDragPosition, clampResizeSize, currentViewport } from '../lib/window-geometry';
-import { inkOnLight } from '../lib/colors';
+import { agentTint } from '../lib/colors';
+import { SquareArrowOutUpRight } from 'lucide-react';
 
 interface Props {
   win: WindowState;
@@ -21,6 +22,8 @@ interface Props {
   /** Per-agent hex color for chat windows. Drives the tinted-border
    *  CSS variable set; undefined = neutral chrome. */
   agentColor?: string;
+  /** Moves the content into a window of its own (the Mac app only). */
+  onDetach?: (win: WindowState) => void;
   children?: ReactNode;
 }
 
@@ -73,28 +76,18 @@ export function Window({
   onMove,
   onResize,
   agentColor,
+  onDetach,
   children,
 }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const dragStateRef = useRef<DragState>(null);
 
-  const tintStyle = agentColor
-    ? ({
-        '--agent-color': agentColor,
-        // Text in the agent's colour on the light theme (colors.ts).
-        '--agent-ink-light': inkOnLight(agentColor),
-        '--agent-tint': `${agentColor}10`,
-        '--agent-tint-strong': `${agentColor}1f`,
-        '--agent-line': `${agentColor}30`,
-        '--agent-glow': `${agentColor}55`,
-        '--agent-accent': `linear-gradient(135deg, ${agentColor}, ${agentColor}88)`,
-      } as React.CSSProperties)
-    : undefined;
+  const tintStyle = agentColor ? agentTint(agentColor) : undefined;
 
   const onTitleMouseDown = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
       const target = e.target as HTMLElement;
-      if (target.closest('.window-btn')) return;
+      if (target.closest('.window-btn, .window-detach')) return;
       onFocus(win.id);
       const rect = ref.current?.getBoundingClientRect();
       if (!rect) return;
@@ -120,7 +113,7 @@ export function Window({
   // desktop — but not on the traffic-light buttons themselves.
   const onTitleDoubleClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
-      if ((e.target as HTMLElement).closest('.window-btn')) return;
+      if ((e.target as HTMLElement).closest('.window-btn, .window-detach')) return;
       dragStateRef.current = null;
       onToggleMaximize(win.id);
     },
@@ -251,7 +244,23 @@ export function Window({
           <span>{win.title}</span>
           {win.meta && <span className="window-title-meta">· {win.meta}</span>}
         </div>
-        <div className="window-spacer" />
+        <div className="window-spacer">
+          {onDetach && (
+            <button
+              type="button"
+              className="window-detach"
+              title="Open in its own window"
+              aria-label="Open in its own window"
+              data-testid="window-detach"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDetach(win);
+              }}
+            >
+              <SquareArrowOutUpRight size={13} />
+            </button>
+          )}
+        </div>
       </div>
       <div className="window-body">
         {children}

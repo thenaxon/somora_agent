@@ -1,5 +1,6 @@
 // somora-web entry. Mounts the Desktop directly behind KeyGate (main.tsx,
-// the login key) — no router (single-page desktop, all
+// the login key), or one window alone when the address names one — no
+// router beyond that (single-page desktop, all
 // navigation happens through the window manager). The ChatProvider
 // owns per-session SSE subscriptions + message state so multiple
 // chat windows for different agents can stream independently
@@ -9,6 +10,8 @@ import { useEffect } from 'react';
 import { ChatProvider } from './components/ChatProvider';
 import { BrowserProvider } from './components/BrowserProvider';
 import { Desktop } from './components/Desktop';
+import { SingleWindow } from './components/SingleWindow';
+import { parseSingleView } from './lib/mac-app';
 
 // Document-level mouseup-capture handler for Markdown links in chat
 // bubbles. We listen on `mouseup` rather than `click` because the
@@ -60,11 +63,14 @@ function useGlobalMarkdownLinkOpener(): void {
   }, []);
 }
 
+// An address that asks for one window shows only that (lib/mac-app.ts).
+const single = parseSingleView(window.location.search);
+
 export default function App() {
   useGlobalMarkdownLinkOpener();
   return (
     <ChatProvider>
-      <BrowserProvider><Desktop /></BrowserProvider>
+      <BrowserProvider>{single ? <SingleWindow view={single} /> : <Desktop />}</BrowserProvider>
     </ChatProvider>
   );
 }

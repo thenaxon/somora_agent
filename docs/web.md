@@ -169,6 +169,26 @@ an icon, the Sessions window, a link in a chat or `/session`.
 The layout is saved in the browser as you go and comes back after a
 reload. Each device keeps its own.
 
+### One window alone
+
+A chat or a file can also be opened without the desktop around it, for
+a browser tab or window that holds nothing else:
+
+| Address | Shows |
+|---|---|
+| `/web/?view=chat&agent=<your-agent>&session=<session>` | One conversation. `session` is the id or the name; left out, it is `main`. |
+| `/web/?view=file&path=<path>` | One file. |
+
+Links in such a window to files and other sessions open a new tab.
+`/session` and `/new` change the conversation in place, and the address
+with it. Pin notes and browser windows belong to the desktop and are not
+offered here.
+
+Over plain `http://` a browser keeps at most six connections to a
+server. Every page of somora holds two of them and each open chat one
+more, so from the third tab on pages can stop loading. Over HTTPS that
+limit does not apply.
+
 ## The taskbar
 
 The bar at the bottom always stays on top. From left to right:

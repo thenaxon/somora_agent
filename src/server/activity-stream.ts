@@ -44,6 +44,9 @@ export type ActivityEvent =
   | { event: 'streaming'; data: { agent: string; session: string; phase: 'start' | 'end' } }
   | { event: 'turn'; data: { agent: string; session: string; unreadAt: string } }
   | { event: 'seen'; data: { agent: string; session: string; seenAt: string } }
+  /** An agent asks the person something, or that question is settled.
+   *  Clients without the chat open use it to call for attention. */
+  | { event: 'question'; data: { agent: string; session: string; questionId: string; phase: 'open'; question: string } | { agent: string; session: string; questionId?: string; phase: 'closed' } }
   /** A card of a project board changed: boards showing it refetch. */
   | { event: 'card'; data: { project: string; id: string } };
 
@@ -126,6 +129,18 @@ export async function tapPublish(
         else streamingNow.delete(k);
         await broadcast({ event: 'streaming', data: { agent, session, phase } });
       }
+      return;
+    }
+    if (event.event === 'question_asked') {
+      // A sub-agent's question is shown where its work was asked for.
+      if (isQuietSession(await sessionMetaStore.get(agent, session))) return;
+      const { questionId, question } = event.data;
+      await broadcast({ event: 'question', data: { agent, session, questionId, phase: 'open', question } });
+      return;
+    }
+    if (event.event === 'question_answered') {
+      const { questionId } = event.data;
+      await broadcast({ event: 'question', data: { agent, session, ...(questionId ? { questionId } : {}), phase: 'closed' } });
       return;
     }
     if (isUnreadCandidate(event)) {

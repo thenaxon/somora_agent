@@ -5,9 +5,11 @@
 // taskbar (bottom). Window manager state is owned here so dock
 // clicks + taskbar focus + per-window drag/resize all coordinate.
 
-import { OPEN_CARD_EVENT } from '../lib/open-card';
+import { OPEN_CARD_EVENT, requestOpenCard } from '../lib/open-card';
+import { isInOwnWindow, macHas, onMac, tellMac, type MacEvent, type SingleView } from '../lib/mac-app';
+import { sessionSlug } from '../lib/session-label';
 import { AGENT_RENAMED_EVENT } from './RenameAgent';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, BookOpen, FolderKanban, Globe, ImagePlus, MessagesSquare, Mic, ScrollText, Square, Terminal, Users, Wrench } from 'lucide-react';
 import { DesktopIcons, type DesktopIcon } from './DesktopIcons';
 import { AgentTile } from './AgentTile';
@@ -42,7 +44,8 @@ import { useStreamingKeys } from './ChatProvider';
 import { useAgents } from '../hooks/useAgents';
 import { useDreamStates } from '../hooks/useDreamStates';
 import { useLoopState } from '../hooks/useLoopState';
-import { useWindowManager } from '../hooks/useWindowManager';
+import { useWindowManager, type OpenChatArgs } from '../hooks/useWindowManager';
+import type { WindowState } from '../types/window';
 import { useActivityStream } from '../hooks/useActivityStream';
 import { useWikiEnabled } from '../hooks/useWikiEnabled';
 import { useProjectsEnabled } from '../hooks/useProjectsEnabled';
@@ -114,8 +117,88 @@ export function Desktop() {
 
   /** Chat + task panel side by side: the panel folds below 640 px. */
   const BUILDER_WINDOW_SIZE = { w: 960, h: 620 };
-  function openAgentSession(agent: AgentInfo, sessionId: string, label: string) {
-    wm.openChat({
+  // In the Mac app a chat can be in a window of its own. It is open once:
+  // asking for it on the desktop brings that window forward.
+  const [ownWindows, setOwnWindows] = useState<Array<{ agent: string; session: string }>>([]);
+  function openChat(args: OpenChatArgs) {
+    if (isInOwnWindow(ownWindows, args.agentName, args.sessionId)) {
+      void tellMac({ type: 'openChat', agent: args.agentName, session: args.sessionId });
+      return;
+    }
+    wm.openChat(args);
+  }
+  function switchSession(win: WindowState, sessionId: string) {
+    if (win.agentName && isInOwnWindow(ownWindows, win.agentName, sessionId)) {
+      void tellMac({ type: 'openChat', agent: win.agentName, session: sessionId });
+      return;
+    }
+    wm.setWindowSession(win.id, sessionId);
+  }
+  function detach(win: WindowState) {
+    const view: SingleView | null =
+      win.kind === 'chat' && win.agentName
+        ? { view: 'chat', agent: win.agentName, session: win.sessionId ?? 'main' }
+        : win.kind === 'file-view' && win.filePath
+          ? { view: 'file', path: win.filePath }
+          : null;
+    if (!view) return;
+    void tellMac({ type: 'openWindow', view, title: win.title, width: win.w, height: win.h }).then((done) => {
+      if (done) wm.close(win.id);
+    });
+  }
+  const onDetach = macHas('windows') ? detach : undefined;
+
+  // Terminals open in the Mac's terminal app. With Option held, or when
+  // that fails, in a window here.
+  async function inMacTerminal(message: { tmux?: string; target?: string }): Promise<boolean> {
+    const click = window.event;
+    if (!macHas('terminal') || (click instanceof MouseEvent && click.altKey)) return false;
+    return tellMac({ type: 'openTerminal', ...message });
+  }
+  function openTmuxTerm(name: string, target?: string) {
+    void inMacTerminal({ tmux: name, ...(target ? { target } : {}) }).then((done) => {
+      if (!done) wm.openTmuxTerm(name, target);
+    });
+  }
+  function openShellTerm() {
+    void inMacTerminal({}).then((done) => {
+      if (!done) wm.openShellTerm();
+    });
+  }
+
+  // What the Mac app asks of the desktop. A chat asked for before the
+  // agents are known waits for them.
+  const [askedChat, setAskedChat] = useState<{ agent: string; session: string } | null>(null);
+  const onMacEvent = (e: MacEvent) => {
+    if (e.type === 'windows') {
+      setOwnWindows(e.chats);
+      // A chat that just got its window, or a layout restored with both.
+      for (const w of wm.windows) {
+        if (w.kind === 'chat' && w.agentName && isInOwnWindow(e.chats, w.agentName, w.sessionId ?? 'main')) wm.close(w.id);
+      }
+    } else if (e.type === 'openChat') setAskedChat({ agent: e.agent, session: e.session });
+    else if (e.type === 'openCard') requestOpenCard(e.project, e.id);
+    else if (e.type === 'openBrowser') wm.openBrowser(e.id, e.title);
+  };
+  const onMacEventRef = useRef(onMacEvent);
+  onMacEventRef.current = onMacEvent;
+  useEffect(() => {
+    const stop = onMac((e) => onMacEventRef.current(e));
+    if (macHas('windows')) void tellMac({ type: 'desktopReady' });
+    return stop;
+  }, []);
+  useEffect(() => {
+    if (!askedChat || loading) return;
+    setAskedChat(null);
+    const agent = agents.find((a) => a.name === askedChat.agent);
+    if (agent) openAgentSession(agent, askedChat.session, sessionSlug(askedChat.session), true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askedChat, loading, agents]);
+
+  /** `here`: on the desktop even when it has a window of its own (the app
+   *  is just putting it back). */
+  function openAgentSession(agent: AgentInfo, sessionId: string, label: string, here = false) {
+    (here ? wm.openChat : openChat)({
       agentName: agent.name,
       sessionId,
       agentLabel: `${agent.name} · ${label}`,
@@ -160,7 +243,8 @@ export function Desktop() {
   const activeAgentIds = new Set(
     wm.windows
       .filter((w) => w.kind === 'chat' && w.agentName)
-      .map((w) => w.agentName as string),
+      .map((w) => w.agentName as string)
+      .concat(ownWindows.map((w) => w.agent)),
   );
 
   // Apps whose window is open — drives the .active highlight, same as
@@ -197,7 +281,7 @@ export function Desktop() {
     { id: 'app:tmux', label: 'tmux', glyph: <Terminal size={15} />, tileGlyph: <Terminal size={28} />, active: activeApps.has('tmux'), open: () => wm.openTmuxList() },
     // Non-singleton: every click spawns another independent terminal
     // window, so it never shows an active state.
-    { id: 'app:terminal', label: 'terminal', glyph: <Square size={14} strokeWidth={1.5} />, tileGlyph: <Square size={26} strokeWidth={1.5} />, active: false, open: () => wm.openShellTerm() },
+    { id: 'app:terminal', label: 'terminal', glyph: <Square size={14} strokeWidth={1.5} />, tileGlyph: <Square size={26} strokeWidth={1.5} />, active: false, open: openShellTerm },
     { id: 'app:sessions', label: 'sessions', glyph: <MessagesSquare size={14} />, tileGlyph: <MessagesSquare size={26} />, active: activeApps.has('sessions'), open: () => wm.openSessionsList() },
     { id: 'app:sentinel', label: 'sentinel', glyph: <Bell size={14} />, tileGlyph: <Bell size={26} />, active: activeApps.has('sentinel'), open: () => wm.openSentinelList() },
     { id: 'app:tools', label: 'abilities', glyph: <Wrench size={14} />, tileGlyph: <Wrench size={26} />, active: activeApps.has('tools'), open: () => wm.openTools() },
@@ -316,12 +400,13 @@ export function Desktop() {
                 onMove={wm.move}
                 onResize={wm.resize}
                 agentColor={color}
+                {...(onDetach ? { onDetach } : {})}
               >
                 <ChatWindow
                   agent={agent}
                   sessionId={win.sessionId ?? 'main'}
                   windowFocused={wm.focusedId === win.id}
-                  onSwitchSession={(sessionId) => wm.setWindowSession(win.id, sessionId)}
+                  onSwitchSession={(sessionId) => switchSession(win, sessionId)}
                   pinnedMsgIds={wm.pinnedMsgIds}
                   onPin={wm.openPinNote}
                   onUnpin={wm.unpinMessage}
@@ -364,6 +449,7 @@ export function Desktop() {
                 onToggleMaximize={wm.toggleMaximize}
                 onMove={wm.move}
                 onResize={wm.resize}
+                {...(onDetach ? { onDetach } : {})}
               >
                 <FileViewWindow path={win.filePath} />
               </Window>
@@ -382,7 +468,7 @@ export function Desktop() {
                 onMove={wm.move}
                 onResize={wm.resize}
               >
-                <TmuxListWindow onAttach={(tmuxName, target) => wm.openTmuxTerm(tmuxName, target)} />
+                <TmuxListWindow onAttach={openTmuxTerm} />
               </Window>
             );
           }
@@ -521,7 +607,7 @@ export function Desktop() {
                 <SessionsWindow
                   onOpenChat={({ agent, sessionId, agentLabel }) => {
                     const agentInfo = agents.find((a) => a.name === agent);
-                    wm.openChat({
+                    openChat({
                       agentName: agent,
                       sessionId,
                       agentLabel,
@@ -621,7 +707,7 @@ export function Desktop() {
                 <ProjectsWindow
                   onOpenChat={(agent, sessionId) => {
                     const agentInfo = agents.find((a) => a.name === agent);
-                    wm.openChat({
+                    openChat({
                       agentName: agent,
                       sessionId,
                       agentLabel: agent,
@@ -630,7 +716,7 @@ export function Desktop() {
                       ...(agentInfo?.kind === 'builder' ? { size: BUILDER_WINDOW_SIZE } : {}),
                     });
                   }}
-                  onOpenTmux={(name, target) => wm.openTmuxTerm(name, target)}
+                  onOpenTmux={openTmuxTerm}
                 />
               </Window>
             );

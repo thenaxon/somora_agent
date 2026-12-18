@@ -3,7 +3,9 @@
 // with a few quality-of-life additions (auto-arrange, save/restore).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { sameSession } from '../lib/session-match';
 import type { PersistedLayout, PinNote, WindowState } from '../types/window';
+
 import {
   ARRANGE_PAD,
   arrangeSlots,
@@ -34,20 +36,6 @@ export interface OpenChatArgs {
 /** One chat window per (agent, session): keep the first, drop later
  *  twins. Applied to a layout restored from localStorage, which may
  *  predate the rule. Exported for tests. */
-/**
- * The same conversation under two spellings: the sessions list opens a
- * window with the canonical id (`20260923-130655_cockpit-final-0923`),
- * `/session <slug>` typed into a window stores the slug
- * (`cockpit-final-0923`), and `main` is both. One window per session
- * means comparing both ways (2026-09-23: the same session was open in
- * two windows, sharing one stream).
- */
-export function sameSession(a: string | undefined, b: string | undefined): boolean {
-  if (!a || !b) return false;
-  if (a === b) return true;
-  return a.endsWith(`_${b}`) || b.endsWith(`_${a}`);
-}
-
 export function dedupeChatWindows<T extends { kind: string; agentName?: string; sessionId?: string }>(ws: T[]): T[] {
   const kept: T[] = [];
   return ws.filter((w) => {

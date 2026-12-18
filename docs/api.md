@@ -1144,12 +1144,21 @@ curl -H "Authorization: Bearer $KEY" -N $BASE/activity/stream
 | `streaming` | A turn starts or ends on any session. Right after `status`, one `start` for every session already working. | `{agent, session, phase: "start"\|"end"}` |
 | `turn` | Something a person should read arrived in a session | `{agent, session, unreadAt}` |
 | `seen` | A client marked a session as seen | `{agent, session, seenAt}` |
+| `question` | An agent asks the person something (`open`), or that question is settled (`closed`) | `{agent, session, questionId, phase: "open", question}`, `{agent, session, questionId?, phase: "closed"}` |
 | `card` | A card of a project board changed | `{project, id}` |
 
 A `turn` event is sent for a finished reply (`chat` with
 `state: "final"`) and for a `user_message` that carries `from_agent` or
 `from_system`. Messages a person typed, tool events and the start and
 end of a model call do not count.
+
+`question` carries only the question's first text, enough for a notice.
+The whole question, with its options, is at
+`GET /agents/:agent/sessions/:session/question`. Read that after
+connecting too: questions already open are not repeated here. A
+question that runs out of time, or whose turn ends first, sends no
+`closed`; the turn's `streaming` end comes either way. A
+sub-agent's session sends neither `turn` nor an open question.
 
 A session is unread when `unreadAt` is later than `seenAt`, or `seenAt`
 is `null`. Both are ISO timestamps kept with the session, so the state

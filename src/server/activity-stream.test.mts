@@ -54,3 +54,23 @@ test('a client that connects mid-turn learns which sessions are working', async 
   await tapPublish('ada', 'long', end);
   assert.deepEqual(listStreaming(), []);
 });
+
+test('a question reaches clients that do not have the chat open, and so does its end', async () => {
+  const id = await createSession('ada', 'ask');
+  const seen: unknown[] = [];
+  const off = subscribeActivity((ev) => void seen.push(ev));
+  const asked = { event: 'question_asked', data: { questionId: 'q1', question: 'Ship it?', options: [{ label: 'Yes' }], multiple: false, expiresAt: 0 } } as never;
+  await tapPublish('ada', id, asked);
+  await tapPublish('ada', id, { event: 'question_answered', data: { questionId: 'q1', answered: true } } as never);
+  assert.deepEqual(seen, [
+    { event: 'question', data: { agent: 'ada', session: id, questionId: 'q1', phase: 'open', question: 'Ship it?' } },
+    { event: 'question', data: { agent: 'ada', session: id, questionId: 'q1', phase: 'closed' } },
+  ]);
+  // A sub-agent's question is not the person's.
+  const sub = await createSession('ada', 'sub-ask');
+  await sessionMetaStore.update('ada', sub, (m) => ({ ...m, spawn: { kind: 'sub', parent_agent: 'bob' } }));
+  seen.length = 0;
+  await tapPublish('ada', sub, asked);
+  off();
+  assert.deepEqual(seen, []);
+});

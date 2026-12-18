@@ -4,6 +4,8 @@
 // palette so visually-distinct agents stay distinct in the dock + on
 // window borders.
 
+import type React from 'react';
+
 const PALETTE = [
   '#5cf2d6', // cyan-teal (matches the somora accent — first agent)
   '#9d8cff', // violet
@@ -95,4 +97,18 @@ export function inkOnLight(color: string): string {
  *  `agent-ink`. */
 export function inkVars(color: string): Record<string, string> {
   return { '--ink': color, '--ink-light': inkOnLight(color) };
+}
+
+/** The custom properties that tint a window in its agent's colour. */
+export function agentTint(color: string): React.CSSProperties {
+  return {
+    '--agent-color': color,
+    // Text in the agent's colour on the light theme.
+    '--agent-ink-light': inkOnLight(color),
+    '--agent-tint': `${color}10`,
+    '--agent-tint-strong': `${color}1f`,
+    '--agent-line': `${color}30`,
+    '--agent-glow': `${color}55`,
+    '--agent-accent': `linear-gradient(135deg, ${color}, ${color}88)`,
+  } as React.CSSProperties;
 }
