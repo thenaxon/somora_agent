@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { api, type AgentInfo, type AttachmentRef } from '../lib/api';
 import type { ModelFallback } from '../types/chat';
+import { offerDraft, takeDraft } from '../lib/chat-handover';
 import { gradientFor, inkVars, resolveAgentColor } from '../lib/colors';
 import { hasTechnicalId, sessionSlug } from '../lib/session-label';
 import { useSessionInfo } from '../hooks/useSessionInfo';
@@ -54,8 +55,13 @@ interface Props {
    *  so they can type immediately without an extra click. */
   windowFocused?: boolean;
   /** Provided by the window manager so slash-commands `/session` and
-   *  `/new` can mutate this window's sessionId in place. */
-  onSwitchSession?: (sessionId: string) => void;
+   *  `/new` can mutate this window's sessionId in place. `false` (or a
+   *  promise of it): the window stayed, that session is open in a Mac
+   *  window of its own. */
+  onSwitchSession?: (sessionId: string) => void | boolean | Promise<boolean>;
+  /** Counts as read only with the keyboard in it, not already on opening
+   *  (a window of its own can open behind others). */
+  seenWhenFocused?: boolean;
   /** Message ids currently pinned (have an open pin-note window).
    *  Drives the bubble pin-icon's active state. */
   pinnedMsgIds?: Set<string>;
@@ -81,6 +87,7 @@ export function ChatWindow({
   sessionId,
   windowFocused,
   onSwitchSession,
+  seenWhenFocused,
   pinnedMsgIds,
   onPin,
   onUnpin,
@@ -473,7 +480,7 @@ export function ChatWindow({
   // the windowFocused effect (e.g. the click that opened the window
   // landed on a child of the chat, not the titlebar).
   useEffect(() => {
-    postSeen?.(agent.name, sessionId);
+    if (!seenWhenFocused) postSeen?.(agent.name, sessionId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agent.name, sessionId]);
 
@@ -603,12 +610,12 @@ export function ChatWindow({
             tone: 'info',
           });
         } else if (cmd.kind === 'session') {
-          onSwitchSession?.(cmd.slug);
-          setSystemNotice({ text: `switched to session "${cmd.slug}"`, tone: 'info' });
+          const stayed = (await onSwitchSession?.(cmd.slug)) === false;
+          setSystemNotice({ text: stayed ? `session "${cmd.slug}" is open in its own window` : `switched to session "${cmd.slug}"`, tone: 'info' });
         } else if (cmd.kind === 'new') {
           await api.createSession(agent.name, cmd.slug);
-          onSwitchSession?.(cmd.slug);
-          setSystemNotice({ text: `created + switched to "${cmd.slug}"`, tone: 'info' });
+          const stayed = (await onSwitchSession?.(cmd.slug)) === false;
+          setSystemNotice({ text: stayed ? `created "${cmd.slug}"` : `created + switched to "${cmd.slug}"`, tone: 'info' });
         } else if (cmd.kind === 'reset') {
           const r = await api.resetSession(agent.name, sessionId);
           // Server archived the old jsonl + touched a fresh empty
@@ -834,6 +841,19 @@ export function ChatWindow({
     },
     [],
   );
+
+  // The draft moves along when this chat changes windows (chat-handover.ts).
+  const draftRef = useRef({ draft, pendingAttachments });
+  draftRef.current = { draft, pendingAttachments };
+  useEffect(() => {
+    const brought = takeDraft(agent.name, sessionId);
+    if (brought) restoreToComposer(brought.text, brought.attachments);
+    return offerDraft(agent.name, sessionId, () => ({
+      text: draftRef.current.draft,
+      attachments: draftRef.current.pendingAttachments.flatMap((p) => (p.state === 'ready' && p.ref ? [{ hash: p.ref.hash, name: p.ref.name, mime: p.ref.mime, size: p.ref.size }] : [])),
+      uploading: draftRef.current.pendingAttachments.some((p) => p.state === 'uploading'),
+    }));
+  }, [agent.name, sessionId, restoreToComposer]);
 
   const onRecall = useCallback(
     (messageId: string) => {

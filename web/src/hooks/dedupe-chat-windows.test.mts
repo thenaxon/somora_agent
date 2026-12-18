@@ -22,6 +22,9 @@ assert.ok(sameSession('20260923-130655_cockpit-final-0923', 'cockpit-final-0923'
 assert.ok(sameSession('cockpit-final-0923', '20260923-130655_cockpit-final-0923'));
 assert.ok(!sameSession('20260923-130655_cockpit-final-0923', 'final-0923'), 'a suffix of the slug is not the slug');
 assert.ok(!sameSession('main', undefined));
+assert.ok(!sameSession('20260923-130655_review_main', 'main'), 'a name may hold an underscore');
+assert.ok(!sameSession('release_plan', 'plan'));
+assert.ok(!sameSession('20260923-130655_plan', '20260924-130655_plan'), 'two sessions of one name');
 const mixed = [
   { id: 'a', kind: 'chat', agentName: 'dan', sessionId: '20260923-130655_cockpit-final-0923' },
   { id: 'b', kind: 'chat', agentName: 'dan', sessionId: 'cockpit-final-0923' }, // twin by slug

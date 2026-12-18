@@ -5,7 +5,8 @@
 // window's around it, not drawn here.
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { macHas, singleViewSearch, tellMac, type SingleView } from '../lib/mac-app';
+import { answerDraft, broughtDraft, macHas, singleViewSearch, tellMac, type SingleView } from '../lib/mac-app';
+import { bringDraft, packDraft, readDraft } from '../lib/chat-handover';
 import { agentTint, resolveAgentColor } from '../lib/colors';
 import { sessionSlug } from '../lib/session-label';
 import { startTheme } from '../lib/theme';
@@ -79,18 +80,28 @@ function SingleChat({ agentName, initialSession }: { agentName: string; initialS
   const [session, setSession] = useState(initialSession);
   const agent = agents.find((a) => a.name === agentName);
 
+  // Before the chat window below mounts and asks for it.
+  useState(() => bringDraft(agentName, initialSession, broughtDraft()));
+  useEffect(
+    () =>
+      answerDraft(() => {
+        const d = readDraft(agentName, session);
+        return { draft: d ? packDraft(d) : null, uploading: d?.uploading ?? false };
+      }),
+    [agentName, session],
+  );
+
   useEffect(() => {
     document.title = `${agentName} · ${sessionSlug(session)}`;
   }, [agentName, session]);
 
   const switchSession = useCallback(
-    (next: string) => {
-      void (async () => {
-        // The app refuses when that chat is open elsewhere, and brings it forward.
-        if (macHas('windows') && !(await tellMac({ type: 'sessionChanged', agent: agentName, session: next }))) return;
-        setSession(next);
-        window.history.replaceState(null, '', singleViewSearch({ view: 'chat', agent: agentName, session: next }));
-      })();
+    async (next: string) => {
+      // The app refuses when that chat is open elsewhere, and brings it forward.
+      if (macHas('windows') && !(await tellMac({ type: 'sessionChanged', agent: agentName, session: next }))) return false;
+      setSession(next);
+      window.history.replaceState(null, '', singleViewSearch({ view: 'chat', agent: agentName, session: next }));
+      return true;
     },
     [agentName],
   );
@@ -112,6 +123,7 @@ function SingleChat({ agentName, initialSession }: { agentName: string; initialS
             agent={agent}
             sessionId={session}
             windowFocused={focused}
+            seenWhenFocused
             onSwitchSession={switchSession}
             onOpenSession={(name, id) => openBeside({ view: 'chat', agent: name, session: id }, `${name} · ${sessionSlug(id)}`)}
             {...(macHas('windows')

@@ -109,6 +109,24 @@ export function isUnreadCandidate(event: SseEvent): boolean {
   return false;
 }
 
+let questions: Promise<void> = Promise.resolve();
+
+async function announceQuestion(
+  agent: string,
+  session: string,
+  event: Extract<SseEvent, { event: 'question_asked' | 'question_answered' }>,
+): Promise<void> {
+  if (event.event === 'question_asked') {
+    // A sub-agent's question is shown where its work was asked for.
+    if (isQuietSession(await sessionMetaStore.get(agent, session))) return;
+    const { questionId, question } = event.data;
+    await broadcast({ event: 'question', data: { agent, session, questionId, phase: 'open', question } });
+  } else {
+    const { questionId } = event.data;
+    await broadcast({ event: 'question', data: { agent, session, ...(questionId ? { questionId } : {}), phase: 'closed' } });
+  }
+}
+
 /** Called from the main publish() in index.ts on every per-session
  *  event. Extracts activity signals and broadcasts them; persists
  *  unreadAt to sessionMeta when applicable.
@@ -131,16 +149,11 @@ export async function tapPublish(
       }
       return;
     }
-    if (event.event === 'question_asked') {
-      // A sub-agent's question is shown where its work was asked for.
-      if (isQuietSession(await sessionMetaStore.get(agent, session))) return;
-      const { questionId, question } = event.data;
-      await broadcast({ event: 'question', data: { agent, session, questionId, phase: 'open', question } });
-      return;
-    }
-    if (event.event === 'question_answered') {
-      const { questionId } = event.data;
-      await broadcast({ event: 'question', data: { agent, session, ...(questionId ? { questionId } : {}), phase: 'closed' } });
+    if (event.event === 'question_asked' || event.event === 'question_answered') {
+      // One after the other: opening reads a file first, and a quick
+      // answer must not overtake it and leave the question open.
+      questions = questions.then(() => announceQuestion(agent, session, event)).catch(() => {});
+      await questions;
       return;
     }
     if (isUnreadCandidate(event)) {

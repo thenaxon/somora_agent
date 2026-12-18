@@ -24,7 +24,7 @@ export type MacMessage =
   /** The desktop page listens now; the app answers with `windows`. */
   | { type: 'desktopReady' }
   /** Show this in a window of its own, about this large. */
-  | { type: 'openWindow'; view: SingleView; title: string; width?: number; height?: number }
+  | { type: 'openWindow'; view: SingleView; title: string; width?: number; height?: number; draft?: string }
   /** Show this chat wherever it is open, else on the desktop. */
   | { type: 'openChat'; agent: string; session: string }
   /** This window's chat moved to another session. */
@@ -33,18 +33,21 @@ export type MacMessage =
   | { type: 'openBrowser'; id: string; title: string }
   | { type: 'openTerminal'; tmux?: string; target?: string };
 
-/** What the app tells the desktop page, as `detail` of a `somora:mac` event. */
+/** What the app tells the desktop page, as `detail` of a `somora:mac` event.
+ *  `draft`: what was typed but not sent (chat-handover.ts). */
 export type MacEvent =
   /** The chats in windows of their own, after every change. */
   | { type: 'windows'; chats: Array<{ agent: string; session: string }> }
-  | { type: 'openChat'; agent: string; session: string }
+  | { type: 'openChat'; agent: string; session: string; draft?: string }
   | { type: 'openCard'; project: string; id: string }
   | { type: 'openBrowser'; id: string; title: string };
 
 export const MAC_EVENT = 'somora:mac';
 
 interface MacHost {
-  somoraMac?: { features?: unknown };
+  somoraMac?: { features?: unknown; draft?: unknown };
+  /** For the app: the draft of this window's chat, when it goes back to the desktop. */
+  somoraMacDraft?: () => { draft: string | null; uploading: boolean };
   webkit?: { messageHandlers?: { somora?: { postMessage: (m: MacMessage) => Promise<unknown> } } };
 }
 
@@ -64,6 +67,20 @@ export async function tellMac(message: MacMessage): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** The draft a window of its own was opened with. */
+export function broughtDraft(): unknown {
+  return (window as unknown as MacHost).somoraMac?.draft;
+}
+
+/** Lets the app ask for the draft of this window's chat; returns the way to stop. */
+export function answerDraft(read: () => { draft: string | null; uploading: boolean }): () => void {
+  const host = window as unknown as MacHost;
+  host.somoraMacDraft = read;
+  return () => {
+    if (host.somoraMacDraft === read) delete host.somoraMacDraft;
+  };
 }
 
 /** Listens for what the app tells the page; returns the way to stop. */

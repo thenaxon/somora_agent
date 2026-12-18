@@ -6,6 +6,7 @@
 // clicks + taskbar focus + per-window drag/resize all coordinate.
 
 import { OPEN_CARD_EVENT, requestOpenCard } from '../lib/open-card';
+import { bringDraft, packDraft, readDraft } from '../lib/chat-handover';
 import { isInOwnWindow, macHas, onMac, tellMac, type MacEvent, type SingleView } from '../lib/mac-app';
 import { sessionSlug } from '../lib/session-label';
 import { AGENT_RENAMED_EVENT } from './RenameAgent';
@@ -127,12 +128,13 @@ export function Desktop() {
     }
     wm.openChat(args);
   }
-  function switchSession(win: WindowState, sessionId: string) {
+  function switchSession(win: WindowState, sessionId: string): boolean {
     if (win.agentName && isInOwnWindow(ownWindows, win.agentName, sessionId)) {
       void tellMac({ type: 'openChat', agent: win.agentName, session: sessionId });
-      return;
+      return false;
     }
     wm.setWindowSession(win.id, sessionId);
+    return true;
   }
   function detach(win: WindowState) {
     const view: SingleView | null =
@@ -142,7 +144,12 @@ export function Desktop() {
           ? { view: 'file', path: win.filePath }
           : null;
     if (!view) return;
-    void tellMac({ type: 'openWindow', view, title: win.title, width: win.w, height: win.h }).then((done) => {
+    const draft = view.view === 'chat' ? readDraft(view.agent, view.session) : null;
+    if (draft?.uploading) {
+      window.alert('A file is still being uploaded. Try again when it is done.');
+      return;
+    }
+    void tellMac({ type: 'openWindow', view, title: win.title, width: win.w, height: win.h, ...(draft ? { draft: packDraft(draft) } : {}) }).then((done) => {
       if (done) wm.close(win.id);
     });
   }
@@ -168,7 +175,7 @@ export function Desktop() {
 
   // What the Mac app asks of the desktop. A chat asked for before the
   // agents are known waits for them.
-  const [askedChat, setAskedChat] = useState<{ agent: string; session: string } | null>(null);
+  const [askedChats, setAskedChats] = useState<Array<{ agent: string; session: string }>>([]);
   const onMacEvent = (e: MacEvent) => {
     if (e.type === 'windows') {
       setOwnWindows(e.chats);
@@ -176,8 +183,11 @@ export function Desktop() {
       for (const w of wm.windows) {
         if (w.kind === 'chat' && w.agentName && isInOwnWindow(e.chats, w.agentName, w.sessionId ?? 'main')) wm.close(w.id);
       }
-    } else if (e.type === 'openChat') setAskedChat({ agent: e.agent, session: e.session });
-    else if (e.type === 'openCard') requestOpenCard(e.project, e.id);
+    } else if (e.type === 'openChat') {
+      bringDraft(e.agent, e.session, e.draft);
+      setAskedChats((prev) => [...prev, { agent: e.agent, session: e.session }]);
+    }
+    if (e.type === 'openCard') requestOpenCard(e.project, e.id);
     else if (e.type === 'openBrowser') wm.openBrowser(e.id, e.title);
   };
   const onMacEventRef = useRef(onMacEvent);
@@ -188,12 +198,14 @@ export function Desktop() {
     return stop;
   }, []);
   useEffect(() => {
-    if (!askedChat || loading) return;
-    setAskedChat(null);
-    const agent = agents.find((a) => a.name === askedChat.agent);
-    if (agent) openAgentSession(agent, askedChat.session, sessionSlug(askedChat.session), true);
+    if (askedChats.length === 0 || loading) return;
+    setAskedChats([]);
+    for (const { agent: name, session } of askedChats) {
+      const agent = agents.find((a) => a.name === name);
+      if (agent) openAgentSession(agent, session, sessionSlug(session), true);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [askedChat, loading, agents]);
+  }, [askedChats, loading, agents]);
 
   /** `here`: on the desktop even when it has a window of its own (the app
    *  is just putting it back). */

@@ -60,7 +60,8 @@ test('a question reaches clients that do not have the chat open, and so does its
   const seen: unknown[] = [];
   const off = subscribeActivity((ev) => void seen.push(ev));
   const asked = { event: 'question_asked', data: { questionId: 'q1', question: 'Ship it?', options: [{ label: 'Yes' }], multiple: false, expiresAt: 0 } } as never;
-  await tapPublish('ada', id, asked);
+  // Not waited for, as publish() does it: the answer must not overtake.
+  void tapPublish('ada', id, asked);
   await tapPublish('ada', id, { event: 'question_answered', data: { questionId: 'q1', answered: true } } as never);
   assert.deepEqual(seen, [
     { event: 'question', data: { agent: 'ada', session: id, questionId: 'q1', phase: 'open', question: 'Ship it?' } },
