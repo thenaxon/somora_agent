@@ -1,12 +1,11 @@
-// Remote-target implementations for file_* tools — `target=<resource>`
-// path. SFTP for read/write/patch (binary-clean, no shell-quoting hell),
-// remote-exec'd ripgrep for search.
+// file_* tools with `target=<resource>`: paths, policy and results. The
+// machine itself (src/machines) reads, writes and runs ripgrep.
 
 import { posix } from 'node:path';
-import type { Client, SFTPWrapper, Stats } from 'ssh2';
-import type { SshResource } from '../../config/types.ts';
+import type { Resource } from '../../config/types.ts';
+import { expandPath } from '../../machines/index.ts';
+import { isNoSuchFile, type FileStat, type Machine, type MachineFiles, type WriteContext } from '../../machines/types.ts';
 import { logger } from '../../server/logger.ts';
-import { expandRemotePath, getConnection, getResourceHome, remoteExec } from '../../ssh/index.ts';
 import {
   applyPatch,
   rgArgs,
@@ -22,17 +21,8 @@ import { checkRemoteReadAllowed, checkRemoteWriteAllowed } from './policy.ts';
 import { formatRead } from './read-format.ts';
 import { applyTextBudget, parseRgJson } from './search-window.ts';
 
-/** Per-call unique remote tmp filename — same reasoning as local.ts'
- *  uniqueTmpPath. Two parallel writes to the same remote path used to
- *  share the fixed `.somora-tmp` and race on rename. */
-function uniqueRemoteTmp(remotePath: string): string {
-  const ts = Date.now().toString(36);
-  const rand = Math.random().toString(36).slice(2, 8);
-  return `${remotePath}.somora-tmp.${process.pid}.${ts}.${rand}`;
-}
-
 /**
- * Resolve a remote path to an absolute server path. SFTP does NOT
+ * Resolve a remote path to an absolute server path. The machine does NOT
  * expand `~` (unlike a login shell), so we resolve the SSH user's
  * home via `realpath('.')` once per connection (cached) and join
  * relative inputs onto it. Same goes for `resource.workspace` if it's
@@ -48,286 +38,41 @@ function uniqueRemoteTmp(remotePath: string): string {
  * Bug history:
  *  - 2026-05-06: returned literal `~/_selftest/foo` for relative paths
  *    when no workspace was set; SFTP treated `~` as a real directory.
- *    Fixed by routing through expandRemotePath.
+ *    Fixed by routing through expandPath.
  *  - 2026-05-09 (Ada Bug 5): when BOTH workspace was set AND user
  *    passed a `~/foo` path, the join produced `<workspace>/~/foo`
  *    (literal `~` dir under workspace) for file_write/file_patch.
  *    Fixed by branching on tilde BEFORE the workspace branch.
  */
-async function resolveRemotePath(
-  rawPath: string,
-  resourceName: string,
-  resource: SshResource,
-): Promise<string> {
+async function resolveRemotePath(rawPath: string, machine: Machine, resource: Resource): Promise<string> {
   if (posix.isAbsolute(rawPath)) return posix.normalize(rawPath);
   if (rawPath === '~' || rawPath.startsWith('~/')) {
-    return expandRemotePath(resourceName, resource, rawPath);
+    return expandPath(machine, rawPath);
   }
   if (resource.workspace) {
-    const workspaceAbs = await expandRemotePath(resourceName, resource, resource.workspace);
+    const workspaceAbs = await expandPath(machine, resource.workspace);
     return posix.normalize(posix.join(workspaceAbs, rawPath));
   }
-  return expandRemotePath(resourceName, resource, rawPath);
+  return expandPath(machine, rawPath);
 }
 
-async function withSftp<T>(client: Client, fn: (sftp: SFTPWrapper) => Promise<T>): Promise<T> {
-  const sftp = await new Promise<SFTPWrapper>((resolve, reject) => {
-    client.sftp((err, s) => (err ? reject(err) : resolve(s)));
-  });
-  try {
-    return await fn(sftp);
-  } finally {
-    sftp.end();
-  }
-}
-
-function sftpReadFile(sftp: SFTPWrapper, path: string): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    sftp.readFile(path, (err, data) => (err ? reject(err) : resolve(data)));
-  });
-}
-
-function sftpWriteFile(sftp: SFTPWrapper, path: string, data: string | Buffer): Promise<void> {
-  return new Promise((resolve, reject) => {
-    sftp.writeFile(path, data, (err) => (err ? reject(err) : resolve()));
-  });
-}
-
-/** The subset of ssh2's SFTPWrapper that renameOverwrite needs — kept
- *  minimal so a unit test can pass a recording stub. */
-export interface SftpRenameOps {
-  rename(from: string, to: string, cb: (err?: Error | null) => void): void;
-  unlink(path: string, cb: (err?: Error | null) => void): void;
-  /** OpenSSH `posix-rename@openssh.com`. Optional: older ssh2 builds
-   *  lack the method; ssh2 also throws SYNCHRONOUSLY ("Server does not
-   *  support this extended request") when the server did not advertise
-   *  the extension. */
-  ext_openssh_rename?(from: string, to: string, cb: (err?: Error | null) => void): void;
-}
-
-export interface RenameContext {
-  /** Tool name for the error message, e.g. 'file_write'. */
-  op: string;
-  /** Resource name for the error message. */
-  resource: string;
-}
-
-/** ssh2 maps SSH_FX_FAILURE to the bare message 'Failure' (and code 4).
- *  OpenSSH's sftp-server answers that for SSH_FXP_RENAME when the target
- *  already exists. */
-function isSftpFailure(err: unknown): boolean {
-  const e = err as { code?: unknown; message?: unknown } | null;
-  return e?.code === 4 || /^Failure\b/.test(String(e?.message ?? err));
-}
-
-/** SSH_FX_NO_SUCH_FILE — ssh2 message 'No such file or directory', code 2. */
-function isSftpNoSuchFile(err: unknown): boolean {
-  const e = err as { code?: unknown; message?: unknown } | null;
-  return e?.code === 2 || /No such file/i.test(String(e?.message ?? err));
-}
-
-function isExtensionUnsupported(err: unknown): boolean {
-  return /does not support|unsupported|not supported/i.test(String((err as Error)?.message ?? err));
-}
-
-function cbToPromise(run: (cb: (err?: Error | null) => void) => void): Promise<void> {
-  return new Promise((resolve, reject) => {
-    try {
-      run((err) => (err ? reject(err) : resolve()));
-    } catch (err) {
-      // ssh2's ext_* methods throw synchronously when unsupported.
-      reject(err);
-    }
-  });
-}
+const statOrNull = (files: MachineFiles, path: string): Promise<FileStat | null> => files.stat(path).catch(() => null);
 
 /**
- * Rename `from` onto `to`, replacing `to` if it exists.
- *
- * Plain SSH_FXP_RENAME (SFTP v3, what ssh2 speaks) is *not* allowed to
- * overwrite: OpenSSH's sftp-server replies SSH_FX_FAILURE when the
- * target exists, which ssh2 surfaces as a bare `Error: Failure`. That
- * meant every tmp-file → rename write path here could create files on
- * an SSH resource but never modify them (verified live 2026-09-01).
- *
- * Strategy:
- *   1. `posix-rename@openssh.com` (ssh2: `ext_openssh_rename`) — atomic
- *      replace with POSIX semantics. Preferred whenever available.
- *   2. Extension missing / server does not support it / it answers
- *      Failure → `unlink(to)` (ENOENT ignored) then plain `rename`.
- *      Non-atomic for an instant, but correct.
- *   3. Plain rename answering Failure with no extension → same fallback.
- *
- * On final failure the error is rewritten to name the op, resource, both
- * paths and a hint — never a bare 'Failure'. `from` (the tmp file) is
- * removed best-effort, EXCEPT when we already unlinked the target: then
- * the tmp file is the only remaining copy of the content and is kept,
- * and the message says so.
+ * Replace a remote file's content atomically as an editor does: through a
+ * symlink onto its target, with the target's permission bits — the same
+ * rule as local.ts replaceFileContent (review 2026-11-30, C4/C5).
+ * `allowTarget` re-checks the write policy when a link points somewhere
+ * else.
  */
-export async function renameOverwrite(
-  sftp: SftpRenameOps,
-  from: string,
-  to: string,
-  ctx: RenameContext = { op: 'sftp', resource: 'remote' },
-): Promise<void> {
-  const plainRename = () => cbToPromise((cb) => sftp.rename(from, to, cb));
-  const unlinkTarget = async (): Promise<boolean> => {
-    try {
-      await cbToPromise((cb) => sftp.unlink(to, cb));
-      return true;
-    } catch (err) {
-      if (isSftpNoSuchFile(err)) return false;
-      throw err;
-    }
-  };
-
-  let lastErr: unknown;
-  let hint: string;
-  let targetUnlinked = false;
-
-  // Step 1: OpenSSH posix-rename extension.
-  if (typeof sftp.ext_openssh_rename === 'function') {
-    try {
-      await cbToPromise((cb) => sftp.ext_openssh_rename!(from, to, cb));
-      return;
-    } catch (err) {
-      lastErr = err;
-      if (!isExtensionUnsupported(err) && !isSftpFailure(err)) {
-        // A real error (permission denied, no such directory …) — the
-        // fallback would not fare better and might unlink the target
-        // for nothing.
-        hint = 'posix-rename@openssh.com failed';
-        await cleanupTmp(sftp, from);
-        throw enrich(ctx, from, to, err, hint);
-      }
-      logger.debug({
-        msg: 'tool.file.sftp_rename.ext_fallback',
-        resource: ctx.resource,
-        to,
-        err: String((err as Error)?.message ?? err),
-      });
-    }
-  } else {
-    // Step 3: plain rename first — it works when the target is absent.
-    try {
-      await plainRename();
-      return;
-    } catch (err) {
-      lastErr = err;
-      if (!isSftpFailure(err)) {
-        await cleanupTmp(sftp, from);
-        throw enrich(ctx, from, to, err, 'rename failed');
-      }
-    }
-  }
-
-  // Step 2: unlink target, then plain rename.
-  try {
-    targetUnlinked = await unlinkTarget();
-    await plainRename();
-    return;
-  } catch (err) {
-    lastErr = err;
-  }
-
-  if (targetUnlinked) {
-    hint =
-      `target was removed but the rename still failed — the new content is left in '${from}' ` +
-      `and the server lacks posix-rename@openssh.com`;
-    throw enrich(ctx, from, to, lastErr, hint);
-  }
-  hint = isSftpFailure(lastErr)
-    ? 'target may exist and the server lacks posix-rename@openssh.com'
-    : 'target could not be replaced and the server lacks posix-rename@openssh.com';
-  await cleanupTmp(sftp, from);
-  throw enrich(ctx, from, to, lastErr, hint);
-}
-
-function enrich(ctx: RenameContext, from: string, to: string, err: unknown, hint: string): Error {
-  const reason = String((err as Error)?.message ?? err).trim() || 'unknown error';
-  const out = new Error(
-    `${ctx.op} on '${ctx.resource}': SFTP rename of '${from}' onto '${to}' refused (${reason}) — ${hint}`,
-  );
-  (out as Error & { cause?: unknown }).cause = err;
-  return out;
-}
-
-async function cleanupTmp(sftp: SftpRenameOps, tmp: string): Promise<void> {
-  try {
-    await cbToPromise((cb) => sftp.unlink(tmp, cb));
-  } catch {
-    // best-effort — a stray .somora-tmp file is better than masking the real error
-  }
-}
-
-function sftpRename(
-  sftp: SFTPWrapper,
-  from: string,
-  to: string,
-  ctx: RenameContext,
-): Promise<void> {
-  return renameOverwrite(sftp as unknown as SftpRenameOps, from, to, ctx);
-}
-
-/**
- * Replace a remote file's content atomically (tmp + rename) as an editor
- * does: through a symlink onto its target, with the target's permission
- * bits — the same rule as local.ts replaceFileContent (review 2026-11-30,
- * C4/C5). `allowTarget` re-checks the write policy when a link points
- * somewhere else.
- */
-async function sftpReplace(
-  sftp: SFTPWrapper,
-  remotePath: string,
-  content: string,
-  ctx: RenameContext,
-  allowTarget: (target: string) => Promise<void>,
-): Promise<void> {
+async function replaceFile(files: MachineFiles, remotePath: string, content: string, ctx: WriteContext, allowTarget: (target: string) => Promise<void>): Promise<void> {
   let dest = remotePath;
-  let mode: number | undefined;
-  const st = await sftpStat(sftp, remotePath);
+  const st = await statOrNull(files, remotePath);
   if (st) {
-    dest = await new Promise<string>((res) => sftp.realpath(remotePath, (err, p) => res(err || !p ? remotePath : p)));
+    dest = (await files.realpath(remotePath).catch(() => '')) || remotePath;
     if (dest !== remotePath) await allowTarget(dest);
-    mode = st.mode & 0o7777;
   }
-  const tmp = uniqueRemoteTmp(dest);
-  await sftpWriteFile(sftp, tmp, content);
-  if (mode !== undefined) {
-    await new Promise<void>((res, rej) => sftp.chmod(tmp, mode!, (err) => (err ? rej(err) : res()))).catch(async (err) => {
-      await cleanupTmp(sftp as unknown as SftpRenameOps, tmp);
-      throw err;
-    });
-  }
-  await sftpRename(sftp, tmp, dest, ctx);
-}
-
-function sftpStat(sftp: SFTPWrapper, path: string): Promise<Stats | null> {
-  return new Promise((resolve) => {
-    sftp.stat(path, (err, stats) => (err ? resolve(null) : resolve(stats)));
-  });
-}
-
-function sftpMkdirP(sftp: SFTPWrapper, path: string): Promise<void> {
-  // SFTP doesn't have recursive mkdir built in — walk components.
-  return new Promise(async (resolve, reject) => {
-    const parts = path.split('/').filter(Boolean);
-    let acc = path.startsWith('/') ? '' : '.';
-    for (const part of parts) {
-      acc = acc === '' ? `/${part}` : posix.join(acc, part);
-      const stats = await new Promise<Stats | null>((res) => {
-        sftp.stat(acc, (err, s) => (err ? res(null) : res(s)));
-      });
-      if (stats) continue; // already exists
-      await new Promise<void>((res, rej) => {
-        sftp.mkdir(acc, (err) => (err ? rej(err) : res()));
-      }).catch((err) => {
-        // Idempotent: if another caller created it between stat+mkdir, ignore.
-        if (!String(err).includes('Failure')) reject(err);
-      });
-    }
-    resolve();
-  });
+  await files.replace(dest, content, st ? st.mode & 0o7777 : undefined, ctx);
 }
 
 /** Largest remote file file_read downloads (images and PDFs are scaled
@@ -338,32 +83,27 @@ export const REMOTE_READ_MAX_BYTES = 64 * 1024 * 1024;
  *  text path applies. Refuses files over REMOTE_READ_MAX_BYTES before
  *  transferring anything. */
 export async function remoteFetch(args: {
-  resourceName: string;
-  resource: SshResource;
+  machine: Machine;
+  resource: Resource;
   path: string;
 }): Promise<{ remotePath: string; buf: Buffer }> {
-  const client = await getConnection(args.resourceName, args.resource);
-  const remotePath = await resolveRemotePath(args.path, args.resourceName, args.resource);
-  const remoteHome = await getResourceHome(args.resourceName, args.resource);
+  const remotePath = await resolveRemotePath(args.path, args.machine, args.resource);
+  const remoteHome = await args.machine.home();
   const policy = checkRemoteReadAllowed(remotePath, remoteHome);
   if (!policy.ok) throw new Error(policy.reason);
-  const realPolicy = checkRemoteReadAllowed(await remoteRealpath(client, remotePath), remoteHome);
+  const realPolicy = checkRemoteReadAllowed(await remoteRealpath(args.machine, remotePath), remoteHome);
   if (!realPolicy.ok) throw new Error(realPolicy.reason);
-  const buf = await withSftp(client, async (sftp) => {
-    const st = await new Promise<Stats>((resolve, reject) =>
-      sftp.stat(remotePath, (err, s) =>
-        err
-          ? reject(/no such file/i.test(String(err.message)) ? new Error(`file_read: no such file: ${args.resourceName}:${remotePath}`) : err)
-          : resolve(s),
-      ),
-    );
+  const buf = await args.machine.files(async (files) => {
+    const st = await files.stat(remotePath).catch((err: Error) => {
+      throw isNoSuchFile(err) ? new Error(`file_read: no such file: ${args.machine.name}:${remotePath}`) : err;
+    });
     if (st.size > REMOTE_READ_MAX_BYTES) {
       throw new Error(
-        `file_read: ${remotePath} on ${args.resourceName} is ${st.size} bytes, more than file_read downloads (${REMOTE_READ_MAX_BYTES}). ` +
+        `file_read: ${remotePath} on ${args.machine.name} is ${st.size} bytes, more than file_read downloads (${REMOTE_READ_MAX_BYTES}). ` +
           'Narrow it on the remote first (head, tail, grep, ffmpeg for a frame) and read the result.',
       );
     }
-    return sftpReadFile(sftp, remotePath);
+    return files.read(remotePath);
   });
   return { remotePath, buf };
 }
@@ -380,57 +120,56 @@ export function remoteTextResult(remotePath: string, buf: Buffer, offset?: numbe
 
 /** Remote write policy (see checkRemoteWriteAllowed). remoteWrite and
  *  remotePatch ran none before 2026-09-21. */
-async function assertRemoteWriteAllowed(remotePath: string, resourceName: string, resource: SshResource): Promise<void> {
-  const remoteHome = await getResourceHome(resourceName, resource);
+async function assertRemoteWriteAllowed(remotePath: string, machine: Machine): Promise<void> {
+  const remoteHome = await machine.home();
   const policy = checkRemoteWriteAllowed(remotePath, remoteHome);
   if (!policy.ok) throw new Error(policy.reason);
 }
 
 export async function remoteWrite(args: {
-  resourceName: string;
-  resource: SshResource;
+  machine: Machine;
+  resource: Resource;
   path: string;
   content: string;
   mode: 'create' | 'overwrite' | 'append';
 }): Promise<WriteResult> {
-  const client = await getConnection(args.resourceName, args.resource);
-  const remotePath = await resolveRemotePath(args.path, args.resourceName, args.resource);
-  await assertRemoteWriteAllowed(remotePath, args.resourceName, args.resource);
+  const remotePath = await resolveRemotePath(args.path, args.machine, args.resource);
+  await assertRemoteWriteAllowed(remotePath, args.machine);
   const parent = posix.dirname(remotePath);
 
-  await withSftp(client, async (sftp) => {
+  await args.machine.files(async (files) => {
     if (parent && parent !== '/' && parent !== '.') {
-      await sftpMkdirP(sftp, parent);
+      await files.mkdir(parent);
     }
-    const exists = (await sftpStat(sftp, remotePath)) !== null;
+    const exists = (await statOrNull(files, remotePath)) !== null;
     if (args.mode === 'create' && exists) {
-      throw new Error(`file_write: '${args.path}' already exists on '${args.resourceName}'`);
+      throw new Error(`file_write: '${args.path}' already exists on '${args.machine.name}'`);
     }
-    const ctx = { op: 'file_write', resource: args.resourceName };
+    const ctx = { op: 'file_write', resource: args.machine.name };
     if (args.mode === 'append' && exists) {
-      // A real append (SFTP open with append): two appenders both keep
+      // A real append: two appenders both keep
       // their line, where read + rewrite kept only the last (C2).
-      const existing = (await sftpReadFile(sftp, remotePath)).toString('utf8');
+      const existing = (await files.read(remotePath)).toString('utf8');
       const sep = existing.endsWith('\n') || existing.length === 0 ? '' : '\n';
-      await new Promise<void>((res, rej) => sftp.appendFile(remotePath, sep + args.content, (err) => (err ? rej(err) : res())));
+      await files.append(remotePath, sep + args.content);
     } else if (args.mode === 'create') {
       // Exclusive create: refused, not overwritten, when another caller
       // made the file since the check above (C3).
       try {
-        await new Promise<void>((res, rej) => sftp.writeFile(remotePath, args.content, { flag: 'wx' }, (err) => (err ? rej(err) : res())));
+        await files.create(remotePath, args.content);
       } catch (err) {
-        if ((await sftpStat(sftp, remotePath)) !== null) throw new Error(`file_write: '${args.path}' already exists on '${args.resourceName}'`);
+        if ((await statOrNull(files, remotePath)) !== null) throw new Error(`file_write: '${args.path}' already exists on '${args.machine.name}'`);
         throw err;
       }
     } else {
-      await sftpReplace(sftp, remotePath, args.content, ctx, (t) => assertRemoteWriteAllowed(t, args.resourceName, args.resource));
+      await replaceFile(files, remotePath, args.content, ctx, (t) => assertRemoteWriteAllowed(t, args.machine));
     }
   });
 
-  const finalStats = await withSftp(client, (sftp) => sftpStat(sftp, remotePath));
+  const finalStats = await args.machine.files((files) => statOrNull(files, remotePath));
   logger.info({
     msg: 'tool.file_write.remote',
-    resource: args.resourceName,
+    resource: args.machine.name,
     path: remotePath,
     mode: args.mode,
     bytes: finalStats?.size ?? 0,
@@ -444,65 +183,63 @@ export async function remoteWrite(args: {
 }
 
 export async function remotePatch(args: {
-  resourceName: string;
-  resource: SshResource;
+  machine: Machine;
+  resource: Resource;
   path: string;
   oldString: string;
   newString: string;
   replaceAll: boolean;
 }): Promise<PatchResult> {
-  const client = await getConnection(args.resourceName, args.resource);
-  const remotePath = await resolveRemotePath(args.path, args.resourceName, args.resource);
-  await assertRemoteWriteAllowed(remotePath, args.resourceName, args.resource);
+  const remotePath = await resolveRemotePath(args.path, args.machine, args.resource);
+  await assertRemoteWriteAllowed(remotePath, args.machine);
 
-  return withSftp(client, async (sftp) => {
-    const stats = await sftpStat(sftp, remotePath);
-    if (!stats) throw new Error(`file_patch: '${args.path}' does not exist on '${args.resourceName}'`);
-    const original = (await sftpReadFile(sftp, remotePath)).toString('utf8');
+  return args.machine.files(async (files) => {
+    const stats = await statOrNull(files, remotePath);
+    if (!stats) throw new Error(`file_patch: '${args.path}' does not exist on '${args.machine.name}'`);
+    const original = (await files.read(remotePath)).toString('utf8');
     const { updated, ...described } = applyPatch(
       original,
       args.oldString,
       args.newString,
       args.replaceAll,
       true,
-      `in '${args.path}' on '${args.resourceName}'`,
+      `in '${args.path}' on '${args.machine.name}'`,
     );
-    await sftpReplace(sftp, remotePath, updated, { op: 'file_patch', resource: args.resourceName }, (t) => assertRemoteWriteAllowed(t, args.resourceName, args.resource));
+    await replaceFile(files, remotePath, updated, { op: 'file_patch', resource: args.machine.name }, (t) => assertRemoteWriteAllowed(t, args.machine));
     return { path: remotePath, bytes: Buffer.byteLength(updated, 'utf8'), ...described };
   });
 }
 
 /**
- * Remote search via SSH-exec'd ripgrep. SFTP has no content-search
+ * Remote search with ripgrep there. File access has no content-search
  * primitive so we route through exec. JSON output for stable parsing
  * regardless of locale.
  */
 export async function remoteSearch(args: {
-  resourceName: string;
-  resource: SshResource;
+  machine: Machine;
+  resource: Resource;
   pattern: string;
   path?: string;
   limit?: number;
 } & SearchOptions): Promise<SearchResult> {
-  const client = await getConnection(args.resourceName, args.resource);
   const limit = args.limit ?? 50;
   // file_search routes through ssh-exec'd ripgrep, which runs in a
   // login shell — that one DOES expand `~`. So passing
   // `resource.workspace ?? '.'` literal is fine here even with a
-  // tilde, no SFTP-resolution needed. Only relative path-args go
+  // tilde, no resolution needed. Only relative path-args go
   // through resolveRemotePath for absolute disambiguation.
   // No path: '.' — the resolver puts the workspace in front itself
   // (also a `~/proj` one, which quoted for the shell below was never
   // expanded and rg found nothing). Passing the workspace here applied a
   // relative one twice (codex review).
-  const remotePath = await resolveRemotePath(args.path ?? '.', args.resourceName, args.resource);
+  const remotePath = await resolveRemotePath(args.path ?? '.', args.machine, args.resource);
   // Block searching inside remote credential stores — file_search reads
   // and returns file contents (match lines), so it's a read path. Only
   // the model-supplied explicit path is checked; the workspace default
-  // is operator-configured. The path is already SFTP-resolved to an
+  // is operator-configured. The path is already resolved to an
   // absolute when args.path is set. (Juni-Audit 2026-06.)
-  const remoteHome = await getResourceHome(args.resourceName, args.resource);
-  for (const p of [remotePath, await remoteRealpath(client, remotePath)]) {
+  const remoteHome = await args.machine.home();
+  for (const p of [remotePath, await remoteRealpath(args.machine, remotePath)]) {
     const policy = checkRemoteReadAllowed(p, remoteHome);
     if (!policy.ok) throw new Error(policy.reason);
   }
@@ -511,7 +248,7 @@ export async function remoteSearch(args: {
   // hits, as the local search does.
   const allowed = (path: string): boolean => checkRemoteReadAllowed(path.startsWith('/') ? path : `${remotePath.replace(/\/+$/, '')}/${path}`, remoteHome).ok;
   const cmd = `rg ${rgArgs(args.pattern, limit, args).map(shQ).join(' ')} -- ${shQ(remotePath)}`;
-  const result = await remoteExec(client, cmd, { timeoutMs: 30_000 });
+  const result = await args.machine.run(cmd, { timeoutMs: 30_000 });
   if (result.code !== 0 && result.stdout === '') {
     // rg returns 1 when no matches — empty hits, not an error.
     if (result.code === 1) {
@@ -520,7 +257,7 @@ export async function remoteSearch(args: {
     // 127 = command not found
     if (result.code === 127 || result.stderr.includes('command not found') || result.stderr.includes('No such file')) {
       throw new Error(
-        `file_search on '${args.resourceName}': ripgrep (rg) not installed. ` +
+        `file_search on '${args.machine.name}': ripgrep (rg) not installed. ` +
           `Install via the remote's package manager — e.g. ` +
           `'brew install ripgrep' (macOS), ` +
           `'apt install ripgrep' (Debian/Ubuntu), ` +
@@ -528,7 +265,7 @@ export async function remoteSearch(args: {
           `'pacman -S ripgrep' (Arch).`,
       );
     }
-    throw new Error(`file_search on '${args.resourceName}': rg exited ${result.code}: ${result.stderr.slice(0, 300)}`);
+    throw new Error(`file_search on '${args.machine.name}': rg exited ${result.code}: ${result.stderr.slice(0, 300)}`);
   }
   if (args.filesOnly) {
     const all = result.stdout.split('\n').filter((l) => l.trim() !== '' && allowed(l.trim()));
@@ -549,68 +286,66 @@ function shQ(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-/** The path with symlinks resolved on the remote (SFTP realpath), or the
+/** The path with symlinks resolved on the remote or the
  *  path itself when it does not exist yet. The read policy is checked on
  *  this one too: locally symlinks are resolved before the check, and
  *  `~/k -> ~/.ssh/id_ed25519` was readable remotely (Fable review
  *  2026-11-10 Nr. 11). */
-async function remoteRealpath(client: Client, path: string): Promise<string> {
-  try {
-    return await withSftp(client, (sftp) => new Promise<string>((res, rej) => sftp.realpath(path, (err, p) => (err ? rej(err) : res(p)))));
-  } catch {
-    return path;
-  }
+function remoteRealpath(machine: Machine, path: string): Promise<string> {
+  return machine
+    .files((files) => files.realpath(path))
+    .catch((err) => {
+      // Only a missing path. After a broken connection the next call gets
+      // a new one, and a link nobody resolved would pass the policy.
+      if (isNoSuchFile(err)) return path;
+      throw err;
+    });
 }
 
 // ─────────────────────────────────────────────────────────────────────
-// remoteList — file_list over SFTP
+// remoteList — file_list
 // ─────────────────────────────────────────────────────────────────────
 
 const REMOTE_LIST_HARD_CAP = 5_000;
 
 export async function remoteList(args: {
-  resourceName: string;
-  resource: SshResource;
+  machine: Machine;
+  resource: Resource;
   path: string;
   recursive?: boolean;
   sortBy?: 'mtime' | 'name' | 'size';
   limit?: number;
   glob?: string;
   /** Default true: recursive listings skip .gitignore'd paths via
-   *  `rg --files` on the remote when rg is there; otherwise SFTP walk. */
+   *  `rg --files` on the remote when rg is there; otherwise a walk. */
   respectGitignore?: boolean;
 }): Promise<ListResult> {
-  const fullPath = await resolveRemotePath(args.path, args.resourceName, args.resource);
+  const fullPath = await resolveRemotePath(args.path, args.machine, args.resource);
   // Block listing inside remote credential stores — directory listings
   // of ~/.ssh etc. leak key filenames; the local list path enforces the
   // same. (Juni-Audit 2026-06.)
-  const remoteHome = await getResourceHome(args.resourceName, args.resource);
+  const remoteHome = await args.machine.home();
   const listPolicy = checkRemoteReadAllowed(fullPath, remoteHome);
   if (!listPolicy.ok) throw new Error(listPolicy.reason);
-  const conn = await getConnection(args.resourceName, args.resource);
   const recursive = Boolean(args.recursive);
   const matchGlob = args.glob ? compileGlob(args.glob) : null;
   const sortBy = args.sortBy ?? 'name';
   const limit = Math.min(args.limit ?? 200, REMOTE_LIST_HARD_CAP);
 
   const collected: ListEntry[] = [];
-  await withSftp(conn, async (sftp) => {
-    // Resolve `~` once on the server so we have an absolute root for
-    // workspace-relative output. SFTP's realpath does this server-side.
-    const realRoot = await new Promise<string>((res, rej) => {
-      sftp.realpath(fullPath, (err, p) => (err ? rej(err) : res(p)));
-    });
+  await args.machine.files(async (files) => {
+    const realRoot = await files.realpath(fullPath);
     // A symlink to a blocked folder is listed as that folder.
     const realPolicy = checkRemoteReadAllowed(realRoot, remoteHome);
     if (!realPolicy.ok) throw new Error(realPolicy.reason);
     if (recursive && args.respectGitignore !== false) {
-      const files = await remoteRgFiles(conn, realRoot);
-      if (files !== null) {
-        await collectFromRemoteFileList(sftp, realRoot, files, collected, matchGlob);
+      const found = await remoteRgFiles(args.machine, realRoot);
+      if (found !== null) {
+        await collectFromRemoteFileList(files, realRoot, found, collected, matchGlob);
         return;
       }
     }
-    await walkSftp(sftp, realRoot, realRoot, recursive, collected, matchGlob);
+    await walk(files, realRoot, realRoot, recursive, collected, matchGlob);
   });
 
   collected.sort((a, b) => {
@@ -634,42 +369,40 @@ export async function remoteList(args: {
  * Compiled glob — keeps the original-string `hasSlash` flag alongside
  * the RegExp because the regex source itself is unreliable for that
  * check (the compiled `[^/]*` always contains `/`). hasSlash decides
- * whether walkSftp matches against the relative path or just basename.
+ * whether walk matches against the relative path or just basename.
  */
 interface CompiledGlob {
   re: RegExp;
   hasSlash: boolean;
 }
 
-async function walkSftp(
-  sftp: SFTPWrapper,
+async function walk(
+  files: MachineFiles,
   root: string,
   current: string,
   recursive: boolean,
   out: ListEntry[],
   glob: CompiledGlob | null,
 ): Promise<void> {
-  const dirents = await new Promise<{ filename: string; attrs: { size: number; mtime: number; atime: number; mode: number } }[]>((resolve) => {
-    sftp.readdir(current, (err, list) => (err ? resolve([]) : resolve(list as never)));
-  });
+  const dirents = await files.readdir(current).catch(() => []);
   for (const d of dirents) {
-    if (d.filename.startsWith('.')) {
-      if (!glob || !glob.re.test(d.filename)) continue;
+    if (d.name.startsWith('.')) {
+      if (!glob || !glob.re.test(d.name)) continue;
     }
-    const full = posix.join(current, d.filename);
-    // SFTP returns mode bits; check directory via S_IFDIR (0o040000).
-    const isDir = (d.attrs.mode & 0o170000) === 0o040000;
-    const isFile = (d.attrs.mode & 0o170000) === 0o100000;
+    const full = posix.join(current, d.name);
+    // Mode bits: a directory is S_IFDIR (0o040000).
+    const isDir = (d.mode & 0o170000) === 0o040000;
+    const isFile = (d.mode & 0o170000) === 0o100000;
     const type: ListEntry['type'] = isDir ? 'dir' : isFile ? 'file' : 'other';
     if (glob) {
       // Without `/` in the user's pattern → basename match (so `*.md`
       // recursively finds files in subdirs). With `/` → match against
       // path relative to listing root (so `notes/*.md` is positional).
       const rel = posix.relative(root, full);
-      const target = glob.hasSlash ? rel : d.filename;
+      const target = glob.hasSlash ? rel : d.name;
       if (!glob.re.test(target)) {
         if (type === 'dir' && recursive) {
-          await walkSftp(sftp, root, full, recursive, out, glob);
+          await walk(files, root, full, recursive, out, glob);
         }
         continue;
       }
@@ -678,23 +411,22 @@ async function walkSftp(
       path: full,
       workspace_relative: null,
       type,
-      size: d.attrs.size,
-      // SFTP gives seconds; ms for parity with local.
-      mtime: d.attrs.mtime * 1000,
-      ctime: d.attrs.mtime * 1000, // SFTP doesn't expose ctime portably
+      size: d.size,
+      // Seconds; ms for parity with local.
+      mtime: d.mtime * 1000,
+      ctime: d.mtime * 1000, // not told by every machine
     });
     if (out.length >= REMOTE_LIST_HARD_CAP) return;
     if (type === 'dir' && recursive) {
-      await walkSftp(sftp, root, full, recursive, out, glob);
+      await walk(files, root, full, recursive, out, glob);
     }
   }
 }
 
 /** `rg --files` on the remote host — relative paths, or null when rg is
- *  missing there (the SFTP walk then takes over, without ignore rules). */
-async function remoteRgFiles(client: Client, root: string): Promise<string[] | null> {
-  const result = await remoteExec(
-    client,
+ *  missing there (the walk then takes over, without ignore rules). */
+async function remoteRgFiles(machine: Machine, root: string): Promise<string[] | null> {
+  const result = await machine.run(
     `rg --files --no-messages --no-require-git -- ${shQ(root)}`,
     { timeoutMs: 30_000 },
   );
@@ -707,14 +439,14 @@ async function remoteRgFiles(client: Client, root: string): Promise<string[] | n
 }
 
 async function collectFromRemoteFileList(
-  sftp: SFTPWrapper,
+  files: MachineFiles,
   root: string,
-  files: string[],
+  found: string[],
   out: ListEntry[],
   glob: CompiledGlob | null,
 ): Promise<void> {
   const dirs = new Set<string>();
-  for (const rel of files) {
+  for (const rel of found) {
     let parent = posix.dirname(rel);
     while (parent && parent !== '.' && !dirs.has(parent)) {
       dirs.add(parent);
@@ -723,7 +455,7 @@ async function collectFromRemoteFileList(
   }
   const candidates = [
     ...[...dirs].map((rel) => ({ rel, type: 'dir' as const })),
-    ...files.map((rel) => ({ rel, type: 'file' as const })),
+    ...found.map((rel) => ({ rel, type: 'file' as const })),
   ];
   for (const c of candidates) {
     if (glob) {
@@ -731,7 +463,7 @@ async function collectFromRemoteFileList(
       if (!glob.re.test(target)) continue;
     }
     const full = posix.join(root, c.rel);
-    const st = await sftpStat(sftp, full);
+    const st = await statOrNull(files, full);
     if (!st) continue;
     out.push({
       path: full,
@@ -747,7 +479,7 @@ async function collectFromRemoteFileList(
 
 function compileGlob(glob: string): CompiledGlob {
   // hasSlash captures the user's intent BEFORE we expand the pattern —
-  // walkSftp uses it to decide basename vs relative-path matching.
+  // walk uses it to decide basename vs relative-path matching.
   // The compiled regex source has `/` from `[^/]*` so it can't tell us.
   const hasSlash = glob.includes('/');
   const escaped = glob.replace(/[.+^${}()|[\]\\]/g, '\\$&');

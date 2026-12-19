@@ -1,16 +1,13 @@
-// The tmux sessions somora started on SSH resources, for the person: the
-// web client's tmux app lists them beside the local ones and attaches to
-// them over the resource's SSH connection. Only sessions with an origin
+// The tmux sessions somora started on resources, for the person: the web
+// client's tmux app lists them beside the local ones and attaches to
+// them over the resource's connection. Only sessions with an origin
 // count (somora started them there); nothing else on a resource is
 // listed or opened. Agents reach remote sessions through the tmux tool
 // with their own resource visibility; this is the person's view, who
 // owns the configuration.
 
-import type { Client } from 'ssh2';
-import { getFreshConfig } from '../config/loader.ts';
-import type { SshResource } from '../config/types.ts';
-import { getConnection, remoteExec } from '../ssh/index.ts';
-import { holdConnection } from '../ssh/pool.ts';
+import { personMachine } from '../machines/index.ts';
+import type { MachineTerminal, TerminalHandlers } from '../machines/types.ts';
 import { logger } from '../server/logger.ts';
 import { listTmuxOrigins, type TmuxOrigin } from './origin-store.ts';
 import { parseTmuxList, TMUX_LIST_FORMAT, type TmuxSessionInfo } from './list.ts';
@@ -25,14 +22,6 @@ export function shQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-/** The SSH resource of that name, as the person configured it. */
-export async function personSshResource(target: string): Promise<SshResource | null> {
-  const config = await getFreshConfig();
-  const r = (config.resources as Record<string, { type?: string; externalOnly?: boolean } | undefined>)[target];
-  if (!r || r.type !== 'ssh' || r.externalOnly) return null;
-  return r as SshResource;
-}
-
 /** tmux on a resource, told the terminal speaks UTF-8. An SSH exec
  *  carries no locale (a Mac then runs in "C"): tmux would print the tabs
  *  of a list format as `_` and draw a coding agent's screen without its
@@ -43,12 +32,11 @@ export interface RemoteRun {
   (target: string, command: string, timeoutMs: number): Promise<{ ok: boolean; stdout: string; stderr: string }>;
 }
 
-/** Run a command on a resource over its pooled SSH connection. */
-const sshRun: RemoteRun = async (target, command, timeoutMs) => {
-  const resource = await personSshResource(target);
-  if (!resource) throw new Error(`'${target}' is not a configured SSH resource`);
-  const conn = await getConnection(target, resource);
-  const r = await remoteExec(conn, REMOTE_PATH_PREFIX + command, { timeoutMs });
+/** Run a command on a resource. */
+const machineRun: RemoteRun = async (target, command, timeoutMs) => {
+  const machine = await personMachine(target);
+  if (!machine) throw new Error(`'${target}' is not a configured resource`);
+  const r = await machine.run(REMOTE_PATH_PREFIX + command, { timeoutMs });
   // A cut-off listing is not evidence that the sessions past the cut ended.
   if (r.truncated) return { ok: false, stdout: '', stderr: 'output too long, cut off' };
   return { ok: r.code === 0, stdout: r.stdout, stderr: r.stderr };
@@ -177,7 +165,7 @@ async function askTarget(target: string, origins: TmuxOrigin[], run: RemoteRun, 
  *  each with its `target`. Only resources with such sessions are asked,
  *  side by side, each with a short time limit. */
 export async function listRemoteTmuxSessions(opts: { run?: RemoteRun; fresh?: boolean; target?: string; maxWaitMs?: number } = {}): Promise<RemoteListing> {
-  const run = opts.run ?? sshRun;
+  const run = opts.run ?? machineRun;
   const byTarget = new Map<string, TmuxOrigin[]>();
   for (const o of listTmuxOrigins('remote')) {
     if (!o.target || (opts.target && o.target !== opts.target) || gone.has(goneKey(o))) continue;
@@ -204,7 +192,7 @@ export async function listRemoteTmuxSessions(opts: { run?: RemoteRun; fresh?: bo
 
 /** A session's window size plus its status line on a resource: the
  *  client size that shows all of it. Null when tmux cannot say. */
-export async function remoteFullViewSize(target: string, name: string, run: RemoteRun = sshRun): Promise<{ cols: number; rows: number } | null> {
+export async function remoteFullViewSize(target: string, name: string, run: RemoteRun = machineRun): Promise<{ cols: number; rows: number } | null> {
   try {
     const r = await run(target, `${REMOTE_TMUX} display-message -p -t ${shQuote(`=${name}:`)} '#{window_width} #{window_height} #{status}'`, LIST_TIMEOUT_MS);
     if (!r.ok) return null;
@@ -232,79 +220,17 @@ export function attachCommand(name: string, expect: { sessionId: string; created
   return `[ "$(${REMOTE_TMUX} display-message -p -t ${shQuote(`=${name}:`)} ${shQuote(fmt)} 2>/dev/null)" = ${shQuote(want)} ] || { echo 'this tmux session was started anew meanwhile' >&2; exit 3; }; ${attach(`=${name}`)}`;
 }
 
-/** A terminal attached to a remote tmux session: what the WebSocket
- *  bridge writes to, resizes and ends (the same shape as a local PTY). */
-export interface RemoteTerm {
-  write(s: string): void;
-  resize(cols: number, rows: number): void;
-  kill(): void;
-}
-
-/** `tmux attach-session` on the resource in an SSH PTY. A session somora
- *  created keeps its own size (`-f ignore-size`), as locally. The SSH
- *  connection is held while the terminal is open. */
+/** `tmux attach-session` on the resource in a terminal of its own. A session
+ *  somora created keeps its own size (`-f ignore-size`), as locally. */
 export async function attachRemoteTmux(
   target: string,
   name: string,
   /** The session as the listing saw it: only that one is attached, not
    *  another started under its name in between. */
   expect: { sessionId: string; createdEpoch: number | null } | null,
-  handlers: { onData(data: Buffer): void; onExit(reason: string, lost: boolean): void },
-): Promise<RemoteTerm> {
-  const resource = await personSshResource(target);
-  if (!resource) throw new Error(`'${target}' is not a configured SSH resource`);
-  const held = await holdConnection(target, resource);
-  const client: Client = held.client;
-  const command = REMOTE_PATH_PREFIX + attachCommand(name, expect);
-  return new Promise<RemoteTerm>((resolve, reject) => {
-    const opened = (err: Error | undefined, stream: import('ssh2').ClientChannel) => {
-      if (err) {
-        held.release();
-        reject(err);
-        return;
-      }
-      let ended = false;
-      let exited = false;
-      // `lost`: the SSH channel went away without tmux exiting (network,
-      // the pool reconnecting): the session is still there, the client
-      // should attach again rather than show it as ended.
-      const end = (reason: string, lost: boolean) => {
-        if (ended) return;
-        ended = true;
-        held.release();
-        handlers.onExit(reason, lost);
-      };
-      stream.on('data', (d: Buffer) => handlers.onData(d));
-      stream.stderr.on('data', (d: Buffer) => handlers.onData(d));
-      stream.on('exit', (code: number | null) => {
-        exited = true;
-        end(`tmux exited (${code ?? 'signal'})`, false);
-      });
-      stream.on('close', () => end(exited ? 'tmux exited' : `connection to ${target} lost`, !exited));
-      stream.on('error', (e: Error) => end(`ssh: ${e.message}`, true));
-      resolve({
-        write: (s) => {
-          if (!ended) stream.write(s);
-        },
-        resize: (cols, rows) => {
-          if (!ended) stream.setWindow(rows, cols, 0, 0);
-        },
-        kill: () => {
-          try {
-            stream.close();
-          } catch {
-            /* already closed */
-          }
-          end('closed', false);
-        },
-      });
-    };
-    try {
-      client.exec(command, { pty: { term: 'xterm-256color', cols: 80, rows: 24 } }, opened);
-    } catch (err) {
-      // ssh2 throws at once when the connection is already gone.
-      held.release();
-      reject(err as Error);
-    }
-  });
+  handlers: TerminalHandlers,
+): Promise<MachineTerminal> {
+  const machine = await personMachine(target);
+  if (!machine) throw new Error(`'${target}' is not a configured resource`);
+  return machine.openTerminal(REMOTE_PATH_PREFIX + attachCommand(name, expect), 'tmux', handlers);
 }

@@ -5,7 +5,7 @@
 
 import { z } from 'zod';
 import { logger } from '../../server/logger.ts';
-import { getConnection, remoteExec } from '../../ssh/index.ts';
+import { machineOf } from '../../machines/index.ts';
 import type { ToolDefinition } from '../types.ts';
 import { resolveVisibleResourceFresh, visibleResourcesForAgentFresh } from './visibility.ts';
 
@@ -119,19 +119,8 @@ export const resourceTest: ToolDefinition<z.infer<typeof TestInput>> = {
         error: `resource '${input.name}' not configured or denied for this agent`,
       };
     }
-    if (resource.type !== 'ssh') {
-      return {
-        ok: false,
-        resource: input.name,
-        host: resource.host,
-        ms: Date.now() - start,
-        error: `resource type '${resource.type}' not supported yet`,
-      };
-    }
     try {
-      const client = await getConnection(input.name, resource);
-      const result = await remoteExec(
-        client,
+      const result = await machineOf(input.name, resource).run(
         // POSIX-portable. uptime -p is GNU-specific; we ignore non-zero
         // for the uptime line since some BSDs don't have -p.
         'whoami && hostname && uname -srm && (uptime -p 2>/dev/null || uptime)',

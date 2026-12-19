@@ -1,0 +1,77 @@
+// A machine somora reaches over SSH (resources with `type: ssh`).
+
+import type { ClientChannel } from 'ssh2';
+import type { SshResource } from '../config/types.ts';
+import { getConnection, getResourceHome, remoteExec } from '../ssh/index.ts';
+import { holdConnection } from '../ssh/pool.ts';
+import { withSshFiles } from './ssh-files.ts';
+import { sshJobs } from './ssh-jobs.ts';
+import type { Machine, MachineTerminal, TerminalHandlers } from './types.ts';
+
+export function sshMachine(name: string, resource: SshResource): Machine {
+  const run: Machine['run'] = async (command, opts) => remoteExec(await getConnection(name, resource), command, opts);
+  return {
+    name,
+    home: () => getResourceHome(name, resource),
+    run,
+    openTerminal: (command, what, handlers) => openTerminal(name, resource, command, what, handlers),
+    files: async (fn) => withSshFiles(await getConnection(name, resource), fn),
+    jobs: sshJobs(name, run),
+  };
+}
+
+/** The command in an SSH PTY. The connection is held while it is open. */
+async function openTerminal(name: string, resource: SshResource, command: string, what: string, handlers: TerminalHandlers): Promise<MachineTerminal> {
+  const held = await holdConnection(name, resource);
+  return new Promise<MachineTerminal>((resolve, reject) => {
+    const opened = (err: Error | undefined, stream: ClientChannel) => {
+      if (err) {
+        held.release();
+        reject(err);
+        return;
+      }
+      let ended = false;
+      let exited = false;
+      // `lost`: the SSH channel went away without tmux exiting (network,
+      // the pool reconnecting): the session is still there, the client
+      // should attach again rather than show it as ended.
+      const end = (reason: string, lost: boolean) => {
+        if (ended) return;
+        ended = true;
+        held.release();
+        handlers.onExit(reason, lost);
+      };
+      stream.on('data', (d: Buffer) => handlers.onData(d));
+      stream.stderr.on('data', (d: Buffer) => handlers.onData(d));
+      stream.on('exit', (code: number | null) => {
+        exited = true;
+        end(`${what} exited (${code ?? 'signal'})`, false);
+      });
+      stream.on('close', () => end(exited ? `${what} exited` : `connection to ${name} lost`, !exited));
+      stream.on('error', (e: Error) => end(`ssh: ${e.message}`, true));
+      resolve({
+        write: (s) => {
+          if (!ended) stream.write(s);
+        },
+        resize: (cols, rows) => {
+          if (!ended) stream.setWindow(rows, cols, 0, 0);
+        },
+        kill: () => {
+          try {
+            stream.close();
+          } catch {
+            /* already closed */
+          }
+          end('closed', false);
+        },
+      });
+    };
+    try {
+      held.client.exec(command, { pty: { term: 'xterm-256color', cols: 80, rows: 24 } }, opened);
+    } catch (err) {
+      // ssh2 throws at once when the connection is already gone.
+      held.release();
+      reject(err as Error);
+    }
+  });
+}

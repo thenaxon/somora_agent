@@ -4,7 +4,7 @@
 // Run: npx tsx src/tools/file/remote-rename.test.mts
 
 import assert from 'node:assert/strict';
-import { renameOverwrite, type SftpRenameOps } from './remote.ts';
+import { renameOverwrite, type SftpRenameOps } from '../../machines/ssh-files.ts';
 
 let pass = 0;
 let fail = 0;

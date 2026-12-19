@@ -12,8 +12,7 @@
 // daemon over short ssh connections. Network blip between calls
 // = no problem; the session keeps running on the remote.
 
-import { getConnection, remoteExec } from '../../ssh/index.ts';
-import { resolveVisibleResourceFresh } from '../resources/visibility.ts';
+import { agentMachine } from '../../machines/index.ts';
 import { logger } from '../../server/logger.ts';
 import { AGENT_PANE_SIZE, fixWindowSize } from './local.ts';
 import { REMOTE_PATH_PREFIX } from '../../tmux/remote-sessions.ts';
@@ -63,18 +62,14 @@ async function runRemoteTmux(
   command: string,
   timeoutMs: number = 10_000,
 ): Promise<TmuxRemoteResult> {
-  const resource = await resolveVisibleResourceFresh(agent, target);
-  if (!resource) {
+  const there = await agentMachine(agent, target);
+  if (!there) {
     throw new Error(
       `tmux: target '${target}' is not a configured resource (or denied for this agent). ` +
         `Use resource_list to see available targets.`,
     );
   }
-  if (resource.type !== 'ssh') {
-    throw new Error(`tmux: resource '${target}' has unsupported type '${resource.type}'`);
-  }
-  const conn = await getConnection(target, resource);
-  const r = await remoteExec(conn, REMOTE_PATH_PREFIX + command, { timeoutMs });
+  const r = await there.machine.run(REMOTE_PATH_PREFIX + command, { timeoutMs });
   return {
     ok: r.code === 0,
     exit_code: r.code,

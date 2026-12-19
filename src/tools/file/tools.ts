@@ -17,7 +17,7 @@ import { readFileSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
 import { configPath, validateConfigText } from '../../config/loader.ts';
 import type { ContentBlock } from '../../multimodal/blocks.ts';
-import { resolveVisibleResourceFresh } from '../resources/visibility.ts';
+import { agentMachine } from '../../machines/index.ts';
 import type { MultimodalToolResult, ToolContext, ToolDefinition } from '../types.ts';
 import { localList, localPatch, localRead, localSearch, localWrite } from './local.ts';
 import { lspAfterWrite, lspTouch } from './lsp-hook.ts';
@@ -127,7 +127,7 @@ const TargetField = z
       'Note: file_search requires `rg` (ripgrep) on the target machine.',
   );
 
-async function resolveSshTarget(args: {
+async function resolveTarget(args: {
   ctx: { agent: string };
   target: string;
 }) {
@@ -135,14 +135,11 @@ async function resolveSshTarget(args: {
   // entries without a server restart (parity with resource_list /
   // resource_test). ctx.config is no longer needed here — the lazy
   // hot-reload cache in config/loader.ts handles it.
-  const resource = await resolveVisibleResourceFresh(args.ctx.agent, args.target);
-  if (!resource) {
+  const there = await agentMachine(args.ctx.agent, args.target);
+  if (!there) {
     throw new Error(`file_*: target '${args.target}' is not a configured resource (or denied for this agent). Use resource_list to see available targets.`);
   }
-  if (resource.type !== 'ssh') {
-    throw new Error(`file_*: resource '${args.target}' has unsupported type '${resource.type}'`);
-  }
-  return resource;
+  return there;
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -296,8 +293,8 @@ export const fileRead: ToolDefinition<z.infer<typeof ReadInput>> = {
     // kind. A picture or PDF used to come back as its bytes decoded as
     // text — hundreds of thousands of characters of noise in the model's
     // context, and a vision model that could not see it (2026-10-06).
-    const resource = await resolveSshTarget({ ctx, target: input.target });
-    const { remotePath, buf } = await remoteFetch({ resourceName: input.target, resource, path: input.path });
+    const there = await resolveTarget({ ctx, target: input.target });
+    const { remotePath, buf } = await remoteFetch({ ...there, path: input.path });
     const { detectMimeFromBuffer } = await import('../../multimodal/mime.ts');
     const mime = detectMimeFromBuffer(buf);
     const label = `${input.target}:${remotePath}`;
@@ -402,10 +399,9 @@ export const fileWrite: ToolDefinition<z.infer<typeof WriteInput>> = {
       const lsp = await lspAfterWrite(ctx, result.path);
       return { ...result, ...(lsp ?? {}), ...configCheckAfterWrite(result.path) };
     }
-    const resource = await resolveSshTarget({ ctx, target: input.target });
+    const there = await resolveTarget({ ctx, target: input.target });
     return remoteWrite({
-      resourceName: input.target,
-      resource,
+      ...there,
       path: input.path,
       content: input.content,
       mode: input.mode,
@@ -502,10 +498,9 @@ export const filePatch: ToolDefinition<z.infer<typeof PatchInput>> = {
       const lsp = await lspAfterWrite(ctx, result.path);
       return { ...result, ...(lsp ?? {}), ...configCheckAfterWrite(result.path) };
     }
-    const resource = await resolveSshTarget({ ctx, target: input.target });
+    const there = await resolveTarget({ ctx, target: input.target });
     return remotePatch({
-      resourceName: input.target,
-      resource,
+      ...there,
       path: input.path,
       oldString: input.old_string,
       newString: input.new_string,
@@ -611,10 +606,9 @@ export const fileSearch: ToolDefinition<z.infer<typeof SearchInput>> = {
         ...opts,
       });
     }
-    const resource = await resolveSshTarget({ ctx, target: input.target });
+    const there = await resolveTarget({ ctx, target: input.target });
     return remoteSearch({
-      resourceName: input.target,
-      resource,
+      ...there,
       pattern: input.pattern,
       path: input.path,
       limit: input.limit,
@@ -718,10 +712,9 @@ export const fileList: ToolDefinition<z.infer<typeof ListInput>> = {
         ...(input.glob ? { glob: input.glob } : {}),
       });
     }
-    const resource = await resolveSshTarget({ ctx, target: input.target });
+    const there = await resolveTarget({ ctx, target: input.target });
     return remoteList({
-      resourceName: input.target,
-      resource,
+      ...there,
       path: input.path,
       recursive: input.recursive,
       sortBy: input.sortBy,
