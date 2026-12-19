@@ -21,6 +21,7 @@
 // without it we'd need a long-lived child process and a way to
 // re-attach which is exactly what tmux already solves.
 
+import { AGENT_WINDOW } from '../../tmux/window-size.ts';
 import { scopeArgv, scopeUnitName } from '../exec/systemd-scope.ts';
 import { localExecSync } from '../exec/local.ts';
 import { SOMORA_INTERNAL_ENV_NAMES, somoraInternalEnvPresent } from '../exec/internal-env.ts';
@@ -116,7 +117,7 @@ function buildSendKeysScript(name: string, keys: string, multilineSafe: boolean)
  *  client is attached to the tmux server (a web view of another
  *  session), new-session ignores -x/-y and takes that client's size
  *  (seen 2026-11-16: 80x23), so after manual the size is set again. */
-export const AGENT_PANE_SIZE = '-x 160 -y 45';
+export const AGENT_PANE_SIZE = `-x ${AGENT_WINDOW.cols} -y ${AGENT_WINDOW.rows}`;
 export function fixWindowSize(name: string): string {
   const t = shQuote(`=${name}:`);
   return `tmux set-option -w -t ${t} window-size manual && tmux resize-window -t ${t} ${AGENT_PANE_SIZE}`;

@@ -7,6 +7,7 @@
 // owns the configuration.
 
 import { personMachine } from '../machines/index.ts';
+import { parseViewSize, resizeCommand, VIEW_SIZE_FORMAT, type SessionIdentity, type ViewSize } from './window-size.ts';
 import type { MachineTerminal, TerminalHandlers } from '../machines/types.ts';
 import { logger } from '../server/logger.ts';
 import { listTmuxOrigins, type TmuxOrigin } from './origin-store.ts';
@@ -190,21 +191,20 @@ export async function listRemoteTmuxSessions(opts: { run?: RemoteRun; fresh?: bo
   return out;
 }
 
-/** A session's window size plus its status line on a resource: the
- *  client size that shows all of it. Null when tmux cannot say. */
-export async function remoteFullViewSize(target: string, name: string, run: RemoteRun = machineRun): Promise<{ cols: number; rows: number } | null> {
+/** The client size that shows all of a session on a resource. Null when
+ *  tmux cannot say. */
+export async function remoteFullViewSize(target: string, name: string, run: RemoteRun = machineRun): Promise<ViewSize | null> {
   try {
-    const r = await run(target, `${REMOTE_TMUX} display-message -p -t ${shQuote(`=${name}:`)} '#{window_width} #{window_height} #{status}'`, LIST_TIMEOUT_MS);
-    if (!r.ok) return null;
-    const [w, h, status] = r.stdout.trim().split(' ');
-    const cols = Number(w);
-    const rows = Number(h);
-    if (!Number.isFinite(cols) || !Number.isFinite(rows) || cols < 2 || rows < 2) return null;
-    const statusRows = status === 'off' ? 0 : status === 'on' ? 1 : Number(status) || 1;
-    return { cols, rows: rows + statusRows };
+    const r = await run(target, `${REMOTE_TMUX} display-message -p -t ${shQuote(`=${name}:`)} '${VIEW_SIZE_FORMAT}'`, LIST_TIMEOUT_MS);
+    return r.ok ? parseViewSize(r.stdout) : null;
   } catch {
     return null;
   }
+}
+
+/** Gives a session on a resource this window size. */
+export async function remoteResizeWindow(target: string, name: string, is: SessionIdentity, cols: number, rows: number, run: RemoteRun = machineRun): Promise<boolean> {
+  return (await run(target, resizeCommand(REMOTE_TMUX, name, is, cols, rows), LIST_TIMEOUT_MS)).ok;
 }
 
 /** The shell command that attaches: once the name still leads to the

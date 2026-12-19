@@ -86,8 +86,14 @@ keeps that size (`window-size manual`): an agent's state is read from
 its screen, and a small terminal that attaches must not shrink it. The
 web client attaches to these sessions without changing their size, and
 you can still type into them. A smaller viewer sees part of the screen,
-a larger one a margin. Sessions made by hand follow the viewer as
-before.
+a larger one a margin.
+
+A client that shows a session in a window of its own can let it grow
+with that window (`grow=1` on `/tmux/attach`, see
+[HTTP API](api.md)). The session goes back to 160 by 45 when that
+client leaves.
+
+Sessions made by hand follow the viewer as before.
 
 ### Recognising the agent
 

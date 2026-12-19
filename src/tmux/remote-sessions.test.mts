@@ -208,7 +208,7 @@ test('the window size of a remote session, its status line included', async () =
     assert.match(command, /display-message -p -t '=s1:'/);
     return { ok: true, stdout: '200 50 on\n', stderr: '' };
   };
-  assert.deepEqual(await remoteFullViewSize('box', 's1', run), { cols: 200, rows: 51 });
+  assert.deepEqual(await remoteFullViewSize('box', 's1', run), { cols: 200, rows: 51, statusRows: 1 });
   assert.equal(await remoteFullViewSize('box', 's1', async () => ({ ok: false, stdout: '', stderr: 'x' })), null);
 });
 

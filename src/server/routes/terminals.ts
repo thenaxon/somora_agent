@@ -7,7 +7,8 @@ import type { Hono } from 'hono';
 import type * as Server from '../index.ts';
 import { listTmuxSessions } from '../../tmux/list.ts';
 import { getTmuxOrigin } from '../../tmux/origin-store.ts';
-import { attachRemoteTmux, listRemoteTmuxSessions, remoteFullViewSize } from '../../tmux/remote-sessions.ts';
+import { attachRemoteTmux, listRemoteTmuxSessions, remoteFullViewSize, remoteResizeWindow } from '../../tmux/remote-sessions.ts';
+import { GrowingWindow, parseViewSize, releaseWindow, resizeCommand, VIEW_SIZE_FORMAT, type SessionIdentity, type ViewSize } from '../../tmux/window-size.ts';
 import { logger } from '../logger.ts';
 import { config } from '../server-state.ts';
 import { upgradeWebSocket } from '@hono/node-server';
@@ -19,22 +20,18 @@ import { promisify } from 'node:util';
 
 const execFileP = promisify(execFile);
 
-/** A session's window size plus its status line: the client size that
- *  shows all of it. null when tmux cannot say. */
-async function fullViewSize(session: string): Promise<{ cols: number; rows: number } | null> {
+/** The client size that shows all of a session. null when tmux cannot say. */
+async function fullViewSize(session: string): Promise<ViewSize | null> {
   try {
-    const { stdout } = await execFileP('tmux', ['display-message', '-p', '-t', `=${session}:`, '#{window_width} #{window_height} #{status}'], { timeout: 3_000 });
-    const [w, h, status] = stdout.trim().split(' ');
-    const cols = Number(w);
-    const rows = Number(h);
-    if (!Number.isFinite(cols) || !Number.isFinite(rows) || cols < 2 || rows < 2) return null;
-    // status: on, off, or the number of status lines (2 to 5).
-    const statusRows = status === 'off' ? 0 : status === 'on' ? 1 : Number(status) || 1;
-    return { cols, rows: rows + statusRows };
+    const { stdout } = await execFileP('tmux', ['display-message', '-p', '-t', `=${session}:`, VIEW_SIZE_FORMAT], { timeout: 3_000 });
+    return parseViewSize(stdout);
   } catch {
     return null;
   }
 }
+
+const resizeWindow = (session: string, is: SessionIdentity, cols: number, rows: number) =>
+  execFileP('sh', ['-c', resizeCommand('tmux', session, is, cols, rows)], { timeout: 3_000 }).then(() => true);
 
 export interface TerminalRoutesDeps {
   readonly TERMINAL_WS_DEAD_MS: typeof Server.TERMINAL_WS_DEAD_MS;
@@ -65,6 +62,14 @@ export function registerTerminalRoutes(app: Hono, routeDeps: TerminalRoutesDeps)
      *  the PTY starts. Dropping it left the view at 80x24 for good —
      *  the client only sends again when its window changes. */
     __size?: { cols: number; rows: number };
+    /** The session grows with this client's window (`grow=1`). */
+    __grow?: GrowingWindow;
+  }
+
+  /** The client's terminal has this size now. */
+  function resizeTerminal(raw: PtyWsBag, cols: number, rows: number): void {
+    raw.__pty?.resize(cols, rows);
+    raw.__grow?.viewer(cols, rows);
   }
 
   /** Remember a resize that came before the PTY. */
@@ -82,7 +87,7 @@ export function registerTerminalRoutes(app: Hono, routeDeps: TerminalRoutesDeps)
 
   /** Give a just-started PTY the size its client sent before it existed. */
   function applyEarlySize(raw: PtyWsBag): void {
-    if (raw.__pty && raw.__size) raw.__pty.resize(raw.__size.cols, raw.__size.rows);
+    if (raw.__size) resizeTerminal(raw, raw.__size.cols, raw.__size.rows);
   }
 
   function armTerminalHeartbeat(
@@ -226,6 +231,7 @@ export function registerTerminalRoutes(app: Hono, routeDeps: TerminalRoutesDeps)
     ws: WSContext,
     target: string,
     session: string,
+    grow: boolean,
   ): Promise<void> {
     // A close reason may hold 123 bytes; a longer one makes close() throw.
     const close = (code: number, reason: string) => {
@@ -252,6 +258,8 @@ export function registerTerminalRoutes(app: Hono, routeDeps: TerminalRoutesDeps)
       else close(1008, `tmux session '${session}' not found on ${target}`);
       return;
     }
+    const key = `${target}\0${session}`;
+    await releaseWindow(key);
     const fixedSize = await remoteFullViewSize(target, session);
     // Closed while asking: attaching now would only detach the viewers
     // the session has (attach -d) for a window that is gone.
@@ -297,6 +305,7 @@ export function registerTerminalRoutes(app: Hono, routeDeps: TerminalRoutesDeps)
           return;
         }
         raw.__pty = term;
+        if (grow) raw.__grow = new GrowingWindow(key, fixedSize?.statusRows ?? 1, (cols, rows) => remoteResizeWindow(target, session, found, cols, rows));
         applyEarlySize(raw);
         armTerminalHeartbeat(ws, raw, 'tmux.attach');
       }
@@ -325,6 +334,7 @@ export function registerTerminalRoutes(app: Hono, routeDeps: TerminalRoutesDeps)
     upgradeWebSocket((c) => {
       const session = c.req.query('session') ?? '';
       const target = c.req.query('target') ?? '';
+      const grow = c.req.query('grow') === '1';
       return {
         async onOpen(_evt, ws) {
           if (!session || !/^[A-Za-z0-9_./-]+$/.test(session)) {
@@ -332,7 +342,7 @@ export function registerTerminalRoutes(app: Hono, routeDeps: TerminalRoutesDeps)
             return;
           }
           if (target && target !== 'local') {
-            await openRemote(ws, target, session);
+            await openRemote(ws, target, session, grow);
             return;
           }
           const sessions = await listTmuxSessions();
@@ -343,7 +353,10 @@ export function registerTerminalRoutes(app: Hono, routeDeps: TerminalRoutesDeps)
           }
           // A session somora created keeps its own size; the viewer shows
           // all of it (scaled to fit) instead of a cut-out.
-          const fixedSize = getTmuxOrigin(session) ? await fullViewSize(session) : null;
+          const own = Boolean(getTmuxOrigin(session));
+          const key = `\0${session}`;
+          await releaseWindow(key);
+          const fixedSize = own ? await fullViewSize(session) : null;
           try {
             const pty = await import('node-pty');
             const term = pty.spawn(
@@ -353,7 +366,7 @@ export function registerTerminalRoutes(app: Hono, routeDeps: TerminalRoutesDeps)
               // (tmux 3.2+) keeps typing and scrolling, only the size is
               // the session's own. A session made by hand follows the
               // viewer as before.
-              getTmuxOrigin(session)
+              own
                 ? ['attach-session', '-d', '-f', 'ignore-size', '-t', session]
                 : ['attach-session', '-d', '-t', session],
               {
@@ -409,6 +422,7 @@ export function registerTerminalRoutes(app: Hono, routeDeps: TerminalRoutesDeps)
                 return;
               }
               raw.__pty = term;
+              if (own && grow) raw.__grow = new GrowingWindow(key, fixedSize?.statusRows ?? 1, (cols, rows) => resizeWindow(session, found, cols, rows));
               applyEarlySize(raw);
               armTerminalHeartbeat(ws, raw, 'tmux.attach');
             }
@@ -437,7 +451,7 @@ export function registerTerminalRoutes(app: Hono, routeDeps: TerminalRoutesDeps)
             try {
               const msg = JSON.parse(data) as { type?: string; cols?: number; rows?: number };
               if (msg.type === 'resize' && typeof msg.cols === 'number' && typeof msg.rows === 'number') {
-                term.resize(Math.max(2, msg.cols), Math.max(2, msg.rows));
+                resizeTerminal(raw, Math.max(2, msg.cols), Math.max(2, msg.rows));
               }
             } catch {
               // unparseable text → ignore; binary path handles real input
@@ -454,6 +468,7 @@ export function registerTerminalRoutes(app: Hono, routeDeps: TerminalRoutesDeps)
           const raw = ws.raw as PtyWsBag | undefined;
           if (raw) raw.__closed = true;
           if (raw?.__hbTimer) clearInterval(raw.__hbTimer);
+          void raw?.__grow?.release();
           try {
             raw?.__pty?.kill();
           } catch {

@@ -3286,11 +3286,17 @@ with such sessions is asked at most every 10 seconds, for up to 5
 seconds; one that did not answer is in `unreachable` with the error,
 and its sessions are missing until it answers again.
 
-### `WS /tmux/attach?session=<name>&target=<resource>`
+### `WS /tmux/attach?session=<name>&target=<resource>&grow=1`
 
 A WebSocket to `tmux attach-session -d -t <name>`. A session somora
 created is attached with `-f ignore-size`, so the viewer never changes
 its size.
+
+With `grow=1` such a session grows with the client's terminal, for a
+client that shows it in a window of its own. It never gets smaller than
+160 by 45, and goes back to that size when the client leaves or another
+one attaches. `fixedCols` and `fixedRows` are then the least size that
+shows everything.
 
 With `target`, the session runs on that SSH resource: tmux is attached
 there in a terminal over the resource's SSH connection, with the same
