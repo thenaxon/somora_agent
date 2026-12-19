@@ -36,7 +36,8 @@ const cfg: Config = ConfigSchema.parse({
           kai: { command: cmd(400) },
           slowpoke: { command: cmd(400) },
           resetter: { command: cmd(400) },
-          molasses: { command: cmd(200) },
+          // Clearly after graceMs: at the same 200 ms the piece was sometimes dropped.
+          molasses: { command: cmd(400) },
           mover: { command: cmd(300) },
         },
       },
