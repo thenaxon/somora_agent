@@ -20,7 +20,10 @@ import { verifyHostKey } from './known-hosts.ts';
 
 const READY_TIMEOUT_MS = 15_000;
 const KEEPALIVE_INTERVAL_MS = 30_000;
-const IDLE_TIMEOUT_MS = 5 * 60_000;
+let IDLE_TIMEOUT_MS = 5 * 60_000;
+export function setIdleTimeoutForTests(ms: number): void {
+  IDLE_TIMEOUT_MS = ms;
+}
 
 interface PooledConnection {
   client: Client;
@@ -42,8 +45,9 @@ interface PooledConnection {
   home?: string;
   /** In-flight home-resolution promise, dedupe concurrent callers. */
   homeP?: Promise<string>;
-  /** Long-lived users (an external agent's ACP channel): while any hold
-   *  is out, the idle timer does not close the connection. */
+  /** Who is using it right now (a running command, an open terminal, an
+   *  external agent's ACP channel): while any hold is out, the idle timer
+   *  does not close the connection. */
   holds: number;
 }
 
@@ -256,6 +260,17 @@ export async function holdConnection(
   };
 }
 
+/** The connection for as long as `fn` runs. Without the hold, a command
+ *  that ran longer than the idle time lost its connection. */
+export async function withConnection<T>(resourceName: string, resource: SshResource, fn: (client: Client) => Promise<T>): Promise<T> {
+  const held = await holdConnection(resourceName, resource);
+  try {
+    return await fn(held.client);
+  } finally {
+    held.release();
+  }
+}
+
 /**
  * Close every pooled connection. Server-shutdown hook.
  */
@@ -304,25 +319,6 @@ export async function getResourceHome(
     entry.homeP = undefined;
   });
   return entry.homeP;
-}
-
-/**
- * Expand a path that may start with `~` (or be exactly `~`) using the
- * pooled connection's cached remote home. Absolute paths pass through
- * unchanged; bare relative paths are joined onto the home (SFTP's
- * implicit cwd is the home, but we materialize it explicitly so logs
- * and errors show absolute paths).
- */
-export async function expandRemotePath(
-  resourceName: string,
-  resource: SshResource,
-  rawPath: string,
-): Promise<string> {
-  if (posix.isAbsolute(rawPath)) return posix.normalize(rawPath);
-  const home = await getResourceHome(resourceName, resource);
-  if (rawPath === '~') return home;
-  if (rawPath.startsWith('~/')) return posix.normalize(posix.join(home, rawPath.slice(2)));
-  return posix.normalize(posix.join(home, rawPath));
 }
 
 /**

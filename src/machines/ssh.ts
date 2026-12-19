@@ -2,20 +2,20 @@
 
 import type { ClientChannel } from 'ssh2';
 import type { SshResource } from '../config/types.ts';
-import { getConnection, getResourceHome, remoteExec } from '../ssh/index.ts';
-import { holdConnection } from '../ssh/pool.ts';
+import { getResourceHome, remoteExec } from '../ssh/index.ts';
+import { holdConnection, withConnection } from '../ssh/pool.ts';
 import { withSshFiles } from './ssh-files.ts';
 import { sshJobs } from './ssh-jobs.ts';
 import type { Machine, MachineTerminal, TerminalHandlers } from './types.ts';
 
 export function sshMachine(name: string, resource: SshResource): Machine {
-  const run: Machine['run'] = async (command, opts) => remoteExec(await getConnection(name, resource), command, opts);
+  const run: Machine['run'] = (command, opts) => withConnection(name, resource, (client) => remoteExec(client, command, opts));
   return {
     name,
     home: () => getResourceHome(name, resource),
     run,
     openTerminal: (command, what, handlers) => openTerminal(name, resource, command, what, handlers),
-    files: async (fn) => withSshFiles(await getConnection(name, resource), fn),
+    files: (fn) => withConnection(name, resource, (client) => withSshFiles(client, fn)),
     jobs: sshJobs(name, run),
   };
 }

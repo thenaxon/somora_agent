@@ -2,7 +2,6 @@
 // from individual files, so the surface stays minimal.
 
 export {
-  expandRemotePath,
   getConnection,
   getResourceHome,
   poolSnapshot,

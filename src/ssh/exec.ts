@@ -103,6 +103,9 @@ export async function remoteExec(
         };
         if (how === 'timeout') {
           result.stderr = `${result.stderr}\n[somora] command exceeded ${timeoutMs}ms — stopped and the channel closed after ${ms}ms. Processes it started in the background on the remote may still be running.`;
+        } else if (how === 'closed' && code === null && signal === null) {
+          // No exit status: usually the connection went away under it.
+          result.stderr = `${result.stderr}\n[somora] the SSH channel closed after ${ms}ms without an exit code, most likely because the connection was lost. The result is unknown; the command may still be running on the remote.`;
         } else if (how === 'held-open') {
           result.stderr =
             `${result.stderr}\n[somora] the command exited (code ${code ?? 'none'}), but a process it left in the background still held its output open — returned without waiting. ` +
