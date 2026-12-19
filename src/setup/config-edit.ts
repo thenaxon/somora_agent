@@ -8,7 +8,7 @@ import { dirname } from 'node:path';
 import { parseYaml as parseYamlStrict } from '../config/yaml.ts';
 import { Document, isMap, isNode, isScalar, isSeq, parseDocument, type Scalar, type YAMLMap } from 'yaml';
 
-import { assertUniqueAliases, ConfigSchema } from '../config/types.ts';
+import { assertExternalOverSsh, assertUniqueAliases, ConfigSchema } from '../config/types.ts';
 import type { ModelPreset } from './presets.ts';
 
 export const BASE_CONFIG = `# somora server config. Written by \`somora setup\`; edit by hand any time
@@ -162,6 +162,7 @@ export function validateConfigText(text: string): string | null {
   }
   try {
     assertUniqueAliases(result.data);
+    assertExternalOverSsh(result.data);
   } catch (err) {
     return (err as Error).message;
   }

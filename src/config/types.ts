@@ -923,10 +923,9 @@ export const WorkspaceConfigSchema = z
   .default({ default: '~/somoraworkspace' });
 export type WorkspaceConfig = z.infer<typeof WorkspaceConfigSchema>;
 
-// Resources — named SSH targets that file_* and exec tools can act on
-// via a `target` parameter. SSH-only for v1; the discriminated union
-// is set up so we can add other transport types later (Docker host,
-// k8s pod, ...) without breaking existing entries.
+// Resources — named machines that file_* and exec tools can act on via a
+// `target` parameter: reached over SSH, or paired through the somora app
+// (`client`), which connects from there.
 export const SshResourceSchema = z.object({
   type: z.literal('ssh'),
   host: z.string().min(1),
@@ -985,7 +984,20 @@ export const SshResourceSchema = z.object({
 });
 export type SshResource = z.infer<typeof SshResourceSchema>;
 
-export const ResourceSchema = z.discriminatedUnion('type', [SshResourceSchema]);
+/** A machine running the somora app, paired with this server. Written by
+ *  the pairing; what agents may do there is set in the app, not here. */
+export const ClientResourceSchema = z.object({
+  type: z.literal('client'),
+  /** Which pairing in ~/.somora/clients.json. */
+  id: z.string().regex(/^c_[a-z0-9]+$/, 'the id comes from pairing the machine in the somora app'),
+  /** Shown to agents, as for ssh. */
+  description: z.string().optional(),
+  /** Where relative paths start, as for ssh. */
+  workspace: z.string().optional(),
+});
+export type ClientResource = z.infer<typeof ClientResourceSchema>;
+
+export const ResourceSchema = z.discriminatedUnion('type', [SshResourceSchema, ClientResourceSchema]);
 export type Resource = z.infer<typeof ResourceSchema>;
 
 export const ResourcesConfigSchema = z
@@ -3009,6 +3021,16 @@ export function listAllModels(config: Config): ResolvedModel[] {
     }
   }
   return list;
+}
+
+/** An external agent is started over SSH; a paired machine runs no
+ *  programs for other systems. */
+export function assertExternalOverSsh(config: Config): void {
+  for (const [system, { transport }] of Object.entries(config.external.systems)) {
+    if ('resource' in transport && config.resources[transport.resource]?.type === 'client') {
+      throw new Error(`external.systems.${system}: '${transport.resource}' is a machine paired through the somora app; external agents need a resource with type: ssh`);
+    }
+  }
 }
 
 /**

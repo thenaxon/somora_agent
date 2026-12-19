@@ -1,0 +1,348 @@
+// Machines paired through the somora app, from the pairing to a tool's
+// call: against a real server in this process and a stand-in for the app.
+import { OWN_HOME } from '../../testing/own-home.mts';
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { serve } from '@hono/node-server';
+import { Hono } from 'hono';
+import { WebSocketServer } from 'ws';
+import { fakeApp, type FakeApp } from '../../testing/fake-app.mts';
+
+const CONFIG = join(OWN_HOME, 'config.yaml');
+writeFileSync(CONFIG, `# mine\nproviders: {}\nresources:\n  build-box:   # over ssh\n    type: ssh\n    host: box.example.com\n    user: ada\n    keyPath: ~/.ssh/id\n    hostKey: "sha256:jXhhOYTYz0RvYSvX5zSoTUXHhYNM0w1kV9HfCjQfCVc"\n`);
+mkdirSync(join(OWN_HOME, 'agents/ada'), { recursive: true });
+writeFileSync(join(OWN_HOME, 'agents/ada/agent.yaml'), 'name: ada\nmodel: m\n');
+
+const { ClientHub, startClientHub } = await import('../../clients/hub.ts');
+const { agentMachine } = await import('../../machines/index.ts');
+const { registerAuthRoutes } = await import('./auth.ts');
+const { registerClientRoutes, isTailscaleAddress, machineMark } = await import('./clients.ts');
+const { KeyStore } = await import('../auth-key.ts');
+const { setConfig } = await import('../server-state.ts');
+const { getFreshConfig, validateConfigText } = await import('../../config/loader.ts');
+const { resourceList, resourceTest } = await import('../../tools/resources/tools.ts');
+const { remoteFetch, remoteList, remotePatch, remoteSearch, remoteWrite } = await import('../../tools/file/remote.ts');
+
+setConfig(await getFreshConfig());
+const keyStore = new KeyStore();
+const key = keyStore.current();
+const hub = startClientHub();
+const app = new Hono();
+registerAuthRoutes(app, { keyStore });
+let reloads = 0;
+registerClientRoutes(app, { hub, reload: async () => ({ ok: !!++reloads }), ownMachine: async () => 'the-server' });
+const server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1', websocket: { server: new WebSocketServer({ noServer: true }) } });
+await new Promise((r) => server.once('listening', r));
+const port = (server.address() as AddressInfo).port;
+const http = `http://127.0.0.1:${port}`;
+process.env.SOMORA_PORT = String(port);
+
+after(() => {
+  hub.shutdown();
+  server.close();
+  (server as unknown as { closeAllConnections(): void }).closeAllConnections();
+});
+
+const call = async (method: string, path: string, body?: unknown) => {
+  const r = await fetch(http + path, { method, headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  return { status: r.status, body: (await r.json()) as Record<string, any> };
+};
+const apps: FakeApp[] = [];
+const connect = (device: string, home: string, hello = {}): FakeApp => {
+  const a = fakeApp(`ws://127.0.0.1:${port}/clients/connect`, device, home, hello);
+  apps.push(a);
+  return a;
+};
+after(() => apps.forEach((a) => a.ws.terminate()));
+const until = async (what: () => unknown) => {
+  for (let i = 0; i < 1000 && !(await what()); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(await what());
+};
+
+const home = mkdtempSync(join(OWN_HOME, 'mac-'));
+const other = mkdtempSync(join(OWN_HOME, 'mac-'));
+let id = '';
+let secret = '';
+let mac: FakeApp;
+const there = async (name = 'laptop') => (await agentMachine('ada', name, 's1'))!;
+
+test('pairing needs the login key and writes one entry into config.yaml', async () => {
+  assert.equal((await fetch(`${http}/clients`, { method: 'POST', body: '{}' })).status, 401);
+  const before = readFileSync(CONFIG, 'utf8');
+  const r = await call('POST', '/clients', { name: 'laptop', machine: 'm1', model: 'Mac', os: 'macOS 27', description: 'On the desk' });
+  assert.equal(r.status, 201);
+  ({ id, secret } = r.body as { id: string; secret: string });
+  assert.equal(readFileSync(CONFIG, 'utf8'), `${before}  laptop:\n    type: client\n    id: ${id}\n    description: On the desk\n`);
+  assert.equal(reloads, 1);
+  const file = join(OWN_HOME, 'clients.json');
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.ok(!readFileSync(file, 'utf8').includes(secret));
+});
+
+test('a name in use is refused with another one, the server itself is not paired', async () => {
+  assert.deepEqual((await call('POST', '/clients', { name: 'build-box', machine: 'm2' })).body, { error: 'There is already a machine named "build-box".', kind: 'name-taken', suggestion: 'build-box-2' });
+  assert.equal((await call('POST', '/clients', { name: 'laptop', machine: 'm2' })).status, 409);
+  assert.equal((await call('POST', '/clients', { name: 'local', machine: 'm2' })).status, 409);
+  assert.equal((await call('POST', '/clients', { name: 'a b', machine: 'm2' })).status, 400);
+  assert.equal((await call('POST', '/clients', { name: 'x', machine: 'the-server' })).body.kind, 'same-machine');
+  assert.equal(machineMark('abc-1 '), machineMark('ABC-1'));
+});
+
+test('not connected: the error says so and when it was last there', async () => {
+  const { machine } = await there();
+  await assert.rejects(machine.run('true'), /^Error: 'laptop' is not connected \(never seen yet\)\. Nothing was run\.$/);
+});
+
+test('only the right secret opens the line, and it opens nothing else', async () => {
+  for (const wrong of [`${id}:nope`, `c_0:${secret}`, `c_0:`, secret, `__proto__:${secret}`]) {
+    await assert.rejects(connect(wrong, home).ready, /status 401/);
+  }
+  assert.equal((await fetch(`${http}/clients`, { headers: { 'x-somora-device': `${id}:${secret}` } })).status, 401);
+  assert.equal((await fetch(`${http}/clients`, { headers: { authorization: `Bearer ${secret}` } })).status, 401);
+  mac = connect(`${id}:${secret}`, home);
+  assert.equal(await mac.ready, 'laptop');
+});
+
+test('an app that speaks another version is told so', async () => {
+  const a = connect(`${id}:${secret}`, home, { protocol: 2 });
+  assert.deepEqual(await a.closed, { code: 4010, reason: 'this somora speaks version 1 of the protocol, the app 2' });
+  assert.equal((await hub.list())[0]!.connected, true, 'the one that was there stays');
+});
+
+test('commands run there, with folder, exit code and both outputs', async () => {
+  const { machine } = await there();
+  const r = await machine.run('pwd; echo bad >&2; exit 3', { cwd: home });
+  assert.deepEqual([r.stdout, r.stderr, r.code, r.signal, r.truncated], [`${home}\n`, 'bad\n', 3, null, false]);
+  const asked = mac.asked.at(-1)!;
+  assert.deepEqual([asked.agent, asked.session, asked.op], ['ada', 's1', 'run']);
+  const big = await machine.run('head -c 200000 /dev/zero | tr "\\0" x');
+  assert.equal(big.stdout.length, 200_000);
+  const slow = await machine.run('sleep 30', { timeoutMs: 100 });
+  assert.equal(slow.signal, 'TIMEOUT');
+  assert.match(slow.stderr, /command exceeded 100ms/);
+});
+
+test('the file tools work there', async () => {
+  const { machine, resource } = await there();
+  const on = { machine, resource };
+  await remoteWrite({ ...on, path: 'notes/a.txt', content: 'one\ntwo ä\n', mode: 'create' });
+  assert.equal(readFileSync(join(home, 'notes/a.txt'), 'utf8'), 'one\ntwo ä\n');
+  await assert.rejects(remoteWrite({ ...on, path: 'notes/a.txt', content: 'x', mode: 'create' }), /already exists/);
+  await remoteWrite({ ...on, path: '~/notes/a.txt', content: 'three\n', mode: 'append' });
+  await remotePatch({ ...on, path: 'notes/a.txt', oldString: 'one', newString: 'ONE', replaceAll: false });
+  assert.equal((await remoteFetch({ ...on, path: 'notes/a.txt' })).buf.toString(), 'ONE\ntwo ä\nthree\n');
+  await remoteWrite({ ...on, path: 'empty', content: '', mode: 'overwrite' });
+  assert.equal(readFileSync(join(home, 'empty'), 'utf8'), '');
+  await assert.rejects(remoteFetch({ ...on, path: 'gone.txt' }), /gone\.txt/);
+  const found = await remoteSearch({ ...on, pattern: 'ONE' });
+  assert.equal(found.count, 1);
+  const list = await remoteList({ ...on, path: '.', recursive: true });
+  assert.deepEqual(list.entries.map((e) => [e.path.slice(home.length + 1), e.type]), [['empty', 'file'], ['notes', 'dir'], ['notes/a.txt', 'file']]);
+  // The protected paths hold here as everywhere.
+  mkdirSync(join(home, '.ssh'));
+  writeFileSync(join(home, '.ssh/id_ed25519'), 'key');
+  symlinkSync(join(home, '.ssh/id_ed25519'), join(home, 'link'));
+  for (const path of ['.ssh/id_ed25519', 'link']) await assert.rejects(remoteFetch({ ...on, path }), /ssh/);
+});
+
+test('files only, nothing, paused: refused before anything happens', async () => {
+  const { machine } = await there();
+  const mark = join(home, 'ran');
+  mac.set('files', false);
+  await assert.rejects(machine.run(`touch ${mark}`), /^Error: 'laptop' allows files only, not commands\. The person can change this in the somora app on that Mac\.$/);
+  assert.equal((await machine.files((f) => f.read(join(home, 'empty')))).length, 0);
+  mac.set('nothing', false);
+  await assert.rejects(machine.files((f) => f.read(join(home, 'empty'))), /does not let agents do anything right now/);
+  mac.set('files and commands', true);
+  await assert.rejects(machine.run(`touch ${mark}`), /^Error: Agent access to 'laptop' is paused on that Mac\. Nothing was run\.$/);
+  mac.set('files and commands', false);
+  assert.ok(!existsSync(mark));
+});
+
+test('a pause in the middle of a command stops it and says so', async () => {
+  const { machine } = await there();
+  const mark = join(home, 'late');
+  const running = machine.run(`sleep 0.4; touch ${mark}`);
+  await until(() => mac.asked.at(-1)!.op === 'run');
+  await new Promise((r) => setTimeout(r, 50));
+  mac.set('files and commands', true);
+  await assert.rejects(running, /paused or narrowed agent access to 'laptop' while the command ran.*may have run partly/);
+  mac.set('files and commands', false);
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(!existsSync(mark));
+});
+
+test('a line that breaks: the running command may have run, the next one has not', async () => {
+  const { machine } = await there();
+  const running = machine.run('sleep 30');
+  await until(() => mac.asked.at(-1)!.command === 'sleep 30');
+  mac.ws.terminate();
+  await assert.rejects(running, /^Error: The connection to 'laptop' was lost while the command ran\. It may have run partly; check before you run it again\.$/);
+  await assert.rejects(machine.run('true'), /'laptop' is not connected \(last seen \d\d:\d\d\)\. Nothing was run\./);
+  mac = connect(`${id}:${secret}`, home);
+  await mac.ready;
+  assert.equal((await machine.run('echo back')).stdout, 'back\n');
+});
+
+test('connected twice: the new one counts', async () => {
+  const first = mac;
+  mac = connect(`${id}:${secret}`, home);
+  await mac.ready;
+  assert.equal((await first.closed).code, 4001);
+  assert.equal((await (await there()).machine.run('echo here')).stdout, 'here\n');
+  assert.equal(first.asked.some((a) => a.command === 'echo here'), false);
+});
+
+test('two machines at once, nothing lands on the wrong one', async () => {
+  const r = await call('POST', '/clients', { name: 'studio', machine: 'm2' });
+  const second = connect(`${r.body.id}:${r.body.secret}`, other);
+  await second.ready;
+  const a = (await there()).machine;
+  const b = (await there('studio')).machine;
+  await Promise.all(
+    Array.from({ length: 40 }, async (_, i) => {
+      const m = i % 2 ? a : b;
+      const root = i % 2 ? home : other;
+      assert.equal((await m.run(`echo ${i}; pwd`)).stdout, `${i}\n${root}\n`);
+      await m.files((f) => f.create(join(root, `n${i}`), String(i)));
+    }),
+  );
+  for (let i = 0; i < 40; i++) assert.equal(existsSync(join(i % 2 ? home : other, `n${i}`)) && !existsSync(join(i % 2 ? other : home, `n${i}`)), true);
+  assert.equal((await call('DELETE', `/clients/${r.body.id}`)).status, 200);
+  assert.equal((await second.closed).code, 4004);
+  await assert.rejects(connect(`${r.body.id}:${r.body.secret}`, other).ready, /status 401/);
+  assert.ok(!readFileSync(CONFIG, 'utf8').includes('studio'));
+  assert.equal(await agentMachine('ada', 'studio'), null);
+  assert.equal((await a.run('echo still')).stdout, 'still\n');
+});
+
+test('agents see what it is, and that it is the same machine as an SSH one', async () => {
+  // The key whose fingerprint config.yaml holds for build-box.
+  const hostKeys = [Buffer.from('a host key').toString('base64')];
+  const { fingerprint } = await import('../../ssh/known-hosts.ts');
+  writeFileSync(CONFIG, readFileSync(CONFIG, 'utf8').replace(/hostKey: .*/, `hostKey: "${fingerprint(Buffer.from('a host key'))}"`));
+  mac = connect(`${id}:${secret}`, home, { hostKeys });
+  await mac.ready;
+  const ctx = { agent: 'ada', session: 's1' } as never;
+  const list = (await resourceList.handler({}, ctx)) as { resources: Array<Record<string, unknown>> };
+  const [box, laptop] = list.resources;
+  assert.deepEqual(box!.same_machine_as, ['laptop']);
+  assert.deepEqual([laptop!.type, laptop!.connected, laptop!.allows, laptop!.same_machine_as, laptop!.host], ['client', true, 'files and commands', ['build-box'], undefined]);
+  const t = (await resourceTest.handler({ name: 'laptop' }, ctx)) as Record<string, unknown>;
+  assert.deepEqual([t.ok, t.whoami, t.allows], [true, 'ada', 'files and commands']);
+  mac.ws.terminate();
+  await until(async () => !(await hub.list())[0]!.connected);
+  await assert.rejects((await there()).machine.run('true'), /Nothing was run\. The same machine is also configured as 'build-box', over SSH\.$/);
+  mac = connect(`${id}:${secret}`, home);
+  await mac.ready;
+});
+
+test('a tool process of its own reaches the machine through the server', async () => {
+  const script = `
+    const { agentMachine } = await import('./src/machines/index.ts');
+    const { clientInfos } = await import('./src/clients/relay.ts');
+    const { machine } = await agentMachine('ada', 'laptop', 's2');
+    const out = {};
+    out.run = (await machine.run('echo from afar; exit 4')).code;
+    await machine.files((f) => f.replace('${home}/relayed', 'x'.repeat(300000), undefined, {}));
+    out.read = (await machine.files((f) => f.read('${home}/relayed'))).length;
+    out.gone = await machine.files((f) => f.stat('${home}/none')).catch((e) => [e.message, e.code]);
+    out.connected = (await clientInfos())[0].connected;
+    const all = await Promise.all(Array.from({ length: 20 }, (_, i) => machine.run('echo ' + i)));
+    out.many = all.every((r, i) => r.stdout === i + '\\n');
+    // Closed while it runs: nothing is answered any more, and the line must
+    // not hold the process for that.
+    const terminal = await machine.openTerminal('sleep 60', 'a wait', { onData() {}, onExit() {} });
+    await new Promise((r) => setTimeout(r, 200));
+    terminal.kill();
+    console.log(JSON.stringify(out));`;
+  const started = Date.now();
+  const { stdout } = await promisify(execFile)(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], { env: { ...process.env, SOMORA_KEY: '' }, timeout: 20_000 });
+  assert.deepEqual(JSON.parse(stdout.trim().split('\n').at(-1)!), { run: 4, read: 300_000, gone: [`No such file or folder on 'laptop': ${home}/none`, 2], connected: true, many: true });
+  assert.ok(Date.now() - started < 15_000, 'the line does not keep the process alive');
+  assert.equal(mac.asked.at(-1)!.session, 's2');
+});
+
+test('a tool process that dies takes its command along', async () => {
+  const mark = join(home, 'orphan');
+  const child = execFile(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `const { agentMachine } = await import('./src/machines/index.ts'); await (await agentMachine('ada', 'laptop')).machine.run('sleep 1; touch ${mark}');`]);
+  await until(() => String(mac.asked.at(-1)?.command).includes(mark));
+  child.kill('SIGKILL');
+  await new Promise((r) => setTimeout(r, 1400));
+  assert.ok(!existsSync(mark));
+});
+
+test('an entry taken out of config.yaml ends the access; pairing again brings it back', async () => {
+  writeFileSync(CONFIG, readFileSync(CONFIG, 'utf8').replace(/  laptop:[\s\S]*$/, ''));
+  await assert.rejects(connect(`${id}:${secret}`, home).ready, /closed 4004/);
+  assert.equal(await agentMachine('ada', 'laptop'), null);
+  const r = await call('POST', '/clients', { name: 'laptop', machine: 'm1' });
+  assert.equal(r.status, 201);
+  const again = await call('POST', '/clients', { name: 'laptop', machine: 'm1', workspace: '~/w' });
+  assert.equal(again.body.id, r.body.id);
+  assert.match(readFileSync(CONFIG, 'utf8'), /workspace: ~\/w/);
+  await assert.rejects(connect(`${r.body.id}:${r.body.secret}`, home).ready, /status 401/);
+  assert.equal(await connect(`${again.body.id}:${again.body.secret}`, home).ready, 'laptop');
+});
+
+test('two machines asking for one name at the same moment: one gets it', async () => {
+  const both = await Promise.all(['a1', 'a2'].map((machine) => call('POST', '/clients', { name: 'race', machine })));
+  assert.deepEqual(both.map((r) => r.status).sort(), [201, 409]);
+  const { id } = both.find((r) => r.status === 201)!.body;
+  assert.equal((await getFreshConfig()).resources.race?.type, 'client');
+  assert.equal((await call('DELETE', `/clients/${id}`)).status, 200);
+  const seven = await call('POST', '/clients', { name: '77', machine: 'a3', description: 'all digits' });
+  assert.equal(seven.status, 201, JSON.stringify(seven.body));
+  assert.equal((await call('DELETE', `/clients/${seven.body.id}`)).status, 200);
+  assert.equal((await getFreshConfig()).resources['77'], undefined);
+});
+
+test('pairing again that fails leaves the old pairing as it was', async () => {
+  const first = await call('POST', '/clients', { name: 'again', machine: 'b1' });
+  const a = connect(`${first.body.id}:${first.body.secret}`, home);
+  await a.ready;
+  const good = readFileSync(CONFIG, 'utf8');
+  writeFileSync(CONFIG, `${good}\nnonsense: [`);
+  assert.equal((await call('POST', '/clients', { name: 'again', machine: 'b1' })).status, 500);
+  writeFileSync(CONFIG, good);
+  // Nothing of it is lost when the file of the pairings cannot be written.
+  if (process.getuid?.() !== 0) {
+    chmodSync(OWN_HOME, 0o500);
+    try {
+      assert.equal((await call('POST', '/clients', { name: 'again', machine: 'b1' })).status, 500);
+      assert.equal((await call('DELETE', `/clients/${first.body.id}`)).status, 500);
+    } finally {
+      chmodSync(OWN_HOME, 0o700);
+    }
+  }
+  assert.equal(hub.store.accepts(`${first.body.id}:${first.body.secret}`), first.body.id);
+  assert.equal((await hub.list()).find((c) => c.name === 'again')?.connected, true);
+  // A line opened with the old secret that says hello only after a new one was made.
+  let sayHello = () => {};
+  const late = fakeApp(`ws://127.0.0.1:${port}/clients/connect`, `${first.body.id}:${first.body.secret}`, home, {}, new Promise<void>((r) => (sayHello = r)));
+  apps.push(late);
+  await until(() => late.ws.readyState === 1);
+  const second = await call('POST', '/clients', { name: 'again', machine: 'b1' });
+  assert.equal(second.body.id, first.body.id);
+  sayHello();
+  assert.equal((await late.closed).code, 4001);
+  assert.equal((await call('DELETE', `/clients/${first.body.id}`)).status, 200);
+});
+
+test('external agents do not run on a paired machine', () => {
+  const text = `${readFileSync(CONFIG, 'utf8')}external:\n  systems:\n    sys:\n      profile: openclaw\n      transport:\n        resource: laptop\n      agents:\n        ext:\n          command: openclaw acp\n`;
+  const r = validateConfigText(text);
+  assert.ok(!r.ok);
+  assert.match(JSON.stringify(r.issues), /type: ssh/);
+});
+
+test('which addresses are private', () => {
+  for (const ip of ['100.64.0.1', '100.127.255.1', 'fd7a:115c:a1e0::1']) assert.ok(isTailscaleAddress(ip), ip);
+  for (const ip of ['100.63.0.1', '100.128.0.1', '192.0.2.7', 'fd00::1', '']) assert.ok(!isTailscaleAddress(ip), ip);
+  assert.ok(new ClientHub(hub.store));
+});

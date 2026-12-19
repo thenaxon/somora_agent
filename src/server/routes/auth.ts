@@ -28,6 +28,8 @@ export function registerAuthRoutes(app: Hono, routeDeps: AuthRoutesDeps): void {
     // A2A (docs/a2a.md): the Agent Cards are public by the standard; the
     // JSON-RPC endpoint checks the peers' own tokens, never the login key.
     if (isA2APublicPath(method, path)) return true;
+    // A paired machine shows its own secret there (routes/clients.ts).
+    if (method === 'GET' && path === '/clients/connect') return true;
     if (method !== 'GET' && method !== 'HEAD') return false;
     return path === '/web' || path.startsWith('/web/') || path === '/mobile' || path.startsWith('/mobile/');
   }

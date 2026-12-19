@@ -94,7 +94,7 @@ export function buildSelfPointer(persona: Persona, config: Config, somoraHome: s
   const agentDir = join(somoraHome, 'agents', persona.name);
   const visibleResources = Object.entries(config.resources)
     .filter(([name, r]) => !persona.resourceDeny.includes(name) && !(r as { externalOnly?: boolean }).externalOnly)
-    .map(([name, r]) => `${name} (${r.type}, ${r.host})`);
+    .map(([name, r]) => r.type === 'client' ? `${name} (paired machine)` : `${name} (${r.type}, ${r.host})`);
   const resourceLine =
     visibleResources.length > 0
       ? visibleResources.join(', ')

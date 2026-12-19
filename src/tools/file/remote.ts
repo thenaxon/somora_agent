@@ -247,8 +247,8 @@ export async function remoteSearch(args: {
   // from /etc reaching /etc/shadow, from ~ reaching ~/.aws). Drop those
   // hits, as the local search does.
   const allowed = (path: string): boolean => checkRemoteReadAllowed(path.startsWith('/') ? path : `${remotePath.replace(/\/+$/, '')}/${path}`, remoteHome).ok;
-  const cmd = `rg ${rgArgs(args.pattern, limit, args).map(shQ).join(' ')} -- ${shQ(remotePath)}`;
-  const result = await args.machine.run(cmd, { timeoutMs: 30_000 });
+  const { pattern, include, caseInsensitive, context, filesOnly } = args;
+  const result = await args.machine.search({ path: remotePath, pattern, limit, include, caseInsensitive, context, filesOnly }, { timeoutMs: 30_000 });
   if (result.code !== 0 && result.stdout === '') {
     // rg returns 1 when no matches — empty hits, not an error.
     if (result.code === 1) {
@@ -279,11 +279,6 @@ export async function remoteSearch(args: {
     truncated: result.truncated || parsed.hitLimitReached || budgeted.truncated,
     hits: budgeted.hits,
   };
-}
-
-/** Single-quote a value for sh — escape any embedded single quotes. */
-function shQ(s: string): string {
-  return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
 /** The path with symlinks resolved on the remote or the
@@ -426,10 +421,7 @@ async function walk(
 /** `rg --files` on the remote host — relative paths, or null when rg is
  *  missing there (the walk then takes over, without ignore rules). */
 async function remoteRgFiles(machine: Machine, root: string): Promise<string[] | null> {
-  const result = await machine.run(
-    `rg --files --no-messages --no-require-git -- ${shQ(root)}`,
-    { timeoutMs: 30_000 },
-  );
+  const result = await machine.search({ path: root }, { timeoutMs: 30_000 });
   if (result.code === 127 || result.stderr.includes('command not found')) return null;
   if (result.code !== 0 && result.code !== 1 && result.stdout === '') return null;
   return result.stdout

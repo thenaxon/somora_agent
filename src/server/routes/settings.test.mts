@@ -10,7 +10,8 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { Hono } from 'hono';
 
-const { registerSettingsRoutes, KEEP_BACKUPS } = await import('./settings.ts');
+const { registerSettingsRoutes } = await import('./settings.ts');
+const { KEEP_BACKUPS } = await import('../../config/settings/config-file.ts');
 
 const FILE = join(ISOLATED_HOME, 'config.yaml');
 const START = `  # my settings

@@ -4,9 +4,8 @@
 // without rewriting the file, see the file read only, and go back to an
 // earlier version. Keys and passwords never leave the server.
 
-import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { readFile, readdir, stat } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import type { Hono } from 'hono';
 import { isPair, isScalar, parseDocument, visit } from 'yaml';
 import { configPath, envOverriddenSettings, validateConfigText } from '../../config/loader.ts';
@@ -15,6 +14,7 @@ import { samplingBody } from '../../engine/sampling.ts';
 import { resolveOpenAiReasoning } from '../../engine/thinking-params.ts';
 import { RESTART_REQUIRED_SECTIONS } from '../../config/reload.ts';
 import { SETTINGS_CATALOG, SETTINGS_GROUPS, groupOfSection } from '../../config/settings/catalog/index.ts';
+import { KEEP_BACKUPS, backup, backupDir, hashOf, oneAtATime, writeAtomic } from '../../config/settings/config-file.ts';
 import { matchesFieldPath, settingFields, type SettingField } from '../../config/settings/fields.ts';
 import { brokenRefs, refOptions, type AgentModels } from '../../config/settings/refs.ts';
 import { YamlEditError, applyYamlEdits, type YamlEdit } from '../../config/settings/yaml-edit.ts';
@@ -81,15 +81,7 @@ export async function testModel(config: Config, providerName: string, modelId: s
   }
 }
 
-/** Backups kept; older ones are deleted. */
-export const KEEP_BACKUPS = 20;
 const SECRET_KEY = /(apikey|token|secret|password|authorization)$/i;
-
-function backupDir(): string {
-  return join(dirname(configPath()), 'config-backups');
-}
-
-const hashOf = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16);
 
 /** The setting a concrete path belongs to. A path one step below a
  *  map or list (`mcp.servers.<name>`, `imageGen.models.3`,
@@ -196,23 +188,6 @@ function pathsInFile(raw: unknown, prefix: string[] = [], out: string[] = []): s
   return out;
 }
 
-async function writeAtomic(file: string, text: string): Promise<void> {
-  const tmp = `${file}.settings-${process.pid}-${randomUUID().slice(0, 8)}.tmp`;
-  const mode = (await stat(file).catch(() => null))?.mode;
-  await writeFile(tmp, text, mode !== undefined ? { mode: mode & 0o777 } : {});
-  await rename(tmp, file);
-}
-
-async function backup(text: string): Promise<string> {
-  const dir = backupDir();
-  await mkdir(dir, { recursive: true });
-  const name = `config.yaml.${new Date().toISOString().replace(/[:.]/g, '-')}`;
-  await writeFile(join(dir, name), text, { mode: 0o600 });
-  const all = (await readdir(dir)).filter((f) => f.startsWith('config.yaml.')).sort();
-  for (const old of all.slice(0, Math.max(0, all.length - KEEP_BACKUPS))) await unlink(join(dir, old)).catch(() => undefined);
-  return name;
-}
-
 function valueAt(data: unknown, path: string): unknown {
   let cur = data;
   for (const k of path.split('.')) cur = cur && typeof cur === 'object' ? (cur as Record<string, unknown>)[k] : undefined;
@@ -235,15 +210,6 @@ async function agentModels(): Promise<AgentModels[]> {
 }
 
 type Change = { path: string; value?: unknown; reset?: boolean; secret?: string };
-
-// One change of the file at a time: read, hash check, backup and write
-// of an apply or a restore never interleave with another's.
-let writing: Promise<unknown> = Promise.resolve();
-function oneAtATime<T>(f: () => Promise<T>): Promise<T> {
-  const run = writing.then(f, f);
-  writing = run.catch(() => undefined);
-  return run;
-}
 
 export function registerSettingsRoutes(app: Hono, deps: SettingsRoutesDeps): void {
   app.get('/settings', async (c) => {

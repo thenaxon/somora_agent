@@ -232,7 +232,7 @@ export const exec: ToolDefinition<z.infer<typeof ExecInput>, ExecResult> = {
   name: 'exec',
   toolset: 'exec',
   description:
-    'Run a shell command on the somora server (target:"local") or on a configured SSH resource ' +
+    'Run a shell command on the somora server (target:"local") or on a remote machine ' +
     '(target:<resource-name> from resource_list). Default: synchronous, returns stdout/stderr/exit. ' +
     'Set background:true for long-running tasks (build, test-suite, dev server) — returns a ' +
     'job_id immediately, output streams to disk, interact via the process tool ' +
@@ -256,12 +256,15 @@ export const exec: ToolDefinition<z.infer<typeof ExecInput>, ExecResult> = {
     'context but trust the exit status. ' +
     '\n\n' +
     'IMPORTANT — for writing FILES on a remote target, ALWAYS use file_write with target:<name>. ' +
-    'NEVER use exec with heredoc/echo to push file content over SSH — shell escaping breaks for ' +
-    'large or complex content. file_write goes through SFTP, binary-clean, no escape pain. ' +
+    'NEVER use exec with heredoc/echo to push file content to a remote — shell escaping breaks for ' +
+    'large or complex content. file_write is binary-clean, no escape pain. ' +
     '\n\n' +
     'Remote targets have NO assumed binaries beyond POSIX core (sh, ls, cat, cp, mv, find, …). ' +
     'jq, python, node, rg etc. may be missing — probe first with `which <bin>` or `command -v` ' +
     'before relying on them, or pipe a JSON post-processor through stdin on the local side. ' +
+    'A remote of type "client" is a person\'s own machine, reached through the somora app: it can be ' +
+    'away or paused, or allow files only, and the error then says so and that nothing was run. ' +
+    'background:true does not work there yet. ' +
     'To leave something running on a remote target from a sync call, detach all three streams: ' +
     '`nohup cmd </dev/null >/tmp/cmd.log 2>&1 &` — a bare `cmd &` keeps the call open, and it returns ' +
     'a few seconds after your command exits with a note; or use background:true. ' +
@@ -580,6 +583,7 @@ export const exec: ToolDefinition<z.infer<typeof ExecInput>, ExecResult> = {
     }
     const rr = await remoteExecSync({
       agent: ctx.agent,
+      ...(ctx.session ? { session: ctx.session } : {}),
       target: input.target,
       command: input.command,
       ...(input.cwd ? { cwd: input.cwd } : {}),

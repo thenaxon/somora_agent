@@ -1,6 +1,6 @@
 // A machine other than this one, as the tools use it: run a command, hold
 // a terminal open, keep a job going, read and write files. How somora
-// reaches it is the machine's own business (src/machines/ssh.ts). What an
+// reaches it is the machine's own business (ssh.ts, client.ts). What an
 // agent may do there is decided above this: visibility, blocked commands
 // and protected paths are the tools' part and the same for every kind.
 
@@ -78,12 +78,26 @@ export interface TerminalHandlers {
   onExit(reason: string, lost: boolean): void;
 }
 
+/** What ripgrep is asked for: lines that match, or without a `pattern`
+ *  the files it would search. */
+export interface SearchQuery {
+  path: string;
+  pattern?: string;
+  limit?: number;
+  include?: string;
+  caseInsensitive?: boolean;
+  context?: number;
+  filesOnly?: boolean;
+}
+
 export interface Machine {
   /** The resource's name. */
   readonly name: string;
   /** The person's home folder there, absolute. */
   home(): Promise<string>;
   run(command: string, opts?: RunOptions): Promise<RunResult>;
+  /** ripgrep there; its output as it comes. */
+  search(query: SearchQuery, opts?: Pick<RunOptions, 'timeoutMs' | 'maxOutputBytes'>): Promise<RunResult>;
   /** `what`: the command's name for the exit reason. */
   openTerminal(command: string, what: string, handlers: TerminalHandlers): Promise<MachineTerminal>;
   /** Several file operations in one go. */

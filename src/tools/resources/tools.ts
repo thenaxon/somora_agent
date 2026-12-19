@@ -5,6 +5,10 @@
 
 import { z } from 'zod';
 import { logger } from '../../server/logger.ts';
+import type { ClientInfo } from '../../clients/hub.ts';
+import { clientInfos } from '../../clients/relay.ts';
+import type { ClientResource } from '../../config/types.ts';
+import { clientMachine, type Caller } from '../../machines/client.ts';
 import { machineOf } from '../../machines/index.ts';
 import type { ToolDefinition } from '../types.ts';
 import { resolveVisibleResourceFresh, visibleResourcesForAgentFresh } from './visibility.ts';
@@ -18,18 +22,27 @@ const ListInput = z.object({}).strict();
 interface ListedResource {
   name: string;
   type: string;
-  host: string;
-  user: string;
+  /** Only for ssh. */
+  host?: string;
+  user?: string;
+  /** Only for client: whether its app is connected right now (null: not
+   *  known), when it last was, and what agents may do there. */
+  connected?: boolean | null;
+  last_seen?: string | null;
+  paused?: boolean;
+  allows?: string | null;
+  /** Other names in this list for the same machine. */
+  same_machine_as?: string[];
   description: string | null;
   workspace: string | null;
   /**
-   * Number of privileged-command override entries configured on this
+   * Only for ssh. Number of privileged-command override entries configured on this
    * resource (resources.<name>.allowBlocked in config.yaml). 0 means
    * the global exec blacklist applies normally; >0 means there are
    * specific commands allowed despite the blacklist — typically used
    * on dedicated agent-workstations for system maintenance.
    */
-  allowBlockedCount: number;
+  allowBlockedCount?: number;
 }
 
 export const resourceList: ToolDefinition<z.infer<typeof ListInput>> = {
@@ -38,11 +51,14 @@ export const resourceList: ToolDefinition<z.infer<typeof ListInput>> = {
   concurrent: true,
   toolset: 'memory', // grouped with discovery-style tools
   description:
-    'List remote resources (named SSH targets) available to this agent. Each entry has a ' +
-    '`name` to use as the `target` parameter in file_* / exec tools. Resources are configured ' +
-    'in the global config.yaml under `resources:`; per-agent visibility filters in agent.yaml ' +
-    '`resources.deny` hide individual entries. Use `resource_test` to verify reachability ' +
-    'before running commands.',
+    'List the remote machines (resources) available to this agent. Each entry has a ' +
+    '`name` to use as the `target` parameter in file_* / exec tools. Type "ssh": reached over SSH. ' +
+    'Type "client": a person\'s own machine, paired through the somora app; it can be away ' +
+    '(`connected`, `last_seen`), and its person sets what agents may do there (`allows`: nothing, ' +
+    'files, or files and commands). `same_machine_as` names other entries for the same machine. ' +
+    'Resources are configured in the global config.yaml under `resources:`; per-agent visibility ' +
+    'filters in agent.yaml `resources.deny` hide individual entries. Use `resource_test` to verify ' +
+    'reachability before running commands.',
   inputSchema: ListInput,
   jsonSchema: {
     type: 'object',
@@ -53,18 +69,40 @@ export const resourceList: ToolDefinition<z.infer<typeof ListInput>> = {
     // Fresh config — picks up new entries the user (or agent) added to
     // ~/.somora/config.yaml since server boot, without a restart.
     const visible = await visibleResourcesForAgentFresh(ctx.agent);
-    const resources: ListedResource[] = visible.map(({ name, resource }) => ({
-      name,
-      type: resource.type,
-      host: resource.host,
-      user: resource.user,
-      description: resource.description ?? null,
-      workspace: resource.workspace ?? null,
-      allowBlockedCount: resource.type === 'ssh' ? resource.allowBlocked.length : 0,
-    }));
+    const paired = visible.some((v) => v.resource.type === 'client')
+      ? await clientInfos().catch((err: Error) => {
+          logger.warn({ msg: 'tool.resource_list.clients_unknown', agent: ctx.agent, err: err.message });
+          return null;
+        })
+      : [];
+    const names = new Set(visible.map((v) => v.name));
+    const resources: ListedResource[] = visible.map(({ name, resource }) => {
+      const same = sameMachine(name, paired ?? []).filter((n) => names.has(n));
+      return {
+        name,
+        type: resource.type,
+        ...(resource.type === 'ssh' ? { host: resource.host, user: resource.user } : clientState(resource.id, paired)),
+        description: resource.description ?? null,
+        workspace: resource.workspace ?? null,
+        ...(resource.type === 'ssh' ? { allowBlockedCount: resource.allowBlocked.length } : {}),
+        ...(same.length > 0 ? { same_machine_as: same } : {}),
+      };
+    });
     return { count: resources.length, resources };
   },
 };
+
+/** The other names of the machine called `name`. */
+function sameMachine(name: string, paired: ClientInfo[]): string[] {
+  const groups = paired.filter((c) => c.name !== null && (c.name === name || c.sameMachineAs.includes(name)));
+  return [...new Set(groups.flatMap((c) => [c.name!, ...c.sameMachineAs]))].filter((n) => n !== name);
+}
+
+function clientState(id: string, paired: ClientInfo[] | null): Pick<ListedResource, 'connected' | 'last_seen' | 'paused' | 'allows'> {
+  if (!paired) return { connected: null };
+  const c = paired.find((x) => x.id === id);
+  return { connected: c?.connected ?? false, last_seen: c?.lastSeen ?? null, allows: c?.allows ?? null, ...(c?.paused ? { paused: true } : {}) };
+}
 
 // ─────────────────────────────────────────────────────────────────────
 // resource_test
@@ -79,7 +117,11 @@ const TestInput = z
 interface TestOutput {
   ok: boolean;
   resource: string;
-  host: string;
+  /** Only for ssh. */
+  host?: string;
+  /** Only for client: what agents may do there. */
+  allows?: string | null;
+  paused?: boolean;
   uptime?: string;
   whoami?: string;
   hostnameRemote?: string;
@@ -92,9 +134,9 @@ export const resourceTest: ToolDefinition<z.infer<typeof TestInput>> = {
   name: 'resource_test',
   toolset: 'memory',
   description:
-    'Probe a remote resource for reachability. Connects (cached if previously open), runs a ' +
-    'tiny diagnostic command (`whoami; hostname; uname -srm; uptime -p`), and returns the ' +
-    'output. Use before running file_* / exec tools against an unfamiliar target — surfaces ' +
+    'Probe a remote resource for reachability. Over SSH it connects (cached if previously open) and ' +
+    'runs a tiny diagnostic command (`whoami; hostname; uname -srm; uptime -p`); a paired machine ' +
+    'tells the same about itself, and what agents may do there. Use before running file_* / exec tools against an unfamiliar target — surfaces ' +
     'auth/network errors with a clear message instead of letting the actual workload tool fail.',
   inputSchema: TestInput,
   jsonSchema: {
@@ -114,13 +156,14 @@ export const resourceTest: ToolDefinition<z.infer<typeof TestInput>> = {
       return {
         ok: false,
         resource: input.name,
-        host: '?',
         ms: Date.now() - start,
         error: `resource '${input.name}' not configured or denied for this agent`,
       };
     }
+    const caller = { agent: ctx.agent, ...(ctx.session ? { session: ctx.session } : {}) };
+    if (resource.type === 'client') return testClient(input.name, resource, caller, start);
     try {
-      const result = await machineOf(input.name, resource).run(
+      const result = await machineOf(input.name, resource, caller).run(
         // POSIX-portable. uptime -p is GNU-specific; we ignore non-zero
         // for the uptime line since some BSDs don't have -p.
         'whoami && hostname && uname -srm && (uptime -p 2>/dev/null || uptime)',
@@ -161,6 +204,16 @@ export const resourceTest: ToolDefinition<z.infer<typeof TestInput>> = {
     }
   },
 };
+
+async function testClient(name: string, resource: ClientResource, caller: Caller, start: number): Promise<TestOutput> {
+  try {
+    const there = await clientMachine(name, resource, caller).info();
+    const { allows, paused } = clientState(resource.id, await clientInfos());
+    return { ok: true, resource: name, allows: allows ?? null, ...(paused ? { paused } : {}), whoami: there.user, hostnameRemote: there.host, uname: there.os, uptime: there.uptime, ms: Date.now() - start };
+  } catch (err) {
+    return { ok: false, resource: name, ms: Date.now() - start, error: (err as Error).message };
+  }
+}
 
 export function resourceTools(): ToolDefinition[] {
   return [resourceList, resourceTest] as ToolDefinition[];

@@ -6,6 +6,7 @@ import { getResourceHome, remoteExec } from '../ssh/index.ts';
 import { holdConnection, withConnection } from '../ssh/pool.ts';
 import { withSshFiles } from './ssh-files.ts';
 import { sshJobs } from './ssh-jobs.ts';
+import { searchArgs } from './search.ts';
 import type { Machine, MachineTerminal, TerminalHandlers } from './types.ts';
 
 export function sshMachine(name: string, resource: SshResource): Machine {
@@ -14,10 +15,17 @@ export function sshMachine(name: string, resource: SshResource): Machine {
     name,
     home: () => getResourceHome(name, resource),
     run,
+    // An installed rg; a login shell finds it.
+    search: (query, opts) => run(`rg ${searchArgs(query).map(quote).join(' ')} -- ${quote(query.path)}`, opts),
     openTerminal: (command, what, handlers) => openTerminal(name, resource, command, what, handlers),
     files: (fn) => withConnection(name, resource, (client) => withSshFiles(client, fn)),
     jobs: sshJobs(name, run),
   };
+}
+
+/** Single-quote a value for sh. */
+function quote(s: string): string {
+  return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
 /** The command in an SSH PTY. The connection is held while it is open. */

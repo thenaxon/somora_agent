@@ -8,7 +8,7 @@ import { secretFreeEnv } from '../server/env-file.ts';
 import { stripSomoraInternalEnv } from '../tools/exec/internal-env.ts';
 import { spawn } from 'node:child_process';
 import { Readable, Writable } from 'node:stream';
-import type { Config } from '../config/types.ts';
+import type { Config, SshResource } from '../config/types.ts';
 import { holdConnection } from '../ssh/pool.ts';
 import { logger } from '../server/logger.ts';
 
@@ -48,6 +48,7 @@ export async function startAgentProcess(
   if ('local' in transport) return startLocal(command);
   const resource = config.resources[transport.resource];
   if (!resource) throw new Error(`resource '${transport.resource}' is not in config.yaml resources`);
+  if (resource.type !== 'ssh') throw new Error(`resource '${transport.resource}' is a machine paired through the somora app; external agents need a resource with type: ssh`);
   return startOnResource(transport.resource, resource, command);
 }
 
@@ -93,7 +94,7 @@ function startLocal(command: string): AgentProcess {
   };
 }
 
-async function startOnResource(name: string, resource: Config['resources'][string], command: string): Promise<AgentProcess> {
+async function startOnResource(name: string, resource: SshResource, command: string): Promise<AgentProcess> {
   const { client, release } = await holdConnection(name, resource);
   let channel: import('ssh2').ClientChannel;
   try {

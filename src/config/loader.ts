@@ -2,7 +2,7 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseYaml } from './yaml.ts';
-import { assertUniqueAliases, type Config, ConfigSchema } from './types.ts';
+import { assertExternalOverSsh, assertUniqueAliases, type Config, ConfigSchema } from './types.ts';
 
 const SOMORA_HOME = process.env.SOMORA_HOME ?? join(homedir(), '.somora');
 const CONFIG_PATH = join(SOMORA_HOME, 'config.yaml');
@@ -213,6 +213,11 @@ export function validateConfigText(raw: string): { ok: true; config: Config } | 
     assertUniqueAliases(result.data);
   } catch (err) {
     return { ok: false, issues: [{ path: 'providers', message: (err as Error).message }] };
+  }
+  try {
+    assertExternalOverSsh(result.data);
+  } catch (err) {
+    return { ok: false, issues: [{ path: 'external.systems', message: (err as Error).message }] };
   }
   return { ok: true, config: result.data };
 }

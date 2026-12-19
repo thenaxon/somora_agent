@@ -4,16 +4,23 @@ export const TOOLS_B: Catalog = {
   // ── resources ─────────────────────────────────────────────────────
   'resources': {
     label: 'Remote machines',
-    help: 'Other machines your agents can reach over SSH to read and write files and run commands there.',
+    help: 'Other machines your agents can reach, over SSH or paired through the somora app, to read and write files and run commands there.',
     more: 'Changes apply from the next call; no restart is needed. An agent can be kept away from a machine in its own settings.',
     level: 'basic',
     docs: 'resources.md#set-it-up',
   },
   'resources.*.type': {
     label: 'Connection type',
-    help: 'How somora reaches this machine; SSH is the only kind there is.',
+    help: 'How somora reaches this machine: over SSH, or through the somora app running there (client).',
     level: 'advanced',
     docs: 'resources.md#settings',
+  },
+  'resources.*.id': {
+    label: 'Pairing',
+    help: 'Which paired machine this is; only for machines paired through the somora app.',
+    level: 'advanced',
+    docs: 'resources.md#settings',
+    locked: 'set when a machine is paired in the somora app',
   },
   'resources.*.host': {
     label: 'Address',

@@ -20,6 +20,7 @@ import type { LocalSyncResult } from './local.ts';
 
 export interface RemoteSyncOptions {
   agent: string;
+  session?: string;
   /** Resource name (mac-studio, media-box, ...). */
   target: string;
   command: string;
@@ -37,7 +38,7 @@ export interface RemoteSyncOptions {
  * added entries appear without a server restart (Bug-4 hot-reload).
  */
 export async function remoteExecSync(opts: RemoteSyncOptions): Promise<LocalSyncResult> {
-  const target = await agentMachine(opts.agent, opts.target);
+  const target = await agentMachine(opts.agent, opts.target, opts.session);
   if (!target) {
     throw new Error(
       `exec: target '${opts.target}' is not a configured resource (or denied for this agent). ` +

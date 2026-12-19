@@ -88,6 +88,7 @@ import { isToolAllowed, sessionToolDeny, unknownToolRules, withSessionDeny } fro
 import { writeAgentToolGating } from '../persona/tool-gating-store.ts';
 import { writeAgentSkillGating } from '../persona/skill-gating-store.ts';
 import { loadAvailableSkills } from '../skills/load.ts';
+import { clientHub } from '../clients/hub.ts';
 import { shutdownSshPool } from '../ssh/index.ts';
 import { archiveEmptyCompletedDreams, consolidateStalePausedDreams, recoverOrphanRunningDreams } from '../dream/storage.ts';
 import { RemWorker } from '../dream/rem-worker.ts';
@@ -1746,6 +1747,7 @@ async function shutdown(signal: string): Promise<void> {
   await step('screencasts', () => screencasts.shutdown());
   await step('browser', () => browserService.shutdown());
   await step('external', () => closeAllExternal());
+  await step('clients', () => clientHub()?.shutdown());
   await step('ssh', () => shutdownSshPool());
   process.exit(0);
 }

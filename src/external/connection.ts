@@ -217,7 +217,7 @@ export class ExternalConnection {
     const t = this.ext.systemConfig.transport;
     if ('local' in t) return homedir();
     const resource = config.resources[t.resource];
-    return resource ? getResourceHome(t.resource, resource) : '/';
+    return resource?.type === 'ssh' ? getResourceHome(t.resource, resource) : '/';
   }
 
   /**

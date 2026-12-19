@@ -19,7 +19,9 @@ import { logger } from '../logger.ts';
 import { writeRestartIntent } from '../restart-intent.ts';
 import { config, configLoadedAt, configLoadedMtimeMs, setConfig, setConfigLoadedAt, setConfigMtime } from '../server-state.ts';
 import { listAllSessionLockStates } from '../session-queue.ts';
+import { registerClientRoutes } from './clients.ts';
 import { registerSettingsRoutes } from './settings.ts';
+import { startClientHub } from '../../clients/hub.ts';
 import { execSync, spawn as spawnChild, spawnSync as spawnSyncChild } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { cpus as osCpus, freemem as osFreemem, loadavg as osLoadavg, totalmem as osTotalmem } from 'node:os';
@@ -103,6 +105,8 @@ export function registerServerRoutes(app: Hono, routeDeps: ServerRoutesDeps): vo
   });
 
   registerSettingsRoutes(app, { reload: reloadConfigNow, currentConfig: () => config });
+
+  registerClientRoutes(app, { hub: startClientHub(), reload: reloadConfigNow });
 
   function systemdUnitActive(): boolean {
     if (process.platform !== 'linux') return false;

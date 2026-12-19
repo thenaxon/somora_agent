@@ -67,6 +67,12 @@ export function fingerprint(hostKey: Buffer): string {
   return `sha256:${hash}`;
 }
 
+/** The key a resource showed when somora first connected, if it did. */
+export function knownFingerprint(resourceName: string): string | undefined {
+  const known = loadSync();
+  return Object.hasOwn(known, resourceName) ? known[resourceName] : undefined;
+}
+
 /**
  * Sync host-key decision. `expected` from config (if set) wins;
  * otherwise the pinned fingerprint in known_hosts.json wins; if

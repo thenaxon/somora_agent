@@ -1,10 +1,10 @@
 // file_* tool family — read / write / patch / search across local
-// filesystem and named SSH resources, dispatched via the `target`
+// filesystem and named resources, dispatched via the `target`
 // parameter.
 //
 // Architecture:
 //   - target='local' (default) → local backend (fs + spawn rg)
-//   - target=<resource-name>   → resource visibility check, then SSH
+//   - target=<resource-name>   → resource visibility check, then the machine
 //                                pool + SFTP / remote-exec'd rg
 //
 // Path-blacklist (write side) blocks system dirs, credential stores,
@@ -124,18 +124,18 @@ const TargetField = z
   .describe(
     'Where to perform the operation. "local" (default) = the somora server\'s filesystem. ' +
       'Otherwise the name of a configured resource from `resource_list`. ' +
-      'Note: file_search requires `rg` (ripgrep) on the target machine.',
+      'Note: file_search requires `rg` (ripgrep) on an SSH resource.',
   );
 
 async function resolveTarget(args: {
-  ctx: { agent: string };
+  ctx: { agent: string; session?: string };
   target: string;
 }) {
   // Fresh config so file_*-with-target picks up newly-added resource
   // entries without a server restart (parity with resource_list /
   // resource_test). ctx.config is no longer needed here — the lazy
   // hot-reload cache in config/loader.ts handles it.
-  const there = await agentMachine(args.ctx.agent, args.target);
+  const there = await agentMachine(args.ctx.agent, args.target, args.ctx.session);
   if (!there) {
     throw new Error(`file_*: target '${args.target}' is not a configured resource (or denied for this agent). Use resource_list to see available targets.`);
   }
@@ -363,7 +363,7 @@ export const fileWrite: ToolDefinition<z.infer<typeof WriteInput>> = {
     'The agent\'s OWN persona files (~/.somora/agents/<self>/) and the global config ' +
     '(~/.somora/config.yaml) are writable — use this to self-edit. ' +
     'Use this INSTEAD of `echo > file` or heredoc-via-exec — file_write is binary-safe, ' +
-    'has no quoting issues, and works the same locally and over SSH (via SFTP).',
+    'has no quoting issues, and works the same locally and on a remote machine.',
   // Long enough for the write-scope question a builder's write may raise
   // in attended mode (docs/builder.md): the person has five minutes.
   defaultTimeoutMs: WRITE_SCOPE_QUESTION_TIMEOUT_MS + 30_000,
@@ -556,7 +556,7 @@ export const fileSearch: ToolDefinition<z.infer<typeof SearchInput>> = {
     'hits (default 50) and an overall text budget; `truncated: true` means there was more — ' +
     'narrow the pattern, path or include. ' +
     'Use this INSTEAD of `grep -r`, `find ... -exec grep`, or piping through exec — file_search ' +
-    'gives structured results, caps output safely, and works the same locally and over SSH. ' +
+    'gives structured results, caps output safely, and works the same locally and on a remote machine. ' +
     'Requires `rg` on the target machine (install via brew/apt/dnf if missing).',
   inputSchema: SearchInput,
   jsonSchema: {
