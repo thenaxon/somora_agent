@@ -84,7 +84,7 @@ export default defineConfig({
       // page says "the server does not answer" and nothing else loads.
       ...Object.fromEntries(
         [
-          '/activity', '/auth', '/config', '/images', '/inbox', '/mcp', '/media', '/projects', '/sentinel',
+          '/activity', '/auth', '/clients', '/config', '/images', '/inbox', '/mcp', '/media', '/projects', '/sentinel',
           '/server', '/sessions', '/settings', '/spawn-cancel', '/team', '/tts', '/video', '/wiki',
         ].map((route) => [route, { target: proxyTarget, changeOrigin: true, secure: true }]),
       ),

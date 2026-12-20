@@ -3,7 +3,8 @@
 A resource is a remote machine with a name. Once it is in your config,
 an agent can run commands, edit files and open terminal sessions there
 as easily as on the machine somora runs on. The connection is SSH with
-a private key.
+a private key, or the [somora app](#a-mac-paired-through-the-app) on a
+Mac.
 
 ## What you get
 
@@ -62,7 +63,47 @@ The protected credential stores (`~/.ssh`, `~/.gnupg`, …) and
 with `~` meaning the remote home. `/etc` and `/usr` stay writable there
 ([Files](files.md#paths-that-are-closed)).
 
+## A Mac paired through the app
+
+A Mac that runs the somora app can be a resource without SSH. The app
+keeps a line open to the server, so it also works where the Mac cannot
+be reached from outside. Pair it in the app with **Use This Mac with
+Agents…**: give it a name and choose what agents may do there.
+
+| Level | Agents may |
+|---|---|
+| Nothing | see the Mac, nothing else |
+| Files | read, search and write files |
+| Files and commands | also run commands, background jobs and tmux |
+
+The choice holds for all agents and is made on the Mac only. To keep one
+agent away, use `resources.deny` as for any resource. The app can pause
+all access at once and keeps a log of what agents did.
+
+| Good to know | |
+|---|---|
+| Connection | Only over `https://`, over Tailscale, or to a server on the same Mac. Over plain HTTP the app refuses to pair. |
+| Not connected | A call fails with the time the Mac was last there. Nothing is run, and somora does not switch to another way by itself. |
+| The line breaks | A running command is stopped, and the error says that it may have run partly. Background jobs and tmux sessions run on. |
+| The same Mac over SSH too | Both are separate resources. `resource_list` says so with `same_machine_as`. |
+| `allowBlocked` | Does not exist here: the blocked commands stay blocked. |
+
+**"On my Mac".** A message you write in the app on a paired Mac carries a
+short line for the agent, for example `Sent from the person's Mac,
+resource "macbook" (connected, allows files and commands).` The agent
+then knows which machine you mean. An agent that may not use the Mac gets
+no such line.
+
+**See and remove.** Settings → Tools & connections lists the paired
+machines above the remote machines: connected or last seen, what they
+allow, and **Remove**. Removing closes the line at once. Other paired
+Macs are not affected.
+
 ## Authentication
+
+This is about SSH resources. A paired Mac has a secret of its own, made
+when it is paired.
+
 
 Only a private key file works. There are no passwords and no agent
 forwarding, on purpose. `keyPath` is a path on the somora machine, and
@@ -261,7 +302,7 @@ resources:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `type` | required | The transport. Only `ssh` exists. |
+| `type` | required | The transport: `ssh`, or `client` for a Mac paired through the app. The pairing writes a `client` entry itself. It has only `id` (which pairing), `description` and `workspace`. |
 | `host` | required | Host name or IP address. |
 | `port` | `22` | SSH port. |
 | `user` | required | Login user on the remote. |
@@ -287,11 +328,12 @@ resources:
 
 | Tool | Parameters | What it does |
 |---|---|---|
-| `resource_list` | none | Lists the resources the agent may use: `name`, `type`, `host`, `user`, `description`, `workspace` and `allowBlockedCount`, the number of `allowBlocked` entries. |
+| `resource_list` | none | Lists the resources the agent may use: `name`, `type`, `host`, `user`, `description`, `workspace` and `allowBlockedCount`, the number of `allowBlocked` entries. A paired Mac has `connected`, `last_seen` and `allows` instead of `host` and `user`. |
 | `resource_test` | `name` | Connects, or reuses the open connection, and runs `whoami`, `hostname`, `uname -srm` and `uptime`. Returns `ok`, `whoami`, `hostnameRemote`, `uname`, `uptime` and `ms`, or `error` with the reason. |
 
-There are no `somora` commands and no HTTP routes for resources. You
-manage them in the two config files.
+There are no `somora` commands for resources. You manage them in the two
+config files or in the settings window. Paired Macs have
+[routes](api.md#paired-machines) of their own.
 
 ## Troubleshooting
 

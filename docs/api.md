@@ -626,6 +626,7 @@ answers an open question that does not wait and removes it
 | `session` | string | no | Session reference. Default `main`. |
 | `attachments` | array | no | `{hash, name, mime, size}` objects from `POST /attachments`. |
 | `steer` | boolean | no | Hand the text to the turn that is running now. See "Steering". Ignored together with `agent_ask_call_id`. |
+| `client` | string | no | The message was written on this [paired machine](#paired-machines): its id. The agent gets a line beside the message that names the resource and says what it allows. Anything that is no paired machine, or one this agent may not use, is ignored. |
 | `input_modality` | `"text"` or `"voice"` | no | `voice` when the client filled the text from its microphone. Stored as `user_message.input.modality`. A condition for a spoken reply. |
 | `stt_provider` | string | no | Free tag naming the speech-to-text path used. |
 | `auto_play_requested` | boolean | no | The client wants a spoken reply (`assistant_audio`). Only honoured together with `input_modality: "voice"`. |
@@ -3346,6 +3347,52 @@ With `target` it is the login shell on that resource, in its
 refused the connection or the shell could not start, `1000` that the
 shell exited. After `4001` (connection lost) or `4002` (not reachable)
 connect again after a pause: you get a new shell.
+
+## Paired machines
+
+Machines that run the somora app and are paired with this server
+([Resources](resources.md#a-mac-paired-through-the-app)).
+
+### `GET /clients`
+
+`{clients: [...]}`, one entry per pairing:
+
+| Field | Meaning |
+|---|---|
+| `id` | The pairing, `c_…`. |
+| `name` | The resource's name, or `null` when `config.yaml` has no entry for it. |
+| `connected`, `paused` | Is its line open now, and did the person pause access there. |
+| `allows` | `nothing`, `files` or `files and commands`, or `null` when it never connected. |
+| `model`, `os`, `app` | What it is, as it said. Each may be `null`. |
+| `pairedAt`, `lastSeen` | ISO times. `lastSeen` is `null` when it never connected. |
+| `sameMachineAs` | Names of SSH resources that are the same machine. |
+
+### `POST /clients`
+
+Pairs a machine and writes its entry into `config.yaml`. Body: `name`
+(letters, digits, `-`, `_`), `machine` (a hash that tells machines
+apart), and optional `model`, `os`, `description`, `workspace`.
+
+`201` returns `{id, secret, name}`. The secret is shown this one time,
+the server keeps only its hash. Pairing the same machine again under the
+same name replaces its secret.
+
+| Error | When |
+|---|---|
+| `400`, `kind: "not-encrypted"` | The request came over plain HTTP from another machine, outside Tailscale. |
+| `409`, `kind: "name-taken"` | With a free name as `suggestion`. |
+| `409`, `kind: "same-machine"` | The server itself runs on this machine. |
+
+### `DELETE /clients/:id`
+
+Ends a pairing: the line closes at once, the secret is void and the entry
+leaves `config.yaml`. `404` when there is no such pairing.
+
+### `WS /clients/connect`
+
+The app's own line, opened with the header `x-somora-device:
+<id>:<secret>` instead of the login key. The secret opens nothing else.
+The messages on it are internal and change with the app.
 
 ## Browser
 

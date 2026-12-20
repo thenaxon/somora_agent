@@ -280,7 +280,7 @@ async function startTurnLocked(args: StartTurnArgs): Promise<ChatTurnResult | nu
         text: m.text,
         wake: 'never',
       });
-      void startTurn({ agent, session, text: m.text, origin: m.origin, turnId: lateTurnId, workId: lateTurnId }).catch(
+      void startTurn({ agent, session, text: m.text, origin: m.origin, turnId: lateTurnId, workId: lateTurnId, ...(m.prefix ? { turnPrefix: m.prefix } : {}) }).catch(
         (err: unknown) => {
           if (err instanceof DequeuedError) return;
           logger.error({ msg: 'steer.late_turn_failed', agent, session, err: (err as Error).message });

@@ -29,6 +29,8 @@ export interface SteerMessage {
   origin: TurnOrigin;
   from_agent?: string;
   from_session?: string;
+  /** What the model is told beside the text (clients/sent-from.ts). */
+  prefix?: string;
 }
 
 interface Steerable {
@@ -102,6 +104,6 @@ export function frameSteerMessage(m: SteerMessage): string {
     : 'the user';
   return (
     `[somora] Message from ${who}, sent while you were working — delivered before your next step. ` +
-    `Take it into account now: change course, stop, or continue as it says.\n\n${m.text}`
+    `Take it into account now: change course, stop, or continue as it says.${m.prefix ? `\n${m.prefix}` : ''}\n\n${m.text}`
   );
 }

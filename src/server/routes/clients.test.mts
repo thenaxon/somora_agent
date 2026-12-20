@@ -19,6 +19,8 @@ mkdirSync(join(OWN_HOME, 'agents/ada'), { recursive: true });
 writeFileSync(join(OWN_HOME, 'agents/ada/agent.yaml'), 'name: ada\nmodel: m\n');
 
 const { ClientHub, startClientHub } = await import('../../clients/hub.ts');
+const { sentFrom } = await import('../../clients/sent-from.ts');
+const { frameSteerMessage } = await import('../steer-inbox.ts');
 const { agentMachine } = await import('../../machines/index.ts');
 const { registerAuthRoutes } = await import('./auth.ts');
 const { registerClientRoutes, isTailscaleAddress, machineMark } = await import('./clients.ts');
@@ -344,6 +346,23 @@ test('agents see what it is, and that it is the same machine as an SSH one', asy
   await assert.rejects((await there()).machine.run('true'), /Nothing was run\. The same machine is also configured as 'build-box', over SSH\.$/);
   mac = connect(`${id}:${secret}`, home);
   await mac.ready;
+});
+
+test('a message written on it says so, to agents that may use it', async () => {
+  mac.set('files and commands', false);
+  await until(async () => (await sentFrom(id, 'ada')) === 'Sent from the person\'s Mac, resource "laptop" (connected, allows files and commands).');
+  mac.set('files', true);
+  await until(async () => (await sentFrom(id, 'ada'))!.endsWith('(connected, but the person paused access).'));
+  mac.set('files and commands', false);
+  await until(async () => (await sentFrom(id, 'ada'))!.includes('allows files and commands'));
+  assert.deepEqual([await sentFrom('c_nobody', 'ada'), await sentFrom(undefined, 'ada'), await sentFrom({}, 'ada')], [undefined, undefined, undefined]);
+  // An agent that is kept away from it hears nothing of it.
+  mkdirSync(join(OWN_HOME, 'agents/bea'), { recursive: true });
+  writeFileSync(join(OWN_HOME, 'agents/bea/agent.yaml'), 'name: bea\nmodel: m\nresources:\n  deny: [laptop]\n');
+  writeFileSync(join(OWN_HOME, 'agents/bea/AGENTS.md'), 'You are bea.');
+  assert.equal(await sentFrom(id, 'bea'), undefined);
+  const steered = frameSteerMessage({ id: 's', ts: 0, text: 'now this', origin: { kind: 'human', via: 'chat' }, prefix: 'Sent from X.' });
+  assert.match(steered, /as it says\.\nSent from X\.\n\nnow this$/);
 });
 
 test('a tool process of its own reaches the machine through the server', async () => {

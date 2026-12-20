@@ -183,7 +183,7 @@ you: a command the patterns do not recognise runs.
 ### Shell commands
 
 `exec` refuses a command that matches one of these patterns, on the
-local machine and on SSH resources alike:
+local machine and on resources alike:
 
 | Blocked | Examples |
 |---|---|
@@ -197,14 +197,32 @@ local machine and on SSH resources alike:
 
 An SSH resource can allow chosen blocked commands with
 `resources.<name>.allowBlocked`. Each such run is written to
-`~/.somora/audit/exec-privileged.jsonl`. The local machine has no such
-override.
+`~/.somora/audit/exec-privileged.jsonl`. The local machine and a paired
+Mac have no such override.
 
 The shell inherits the server's environment, including what
 `~/.somora/somora.env` loaded. somora's internal variables, such as
 `CLAUDE_CONFIG_DIR`, `NODE_ENV` and the key `SOMORA_KEY`, are removed
 unless the agent passes `inherit_agent_env: true`. A script that calls
 somora's API takes the key from `somora key`.
+
+### A paired Mac
+
+A Mac can be [paired through the somora
+app](resources.md#a-mac-paired-through-the-app), and agents then work
+there with the rights of the person who is logged in.
+
+| Protection | What it does |
+|---|---|
+| The level | Nothing, Files, or Files and commands. It is kept on the Mac and can only be changed there, so neither the server nor a web page can raise it. The app checks it before anything happens. |
+| Pause and Remove | Pause, in the app, stops running commands and refuses new calls. Remove, in the app or in somora, ends the pairing. |
+| The line | Only over `https://`, Tailscale, or on the same machine. The pairing's secret opens this line and nothing else. |
+| The log | The app writes down which agent did what, without file contents or output. |
+
+**Files and commands means everything that person can do on the Mac.**
+Blocked commands and closed paths prevent accidents there as they do on
+the host. The name of the agent in the log is what the server says: it is
+information, not proof.
 
 ### Sentinel check scripts
 
@@ -471,6 +489,7 @@ no encrypted store.
 | API keys of providers | `apiKey` under `providers` in `~/.somora/config.yaml`, and in the copies the settings window keeps in `~/.somora/config-backups/` |
 | Secrets for skills and tools | `~/.somora/somora.env`, loaded into the server's environment at start |
 | SSH keys for resources | the file named by `resources.<name>.keyPath`. Pinned host keys are in `~/.somora/known_hosts.json`. |
+| Pairings of Macs | `~/.somora/clients.json`, with only a hash of each secret |
 | TLS certificate and key | the files named by `server.tls.cert` and `server.tls.key` |
 
 The Claude login is synced in both directions, so a new login in either

@@ -48,6 +48,9 @@ export const MAC_EVENT = 'somora:mac';
 
 interface MacHost {
   somoraMac?: { features?: unknown; draft?: unknown };
+  /** This Mac's pairing with the server; the app changes it when the
+   *  person pairs or removes the Mac. */
+  somoraMacClient?: unknown;
   /** For the app: the draft of this window's chat, when it goes back to the desktop. */
   somoraMacDraft?: () => { draft: string | null; uploading: boolean };
   webkit?: { messageHandlers?: { somora?: { postMessage: (m: MacMessage) => Promise<unknown> } } };
@@ -69,6 +72,13 @@ export async function tellMac(message: MacMessage): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** The pairing of the Mac this page is shown on, sent along with what is
+ *  written here: the agent then knows what "on my Mac" means. */
+export function macClient(): string | undefined {
+  const id = typeof window === 'undefined' ? undefined : (window as unknown as MacHost).somoraMacClient;
+  return typeof id === 'string' && id ? id : undefined;
 }
 
 /** The draft a window of its own was opened with. */

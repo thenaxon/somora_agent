@@ -5,6 +5,7 @@
 // All calls go to relative paths so they work both in dev (Vite
 // proxy → :18737) and in production (same-origin under :18737/web).
 
+import { macClient } from './mac-app';
 import type { FromSystem, TurnOrigin } from '../types/origin';
 import type { SamplingParams, SamplingPatch } from './sampling';
 export type { SamplingParams, SamplingPatch } from './sampling';
@@ -312,6 +313,22 @@ export interface ModelOption {
   capabilities: string[];
   /** Stable ref for `/model <ref>` — alias if present, else provider/id. */
   ref: string;
+}
+
+/** A machine with the somora app, paired with this server (GET /clients). */
+export interface PairedMachine {
+  id: string;
+  /** The resource's name; null without an entry in config.yaml. */
+  name: string | null;
+  connected: boolean;
+  paused: boolean;
+  allows: 'nothing' | 'files' | 'files and commands' | null;
+  model: string | null;
+  os: string | null;
+  app: string | null;
+  lastSeen: string | null;
+  /** SSH resources that are the same machine. */
+  sameMachineAs: string[];
 }
 
 /** Server's response from POST /attachments — refs the client then
@@ -1415,6 +1432,12 @@ export const api = {
       `/agents/${encodeURIComponent(agent)}/sessions/${encodeURIComponent(session)}/work`,
       signal ? { signal } : undefined,
     ),
+  pairedMachines: async (): Promise<PairedMachine[]> => (await getJson<{ clients: PairedMachine[] }>('/clients')).clients,
+  /** Ends the pairing at once. */
+  removePairedMachine: async (id: string): Promise<void> => {
+    const res = await fetch(`/clients/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? `HTTP ${res.status}`);
+  },
   send: async (
     agent: string,
     session: string,
@@ -1431,6 +1454,7 @@ export const api = {
         session,
         text,
         ...(steer ? { steer: true } : {}),
+        ...(macClient() ? { client: macClient() } : {}),
         ...(attachments && attachments.length > 0
           ? {
               attachments: attachments.map(({ hash, name, mime, size }) => ({

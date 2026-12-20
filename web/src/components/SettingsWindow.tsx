@@ -11,8 +11,9 @@
 // schema. A group whose texts are not written yet shows its values read
 // only.
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlarmClock, Bot, Brain, ChevronDown, ChevronRight, Code2, Cpu, History, Image, LayoutGrid, Lock, Mic, Monitor, RotateCcw, Search, Settings, Sparkles, Wrench, type LucideIcon } from 'lucide-react';
+import { PairedMachines } from './PairedMachines';
 import { api, type SettingChange, type SettingFieldInfo, type SettingsView } from '../lib/api';
 
 type Pending = Map<string, { value: unknown } | { reset: true } | { secret: string }>;
@@ -260,18 +261,29 @@ export function SettingsWindow() {
             <h2><Icon name={group.icon} size={18} /> {group.title}</h2>
             {!group.ready && <div className="settings-banner">This group is read only for now — change these settings in config.yaml.</div>}
             {group.sections.map((section) => (
-              <SectionBoxes
-                key={section}
-                section={section}
-                fields={fieldsBySection.get(section) ?? []}
-                data={data}
-                pending={pending}
-                errors={fieldErrors}
-                readOnly={!group.ready}
-                showAdvanced={!!advanced[group.id]}
-                highlight={highlight}
-                onChange={change}
-              />
+              <Fragment key={section}>
+                {section === 'resources' && (
+                  <PairedMachines
+                    describe={(name) => getAt(data.values, `resources.${name}.description`) as string | undefined}
+                    onRemoved={(name) => {
+                      // What was changed but not applied on it goes too.
+                      if (name) setPending((p) => new Map([...p].filter(([k]) => k !== `resources.${name}` && !k.startsWith(`resources.${name}.`))));
+                      void load();
+                    }}
+                  />
+                )}
+                <SectionBoxes
+                  section={section}
+                  fields={fieldsBySection.get(section) ?? []}
+                  data={data}
+                  pending={pending}
+                  errors={fieldErrors}
+                  readOnly={!group.ready}
+                  showAdvanced={!!advanced[group.id]}
+                  highlight={highlight}
+                  onChange={change}
+                />
+              </Fragment>
             ))}
             {group.ready && (
               <button type="button" className="settings-advanced" onClick={() => toggleAdvanced(group.id)}>

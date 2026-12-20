@@ -5,6 +5,7 @@
 
 import type { Hono } from 'hono';
 import type * as Server from '../index.ts';
+import { sentFrom } from '../../clients/sent-from.ts';
 import { listAllModels, resolveAnyRef } from '../../config/types.ts';
 import { agentKnown, isExternalAgent } from '../../external/registry.ts';
 import { AgentRenamingError, isRenaming } from '../../persona/rename-lock.ts';
@@ -466,6 +467,8 @@ export function registerChatRoutes(app: Hono, routeDeps: ChatRoutesDeps): void {
        *  back to queuing when nothing steerable runs; the response says
        *  which happened (`steered`). */
       steer?: boolean;
+      /** Written on this paired machine: its pairing's id. */
+      client?: string;
     };
     const agent = body.agent ?? (await defaultAgentFallback());
     if (!agent) {
@@ -533,6 +536,7 @@ export function registerChatRoutes(app: Hono, routeDeps: ChatRoutesDeps): void {
       : subagentDepth > 0
         ? { kind: 'subagent', depth: subagentDepth }
         : { kind: 'human', via: body.input_modality === 'voice' ? 'voice-stt' : 'chat' };
+    const prefix = origin.kind === 'human' ? await sentFrom(body.client, agent).catch(() => undefined) : undefined;
     // A question that does not wait (async-questions.ts) is answered by
     // whatever the person writes next — typed, dictated or steered in.
     if (origin.kind === 'human') await clearAsyncQuestion(agent, session);
@@ -549,6 +553,7 @@ export function registerChatRoutes(app: Hono, routeDeps: ChatRoutesDeps): void {
           origin,
           ...(fromAgent ? { from_agent: fromAgent } : {}),
           ...(fromAgent && fromSession ? { from_session: fromSession } : {}),
+          ...(prefix ? { prefix } : {}),
         });
         logger.info({ msg: 'chat.steer', steerId: m.id, agent, session, turnId: running.turnId, engine: running.engine });
         void publish(agent, session, {
@@ -597,6 +602,7 @@ export function registerChatRoutes(app: Hono, routeDeps: ChatRoutesDeps): void {
           turnId,
           workId,
           origin,
+          ...(prefix ? { turnPrefix: prefix } : {}),
           // startTurn broadcasts `turn_queued` when the lock is busy, so a
           // client that accepted this turn's optimistic bubble (matched by
           // the turnId from the HTTP response below) tags it as queued.

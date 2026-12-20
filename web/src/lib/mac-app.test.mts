@@ -2,7 +2,7 @@
 // browser never sees an app.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isInOwnWindow, macHas, parseSingleView, singleViewSearch, tellMac, type SingleView } from './mac-app';
+import { isInOwnWindow, macClient, macHas, parseSingleView, singleViewSearch, tellMac, type SingleView } from './mac-app';
 
 test('an address names one window, or the desktop', () => {
   assert.equal(parseSingleView(''), null);
@@ -41,4 +41,16 @@ test('no app: no features, messages report false; an app that refuses or fails t
   assert.equal(macHas('windows'), false);
   assert.equal(await tellMac({ type: 'desktopReady' }), false);
   delete g.window;
+});
+
+test('the pairing of the Mac, and none in a browser', () => {
+  const g = globalThis as { window?: unknown };
+  const before = g.window;
+  g.window = {};
+  assert.equal(macClient(), undefined);
+  g.window = { somoraMacClient: 'c_1' };
+  assert.equal(macClient(), 'c_1');
+  g.window = { somoraMacClient: 7 };
+  assert.equal(macClient(), undefined);
+  g.window = before;
 });
