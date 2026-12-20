@@ -87,6 +87,7 @@ export async function remoteExecSync(opts: RemoteSyncOptions): Promise<LocalSync
  */
 export interface RemoteBackgroundOptions {
   agent: string;
+  session?: string;
   target: string;
   command: string;
   cwd?: string;
@@ -104,7 +105,7 @@ export interface RemoteBackgroundResult {
 export async function remoteExecBackground(
   opts: RemoteBackgroundOptions,
 ): Promise<RemoteBackgroundResult> {
-  const target = await agentMachine(opts.agent, opts.target);
+  const target = await agentMachine(opts.agent, opts.target, opts.session);
   if (!target) {
     throw new Error(
       `exec: target '${opts.target}' is not a configured resource (or denied for this agent).`,
@@ -177,8 +178,9 @@ export async function pollRemoteJob(
   target: string,
   remotePid: number,
   jobId: string,
+  session?: string,
 ): Promise<RemotePollResult> {
-  const there = await agentMachine(agent, target);
+  const there = await agentMachine(agent, target, session);
   if (!there) {
     throw new Error(`exec.poll: target '${target}' no longer configured`);
   }
@@ -189,6 +191,9 @@ export interface RemoteLogTail {
   stdout: string;
   stderr: string;
   truncated: boolean;
+  /** Where the whole output is, on that machine. */
+  outFile: string;
+  errFile: string;
 }
 
 /**
@@ -200,9 +205,10 @@ export async function tailRemoteJobLog(
   agent: string,
   target: string,
   jobId: string,
+  session?: string,
   maxBytesPerStream: number = 256 * 1024,
 ): Promise<RemoteLogTail> {
-  const there = await agentMachine(agent, target);
+  const there = await agentMachine(agent, target, session);
   if (!there) {
     throw new Error(`exec.log: target '${target}' no longer configured`);
   }
@@ -217,9 +223,11 @@ export async function tailRemoteJobLog(
 export async function killRemoteJob(
   agent: string,
   target: string,
+  jobId: string,
   remotePid: number,
   signal: string,
+  session?: string,
 ): Promise<{ delivered: boolean }> {
-  const there = await agentMachine(agent, target);
-  return there ? there.machine.jobs.kill(remotePid, signal) : { delivered: false };
+  const there = await agentMachine(agent, target, session);
+  return there ? there.machine.jobs.kill(jobId, remotePid, signal) : { delivered: false };
 }

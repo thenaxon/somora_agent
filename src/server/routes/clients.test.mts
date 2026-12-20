@@ -4,7 +4,7 @@ import { OWN_HOME } from '../../testing/own-home.mts';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -26,6 +26,8 @@ const { KeyStore } = await import('../auth-key.ts');
 const { setConfig } = await import('../server-state.ts');
 const { getFreshConfig, validateConfigText } = await import('../../config/loader.ts');
 const { resourceList, resourceTest } = await import('../../tools/resources/tools.ts');
+const { execTools } = await import('../../tools/exec/tools.ts');
+const { tmux } = await import('../../tools/tmux/tools.ts');
 const { remoteFetch, remoteList, remotePatch, remoteSearch, remoteWrite } = await import('../../tools/file/remote.ts');
 
 setConfig(await getFreshConfig());
@@ -187,6 +189,99 @@ test('a line that breaks: the running command may have run, the next one has not
   mac = connect(`${id}:${secret}`, home);
   await mac.ready;
   assert.equal((await machine.run('echo back')).stdout, 'back\n');
+});
+
+const use = async (tool: string, input: Record<string, unknown>) => {
+  const t = [...execTools(), tmux as never].find((x: any) => x.name === tool) as any;
+  return (await t.handler(t.inputSchema.parse(input), { agent: 'ada', session: 's1', config: await getFreshConfig() })) as Record<string, any>;
+};
+
+test('a background command runs on there, is asked about, read and killed', async () => {
+  const job = await use('exec', { target: 'laptop', background: true, command: 'echo begun; echo bad >&2; for i in $(seq 400); do [ -e go ] && break; sleep 0.05; done; exit 4', cwd: '~' });
+  assert.deepEqual([job.ok, job.target], [true, 'laptop']);
+  assert.match(job.hint, new RegExp(`${home}/${job.job_id}\\.out`));
+  assert.ok(job.hint.includes(`exec({command:"rm -- '${home}/${job.job_id}'.*", target:"laptop"})`), job.hint);
+  assert.deepEqual([mac.asked.at(-1)!.op, mac.asked.at(-1)!.session], ['job-start', 's1']);
+  assert.equal((await use('process', { action: 'poll', job_id: job.job_id })).state, 'running');
+  await until(async () => (await use('process', { action: 'log', job_id: job.job_id })).stdout_tail === 'begun\n');
+  assert.equal((await use('process', { action: 'log', job_id: job.job_id })).stderr_tail, 'bad\n');
+
+  // The line breaks: the job does not, and nobody claims to know more.
+  mac.ws.terminate();
+  await mac.closed;
+  await until(async () => /not connected/.test((await use('process', { action: 'poll', job_id: job.job_id })).error ?? ''));
+  const away = await use('process', { action: 'poll', job_id: job.job_id });
+  assert.equal(away.state, 'running');
+  assert.match(away.error, /^'laptop' is not connected .* The state is the last one known\.$/);
+  writeFileSync(join(home, 'go'), '');
+  mac = connect(`${id}:${secret}`, home);
+  await mac.ready;
+  await until(async () => (await use('process', { action: 'poll', job_id: job.job_id })).state !== 'running');
+  const end = await use('process', { action: 'poll', job_id: job.job_id });
+  assert.deepEqual([end.state, end.exit_code, end.error], ['failed', 4, undefined]);
+
+  // Killed with what it started.
+  const mark = join(home, 'late-job');
+  const second = await use('exec', { target: 'laptop', background: true, command: `(sleep 0.6; touch ${mark}) & sleep 30` });
+  assert.deepEqual(await use('process', { action: 'kill', job_id: second.job_id }), { action: 'kill', job_id: second.job_id, ok: true, signal_sent: 'SIGTERM', was_running: true });
+  assert.equal((await use('process', { action: 'poll', job_id: second.job_id })).state, 'killed');
+  await new Promise((r) => setTimeout(r, 800));
+  assert.ok(!existsSync(mark));
+
+  // A kill that comes too late says how it ended.
+  const third = await use('exec', { target: 'laptop', background: true, command: 'true' });
+  await until(() => existsSync(join(home, `${third.job_id}.exit`)));
+  const late = await use('process', { action: 'kill', job_id: third.job_id });
+  assert.deepEqual([late.ok, late.signal_sent, late.was_running, late.note], [true, null, false, "job is already 'done' — no signal sent."]);
+  assert.deepEqual([mac.asked.at(-1)!.op, mac.asked.at(-1)!.session], ['job-status', 's1']);
+
+  // One the app knows nothing of any more is over, not running for ever.
+  const fourth = await use('exec', { target: 'laptop', background: true, command: 'sleep 1' });
+  rmSync(join(home, `${fourth.job_id}.pid`));
+  const lost = await use('process', { action: 'poll', job_id: fourth.job_id });
+  assert.deepEqual([lost.state, lost.error], ['failed', 'remote process gone without exit-file']);
+});
+
+test('background commands need the level for commands, and an app that knows them', async () => {
+  const start = () => use('exec', { target: 'laptop', background: true, command: 'true' });
+  mac.set('files', false);
+  await assert.rejects(start(), /'laptop' allows files only, not commands/);
+  mac.set('files and commands', true);
+  await assert.rejects(start(), /paused on that Mac\. Nothing was run\.$/);
+  mac.set('files and commands', false);
+  mac.old = true;
+  await assert.rejects(start(), /^Error: The somora app on 'laptop' is too old for this\. Nothing was run\. It needs an update there\.$/);
+  mac.old = false;
+  mac.dropOn = 'job-start';
+  await assert.rejects(start(), /broke before it confirmed the background command\. It may be running there all the same/);
+  mac = connect(`${id}:${secret}`, home);
+  await mac.ready;
+});
+
+test('tmux there: the session is marked as the agent\'s, and a missing tmux is named', async () => {
+  // One that only writes down what it is told: never this machine's own.
+  const bin = join(home, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'tmux'), `#!/bin/sh\necho "$@" >> ${home}/tmux.log\n`, { mode: 0o755 });
+  mac.ws.terminate();
+  mac = connect(`${id}:${secret}`, home, { path: `${bin}:/usr/bin:/bin` });
+  await mac.ready;
+  assert.equal((await use('tmux', { action: 'create', target: 'laptop', name: 'none' })).error, undefined);
+  const made = mac.asked.filter((a) => /new-session/.test(String(a.command))).at(-1)!;
+  assert.match(String(made.command), /tmux new-session -d -s 'none' .* && tmux set-option -t '=none:' @somora 'ada'$/);
+  assert.equal(made.session, 's1');
+  assert.match(readFileSync(join(home, 'tmux.log'), 'utf8'), /set-option -t =none: @somora ada\n$/);
+  mac.ws.terminate();
+  // As a shell answers where there is none; not left out of the PATH, or
+  // one installed on this machine would be found.
+  writeFileSync(join(bin, 'tmux'), '#!/bin/sh\necho "tmux: command not found" >&2\nexit 127\n', { mode: 0o755 });
+  mac = connect(`${id}:${secret}`, home, { path: `${bin}:/usr/bin:/bin` });
+  await mac.ready;
+  const r = await use('tmux', { action: 'create', target: 'laptop', name: 'none' });
+  assert.deepEqual([r.ok, r.error], [false, "tmux is not installed on 'laptop'. On a Mac with Homebrew: brew install tmux. On Linux: install the package tmux."]);
+  mac.ws.terminate();
+  mac = connect(`${id}:${secret}`, home);
+  await mac.ready;
 });
 
 test('connected twice: the new one counts', async () => {

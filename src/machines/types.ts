@@ -54,13 +54,20 @@ export interface MachineFiles {
   mkdir(path: string): Promise<void>;
 }
 
+/** Where a job's output is kept on the machine. */
+export interface JobFiles {
+  outFile: string;
+  errFile: string;
+}
+
 /** A command that runs on without anyone waiting for it. Its output and
  *  exit code go to files on the machine. */
 export interface MachineJobs {
-  start(jobId: string, command: string, cwd: string | undefined): Promise<{ pid: number; outFile: string; errFile: string }>;
+  start(jobId: string, command: string, cwd: string | undefined): Promise<{ pid: number } & JobFiles>;
   status(jobId: string, pid: number): Promise<{ alive: boolean; exit_code: number | null }>;
-  log(jobId: string, maxBytesPerStream: number): Promise<{ stdout: string; stderr: string; truncated: boolean }>;
-  kill(pid: number, signal: string): Promise<{ delivered: boolean }>;
+  log(jobId: string, maxBytesPerStream: number): Promise<{ stdout: string; stderr: string; truncated: boolean } & JobFiles>;
+  /** `delivered` false: there was nothing left to signal. */
+  kill(jobId: string, pid: number, signal: string): Promise<{ delivered: boolean }>;
 }
 
 /** A command in a terminal of its own: what the WebSocket bridge writes
@@ -103,4 +110,7 @@ export interface Machine {
   /** Several file operations in one go. */
   files<T>(fn: (files: MachineFiles) => Promise<T>): Promise<T>;
   readonly jobs: MachineJobs;
+  /** Shell commands for a tmux session somora has just created there:
+   *  marks it as the agent's, for the person at that machine. */
+  markSession?(name: string): string;
 }

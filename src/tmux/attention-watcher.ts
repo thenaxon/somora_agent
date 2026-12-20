@@ -95,7 +95,7 @@ export function wakePrompt(
 
 async function tmuxSessionExists(origin: TmuxOrigin): Promise<boolean> {
   try {
-    const list = origin.target ? await tmuxRemoteList(origin.agent, origin.target) : await tmuxLocalList();
+    const list = origin.target ? await tmuxRemoteList(origin, origin.target) : await tmuxLocalList();
     return list.ok && list.sessions.some((s) => s.name === origin.name);
   } catch {
     return false;
@@ -156,7 +156,7 @@ export class TmuxAttentionWatcher {
     for (const o of origins) if (o.target && !remotes.has(o.target)) remotes.set(o.target, o.agent);
     for (const [target, agent] of remotes) {
       try {
-        const r = await tmuxRemoteList(agent, target);
+        const r = await tmuxRemoteList({ agent }, target);
         if (r.ok) out.set(target, new Set(r.sessions.map((s) => s.name)));
       } catch (err) {
         logger.debug({ msg: 'tmux.attention_remote_list_failed', target, err: (err as Error).message });
@@ -187,7 +187,7 @@ export class TmuxAttentionWatcher {
 
     for (const origin of watched) {
       const key = originKey(origin.target, origin.name);
-      const run = origin.target ? remoteRunner(origin.agent, origin.target) : localRunner;
+      const run = origin.target ? remoteRunner(origin.agent, origin.target, origin.session) : localRunner;
       const o = await observePane(run, origin.name, { lines: 1 });
       if ('error' in o) continue; // vanished mid-tick — next tick prunes it
       const agentState = agentStateOf(o.look, origin.kind);

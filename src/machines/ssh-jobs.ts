@@ -6,7 +6,7 @@
 import { logger } from '../server/logger.ts';
 import type { Machine, MachineJobs } from './types.ts';
 
-const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+export const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const file = (jobId: string, end: string) => `/tmp/somora-exec-${jobId}.${end}`;
 
 export function sshJobs(name: string, run: Machine['run']): MachineJobs {
@@ -14,7 +14,7 @@ export function sshJobs(name: string, run: Machine['run']): MachineJobs {
     start: (jobId, command, cwd) => start(name, run, jobId, command, cwd),
     status: (jobId, pid) => status(name, run, jobId, pid),
     log: (jobId, maxBytes) => log(run, jobId, maxBytes),
-    kill: (pid, signal) => kill(run, pid, signal),
+    kill: (_jobId, pid, signal) => kill(run, pid, signal),
   };
 }
 
@@ -157,6 +157,8 @@ async function log(run: Machine['run'], jobId: string, maxBytesPerStream: number
     stdout: stdoutMatch?.[1] ?? '',
     stderr: stderrMatch?.[1] ?? '',
     truncated: r.truncated,
+    outFile,
+    errFile,
   };
 }
 

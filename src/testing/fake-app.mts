@@ -3,7 +3,7 @@
 // what it refuses and when is the part that has to be right.
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { promises as fs } from 'node:fs';
+import { existsSync, openSync, promises as fs, readFileSync, writeFileSync } from 'node:fs';
 import { WebSocket } from 'ws';
 import { CHANNEL, PIECE, decodeData, encodeData, type Allows, type Hello, type ToPeer } from '../clients/protocol.ts';
 
@@ -15,9 +15,15 @@ export interface FakeApp {
   /** Every operation asked for, as it came. */
   asked: Array<Record<string, unknown>>;
   set(allows: Allows, paused: boolean): void;
+  /** It is of the time before background commands. */
+  old?: boolean;
+  /** Its line breaks when this operation comes. */
+  dropOn?: string;
 }
 
-export function fakeApp(url: string, device: string, home: string, hello: Partial<Hello> = {}, helloAfter: Promise<unknown> = Promise.resolve()): FakeApp {
+export function fakeApp(url: string, device: string, home: string, hello: Partial<Hello> & { path?: string } = {}, helloAfter: Promise<unknown> = Promise.resolve()): FakeApp {
+  const { path: PATH, ...about } = hello;
+  const env = { ...process.env, ...(PATH ? { PATH } : {}) };
   const ws = new WebSocket(url, { headers: { 'x-somora-device': device } });
   let allows: Allows = hello.allows ?? 'files and commands';
   let paused = hello.paused ?? false;
@@ -69,15 +75,51 @@ export function fakeApp(url: string, device: string, home: string, hello: Partia
       case 'search':
         return run(m, 'rg', m.pattern === undefined ? ['--files', '--', m.path] : ['--json', '--regexp', m.pattern, '--', m.path], undefined);
       case 'run':
-        return run(m, 'sh', ['-c', m.command], m.cwd);
+        return run(m, '/bin/sh', ['-c', m.command], m.cwd);
+      case 'job-start': {
+        const at = `${home}/${m.job}`;
+        const child = spawn('/bin/sh', ['-c', 'trap : TERM INT HUP; sh -c "$1"; echo $? > "$0.exit"', at, m.command], {
+          cwd: m.cwd ?? home,
+          env,
+          detached: true,
+          stdio: ['ignore', openSync(`${at}.out`, 'w'), openSync(`${at}.err`, 'w')],
+        });
+        writeFileSync(`${at}.pid`, String(child.pid));
+        return { pid: child.pid, outFile: `${at}.out`, errFile: `${at}.err` };
+      }
+      case 'job-status':
+        return jobStatus(m.job);
+      case 'job-log': {
+        const at = `${home}/${m.job}`;
+        data(m.id, CHANNEL.output, readFileSync(`${at}.out`).subarray(-m.maxOutput));
+        data(m.id, CHANNEL.errors, readFileSync(`${at}.err`).subarray(-m.maxOutput));
+        return { truncated: false, outFile: `${at}.out`, errFile: `${at}.err` };
+      }
+      case 'job-kill': {
+        if (!jobStatus(m.job).alive) return { delivered: false };
+        process.kill(-Number(readFileSync(`${home}/${m.job}.pid`, 'utf8')), `SIG${m.signal}`);
+        return { delivered: true };
+      }
       default:
         throw Object.assign(new Error(`unknown operation ${m.op}`), { code: 'unknown-operation' });
     }
   }
 
+  function jobStatus(job: string): { alive: boolean; exit_code: number | null } {
+    const exit = `${home}/${job}.exit`;
+    if (existsSync(exit)) return { alive: false, exit_code: Number(readFileSync(exit, 'utf8')) };
+    if (!existsSync(`${home}/${job}.pid`)) throw Object.assign(new Error('no such job'), { code: 'no-job' });
+    try {
+      process.kill(Number(readFileSync(`${home}/${job}.pid`, 'utf8')), 0);
+      return { alive: true, exit_code: null };
+    } catch {
+      return { alive: false, exit_code: null };
+    }
+  }
+
   function run(m: Record<string, any> & { id: number }, program: string, args: string[], cwd: string | undefined): Promise<unknown> {
     return new Promise((resolve, reject) => {
-      const child = spawn(program, args, { cwd: cwd ?? home, detached: true });
+      const child = spawn(program, args, { cwd: cwd ?? home, env, detached: true });
       commands.set(m.id, child);
       let timedOut = false;
       const timer = setTimeout(() => {
@@ -105,7 +147,7 @@ export function fakeApp(url: string, device: string, home: string, hello: Partia
     if (op === 'info') return null;
     if (paused) return 'paused';
     if (allows === 'nothing') return 'nothing-allowed';
-    return op === 'run' && allows === 'files' ? 'files-only' : null;
+    return (op === 'run' || op.startsWith('job-')) && allows === 'files' ? 'files-only' : null;
   }
 
   function stopCommands(code: string): void {
@@ -117,7 +159,7 @@ export function fakeApp(url: string, device: string, home: string, hello: Partia
   }
 
   const ready = new Promise<string>((resolve, reject) => {
-    ws.on('open', () => void helloAfter.then(() => send({ t: 'hello', protocol: 1, app: '0.4', home, user: 'ada', host: 'fake', os: 'macOS 27', programs: [], hostKeys: [], ...hello, allows, paused })));
+    ws.on('open', () => void helloAfter.then(() => send({ t: 'hello', protocol: 1, app: '0.4', home, user: 'ada', host: 'fake', os: 'macOS 27', programs: [], hostKeys: [], ...about, allows, paused })));
     ws.on('unexpected-response', (_req, res) => {
       reject(new Error(`status ${res.statusCode}`));
       ws.terminate();
@@ -138,7 +180,8 @@ export function fakeApp(url: string, device: string, home: string, hello: Partia
       if (m.t === 'welcome') resolve(m.name);
       else if (m.t === 'open') {
         asked.push(m as never);
-        const no = refusal(m.op);
+        if (m.op === self.dropOn) return ws.terminate();
+        const no = refusal(m.op) ?? (self.old && m.op.startsWith('job-') ? 'unknown-operation' : null);
         if (no) send({ t: 'fail', id: m.id, code: no });
         else if (m.op === 'write') {
           inputs.set(m.id, []);
@@ -157,7 +200,7 @@ export function fakeApp(url: string, device: string, home: string, hello: Partia
   });
   const pending = new Map<number, Record<string, any> & { id: number }>();
   ready.catch(() => undefined);
-  return {
+  const self: FakeApp = {
     ws,
     ready,
     asked,
@@ -169,4 +212,5 @@ export function fakeApp(url: string, device: string, home: string, hello: Partia
       if (paused || allows !== 'files and commands') stopCommands('stopped');
     },
   };
+  return self;
 }

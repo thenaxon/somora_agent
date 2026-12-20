@@ -41,7 +41,7 @@ export interface Hello {
 
 /** One operation, as asked for. Who asks is named for the person's eyes. */
 export interface Request {
-  op: 'info' | 'stat' | 'realpath' | 'list' | 'read' | 'write' | 'mkdir' | 'search' | 'run';
+  op: 'info' | 'stat' | 'realpath' | 'list' | 'read' | 'write' | 'mkdir' | 'search' | 'run' | 'job-start' | 'job-status' | 'job-log' | 'job-kill';
   agent: string;
   session?: string;
   [param: string]: unknown;

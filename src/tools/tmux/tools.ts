@@ -329,7 +329,7 @@ function requireName(input: z.infer<typeof TmuxInput>, action: string): string {
 
 async function runCapture(
   target: string,
-  agent: string,
+  who: { agent: string; session?: string },
   name: string,
   lines: number,
   includeAnsi: boolean,
@@ -340,7 +340,7 @@ async function runCapture(
       ? { ok: true, content: r.stdout }
       : { ok: false, content: r.stdout, error: r.stderr.trim() || `exit ${r.exit_code}` };
   }
-  const r = await tmuxRemoteCapture(agent, target, name, lines, includeAnsi);
+  const r = await tmuxRemoteCapture(who, target, name, lines, includeAnsi);
   return r.ok
     ? { ok: true, content: r.stdout }
     : { ok: false, content: r.stdout, error: r.stderr.trim() || `exit ${r.exit_code}` };
@@ -374,8 +374,8 @@ function waitingFor(ctx: { agent: string; session?: string }, target: string, na
 }
 
 /** Where a target's tmux commands run. */
-function runnerFor(target: string, agent: string): Runner {
-  return target === 'local' ? localRunner : remoteRunner(agent, target);
+function runnerFor(target: string, who: { agent: string; session?: string }): Runner {
+  return target === 'local' ? localRunner : remoteRunner(who.agent, target, who.session);
 }
 
 /** The agent state as the attention ledger records what was seen. */
@@ -441,7 +441,7 @@ export const tmux: ToolDefinition<z.infer<typeof TmuxInput>, TmuxResult> = {
   name: 'tmux',
   toolset: 'exec',
   description:
-    'Drive long-lived terminal (tmux) sessions, locally on the somora server or on an SSH resource: ' +
+    'Drive long-lived terminal (tmux) sessions, locally on the somora server or on a resource: ' +
     'coding agents (Claude Code, Codex, OpenCode, Pi and others), shells, REPLs. A session keeps ' +
     'running between your calls. For a one-shot command or a background job use exec instead.' +
     '\n\n' +
@@ -529,7 +529,7 @@ export const tmux: ToolDefinition<z.infer<typeof TmuxInput>, TmuxResult> = {
 
 async function handle(input: z.infer<typeof TmuxInput>, ctx: { agent: string; session?: string }): Promise<TmuxResult> {
     const target = input.target ?? 'local';
-    const run = runnerFor(target, ctx.agent);
+    const run = runnerFor(target, ctx);
 
     // create, and start in a session that does not exist yet.
     // The coding agent the session is for: declared, or for `start` the
@@ -548,7 +548,7 @@ async function handle(input: z.infer<typeof TmuxInput>, ctx: { agent: string; se
               ...(input.cwd ? { cwd: input.cwd } : {}),
               inheritAgentEnv: input.inherit_agent_env === true,
             })
-          : await tmuxRemoteCreate(ctx.agent, target, name, input.cwd);
+          : await tmuxRemoteCreate(ctx, target, name, input.cwd);
       if (!r.ok) return { ok: false, error: r.stderr.trim() || `exit ${r.exit_code}` };
       // Origin record: who to wake, which kind was declared. Never blocks
       // the tool.
@@ -662,10 +662,10 @@ async function handle(input: z.infer<typeof TmuxInput>, ctx: { agent: string; se
       const r = hasKey
         ? target === 'local'
           ? await tmuxLocalSendKey(name, input.key as string)
-          : await tmuxRemoteSendKey(ctx.agent, target, name, input.key as string)
+          : await tmuxRemoteSendKey(ctx, target, name, input.key as string)
         : target === 'local'
           ? await tmuxLocalSend(name, input.keys as string, input.multiline_safe ?? false)
-          : await tmuxRemoteSend(ctx.agent, target, name, input.keys as string, input.multiline_safe ?? false);
+          : await tmuxRemoteSend(ctx, target, name, input.keys as string, input.multiline_safe ?? false);
       let agent: AgentStateField | null = null;
       if (r.ok) {
         // A moment for the program to react, then one look.
@@ -725,7 +725,7 @@ async function handle(input: z.infer<typeof TmuxInput>, ctx: { agent: string; se
       // Give tmux a tick to render text a send right before typed, so
       // the baseline already holds it (no false "new output" match).
       await new Promise((res) => setTimeout(res, 100));
-      const baselineCap = await runCapture(target, ctx.agent, name, lines, includeAnsi);
+      const baselineCap = await runCapture(target, ctx, name, lines, includeAnsi);
       const baseline = baselineCap.ok ? baselineCap.content : '';
       const baselineCount = countOccurrences(baseline, pattern);
       let lastContent = baseline;
@@ -751,7 +751,7 @@ async function handle(input: z.infer<typeof TmuxInput>, ctx: { agent: string; se
         if (remaining <= 0) break;
         const sleepFor = mode === 'idle' ? Math.min(POLL_INTERVAL_MS, remaining, idleStableMs) : Math.min(POLL_INTERVAL_MS, remaining);
         await new Promise((res) => setTimeout(res, sleepFor));
-        const cap = await runCapture(target, ctx.agent, name, lines, includeAnsi);
+        const cap = await runCapture(target, ctx, name, lines, includeAnsi);
         if (!cap.ok) {
           lastError = cap.error;
           break;
@@ -846,7 +846,7 @@ async function handle(input: z.infer<typeof TmuxInput>, ctx: { agent: string; se
         const remaining = deadline - Date.now();
         if (remaining <= 0) break;
         await new Promise((res) => setTimeout(res, Math.min(POLL_INTERVAL_MS, remaining, idleStableMs)));
-        const cap = await runCapture(target, ctx.agent, name, lines, false);
+        const cap = await runCapture(target, ctx, name, lines, false);
         if (!cap.ok) {
           lastError = cap.error;
           break;
@@ -879,7 +879,7 @@ async function handle(input: z.infer<typeof TmuxInput>, ctx: { agent: string; se
     }
 
     if (input.action === 'list') {
-      const r = target === 'local' ? await tmuxLocalList() : await tmuxRemoteList(ctx.agent, target);
+      const r = target === 'local' ? await tmuxLocalList() : await tmuxRemoteList(ctx, target);
       const mirror = readAttentionMirror();
       // The agent in each session — one look per session, a few at a time.
       const agents = new Map<string, { name: string; state: AgentStateField['state'] }>();
@@ -951,7 +951,7 @@ async function handle(input: z.infer<typeof TmuxInput>, ctx: { agent: string; se
 
     // kill
     const name = requireName(input, 'kill');
-    const r = target === 'local' ? await tmuxLocalKill(name) : await tmuxRemoteKill(ctx.agent, target, name);
+    const r = target === 'local' ? await tmuxLocalKill(name) : await tmuxRemoteKill(ctx, target, name);
     // The agent's status records go with the session (program-status.ts).
     await run(removeTapCommand(name)).catch(() => undefined);
     {

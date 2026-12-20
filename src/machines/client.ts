@@ -8,7 +8,7 @@ import { clientInfos, openerFor } from '../clients/relay.ts';
 import type { Opener, Operation } from '../clients/link.ts';
 import { CHANNEL, LinkError, type Request } from '../clients/protocol.ts';
 import { visibleResourcesForAgentFresh } from '../tools/resources/visibility.ts';
-import type { DirEntry, FileStat, Machine, MachineFiles, MachineTerminal, RunResult, TerminalHandlers } from './types.ts';
+import type { DirEntry, FileStat, JobFiles, Machine, MachineFiles, MachineJobs, MachineTerminal, RunResult, TerminalHandlers } from './types.ts';
 
 /** Who asks, shown and noted down on the machine. */
 export interface Caller {
@@ -40,7 +40,7 @@ export function clock(iso: string, now = new Date()): string {
 
 /** The refusal in words. `during`: what was going on when it ended. */
 async function explain(err: LinkError, name: string, caller: Caller, request: Request): Promise<Error> {
-  const command = request.op === 'run';
+  const command = request.op === 'run' || request.op === 'job-start';
   const say = (text: string, code?: number) => Object.assign(new Error(text), code === undefined ? {} : { code });
   const nothing = command ? 'Nothing was run.' : 'Nothing was done.';
   switch (err.code) {
@@ -59,15 +59,26 @@ async function explain(err: LinkError, name: string, caller: Caller, request: Re
     case 'stopped':
       return say(`The person paused or narrowed agent access to '${name}' while the ${command ? 'command ran' : 'operation ran'}, and it was stopped. It may have run partly.`);
     case 'lost':
+    case 'no-answer':
+      if (request.op === 'job-start') {
+        return say(
+          `The connection to '${name}' broke before it confirmed the background command. It may be running there all the same; check before you start it again.`,
+        );
+      }
+      if (err.code === 'no-answer') {
+        return say(`'${name}' did not answer in time.${command ? ' The command may have run partly; check before you run it again.' : request.op === 'write' ? ' The file may have been written; read it before you write again.' : ''}`);
+      }
       return say(
         command
           ? `The connection to '${name}' was lost while the command ran. It may have run partly; check before you run it again.`
           : `The connection to '${name}' was lost before the answer came.${request.op === 'write' ? ' The file may have been written; read it before you write again.' : ''}`,
       );
-    case 'no-answer':
-      return say(`'${name}' did not answer in time.${command ? ' The command may have run partly; check before you run it again.' : request.op === 'write' ? ' The file may have been written; read it before you write again.' : ''}`);
     case 'app-files':
       return say(`That folder on '${name}' belongs to the somora app and is closed to agents.`);
+    case 'no-job':
+      return Object.assign(say(`'${name}' does not know this background command.`), { noJob: true });
+    case 'unknown-operation':
+      return say(`The somora app on '${name}' is too old for this. ${nothing} It needs an update there.`);
     case 'ENOENT':
       return command ? say(`No such folder on '${name}': ${String(request.cwd ?? '')}. Nothing was run.`) : say(`No such file or folder on '${name}': ${String(request.path ?? '')}`, 2);
     default:
@@ -87,6 +98,14 @@ async function otherWay(name: string, caller: Caller): Promise<string> {
     return '';
   }
 }
+
+/** A command the machine knows nothing of is over, however it ended. */
+const unknownJob =
+  <T>(over: T) =>
+  (err: unknown): T => {
+    if ((err as { noJob?: boolean }).noJob) return over;
+    throw err;
+  };
 
 interface Answer<T> {
   result: T;
@@ -172,7 +191,18 @@ export function clientMachine(name: string, resource: ClientResource, caller: Ca
   let info: Promise<MachineInfo> | undefined;
   const getInfo = () => (info ??= one<MachineInfo>('info', {}));
 
-  const noJobs = () => Promise.reject(new Error(`Background commands are not possible on '${name}' yet. Nothing was run. Run it in the foreground.`));
+  const jobs: MachineJobs = {
+    start: (job, command, cwd) => one<{ pid: number } & JobFiles>('job-start', { job, command, ...(cwd ? { cwd } : {}) }),
+    status: async (job) => {
+      const r = await one<{ alive: boolean; exit_code?: number | null }>('job-status', { job }).catch(unknownJob({ alive: false, exit_code: null }));
+      return { alive: r.alive, exit_code: r.exit_code ?? null };
+    },
+    log: async (job, maxOutput) => {
+      const { result, output, errors } = await ask<{ truncated: boolean } & JobFiles>(to, name, caller, request('job-log', { job, maxOutput }));
+      return { ...result, stdout: output.toString('utf8'), stderr: errors.toString('utf8') };
+    },
+    kill: (job, _pid, signal) => one<{ delivered: boolean }>('job-kill', { job, signal }).catch(unknownJob({ delivered: false })),
+  };
 
   return {
     name,
@@ -191,7 +221,8 @@ export function clientMachine(name: string, resource: ClientResource, caller: Ca
     },
     openTerminal: (command, what, handlers) => openTerminal(to, name, caller, request('run', { command, terminal: { cols: 80, rows: 24 } }), what, handlers),
     files: (fn) => fn(files),
-    jobs: { start: noJobs, status: noJobs, log: noJobs, kill: noJobs },
+    jobs,
+    markSession: (session) => `tmux set-option -t '=${session.replace(/'/g, `'\\''`)}:' @somora '${caller.agent.replace(/'/g, `'\\''`)}'`,
   };
 }
 

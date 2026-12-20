@@ -12,7 +12,7 @@
 // daemon over short ssh connections. Network blip between calls
 // = no problem; the session keeps running on the remote.
 
-import { agentMachine } from '../../machines/index.ts';
+import { agentMachine, expandPath, type Machine } from '../../machines/index.ts';
 import { logger } from '../../server/logger.ts';
 import { AGENT_PANE_SIZE, fixWindowSize } from './local.ts';
 import { REMOTE_PATH_PREFIX } from '../../tmux/remote-sessions.ts';
@@ -56,49 +56,60 @@ export interface TmuxRemoteResult {
   stderr: string;
 }
 
+/** Whose session it is about, for the person at a paired machine. */
+interface Asking {
+  agent: string;
+  session?: string;
+}
+
 async function runRemoteTmux(
-  agent: string,
+  who: Asking,
   target: string,
-  command: string,
+  command: string | ((machine: Machine) => Promise<string>),
   timeoutMs: number = 10_000,
 ): Promise<TmuxRemoteResult> {
-  const there = await agentMachine(agent, target);
+  const there = await agentMachine(who.agent, target, who.session);
   if (!there) {
     throw new Error(
       `tmux: target '${target}' is not a configured resource (or denied for this agent). ` +
         `Use resource_list to see available targets.`,
     );
   }
-  const r = await there.machine.run(REMOTE_PATH_PREFIX + command, { timeoutMs });
+  const r = await there.machine.run(REMOTE_PATH_PREFIX + (typeof command === 'string' ? command : await command(there.machine)), { timeoutMs });
+  // 127: the shell did not find it.
+  const missing = r.code === 127 && /tmux/.test(r.stderr) && /not found/i.test(r.stderr);
   return {
     ok: r.code === 0,
     exit_code: r.code,
     stdout: r.stdout,
-    stderr: r.stderr,
+    stderr: missing ? `tmux is not installed on '${target}'. On a Mac with Homebrew: brew install tmux. On Linux: install the package tmux.` : r.stderr,
   };
 }
 
 /** A Runner for panes on an SSH resource (src/tmux/observe.ts). The
  *  resource is resolved per call, with the agent's visibility rules. */
-export function remoteRunner(agent: string, target: string) {
+export function remoteRunner(agent: string, target: string, session?: string) {
   return (command: string, timeoutMs: number = 10_000): Promise<TmuxRemoteResult> =>
-    runRemoteTmux(agent, target, command, timeoutMs);
+    runRemoteTmux({ agent, ...(session ? { session } : {}) }, target, command, timeoutMs);
 }
 
 export async function tmuxRemoteCreate(
-  agent: string,
+  who: Asking,
   target: string,
   name: string,
   cwd?: string,
 ): Promise<TmuxRemoteResult> {
-  const cwdFlag = cwd ? ` -c ${shQuote(cwd)}` : '';
-  const cmd = `tmux new-session -d -s ${shQuote(name)} ${AGENT_PANE_SIZE}${cwdFlag} && ${fixWindowSize(name)}`;
   logger.info({ msg: 'tmux.remote.create', target, name, cwd });
-  return runRemoteTmux(agent, target, cmd);
+  return runRemoteTmux(who, target, async (machine) => {
+    // Expanded here: tmux takes `~/x` as it is and starts in the home.
+    const cwdFlag = cwd ? ` -c ${shQuote(await expandPath(machine, cwd))}` : '';
+    const create = `tmux new-session -d -s ${shQuote(name)} ${AGENT_PANE_SIZE}${cwdFlag} && ${fixWindowSize(name)}`;
+    return machine.markSession ? `${create} && ${machine.markSession(name)}` : create;
+  });
 }
 
 export async function tmuxRemoteSend(
-  agent: string,
+  who: Asking,
   target: string,
   name: string,
   keys: string,
@@ -109,12 +120,12 @@ export async function tmuxRemoteSend(
     return { ok: true, exit_code: 0, stdout: '', stderr: '' };
   }
   logger.info({ msg: 'tmux.remote.send', target, name, keys_len: keys.length, multilineSafe });
-  return runRemoteTmux(agent, target, cmd);
+  return runRemoteTmux(who, target, cmd);
 }
 
 // Mirrors local.ts:tmuxLocalSendKey — see there for rationale.
 export async function tmuxRemoteSendKey(
-  agent: string,
+  who: Asking,
   target: string,
   name: string,
   key: string,
@@ -122,11 +133,11 @@ export async function tmuxRemoteSendKey(
   const tokens = key.trim().split(/\s+/);
   const cmd = `tmux send-keys -t ${shQuote(`=${name}:`)} ${tokens.join(' ')}`;
   logger.info({ msg: 'tmux.remote.send_key', target, name, key });
-  return runRemoteTmux(agent, target, cmd);
+  return runRemoteTmux(who, target, cmd);
 }
 
 export async function tmuxRemoteCapture(
-  agent: string,
+  who: Asking,
   target: string,
   name: string,
   lines: number = DEFAULT_CAPTURE_LINES,
@@ -134,15 +145,15 @@ export async function tmuxRemoteCapture(
 ): Promise<TmuxRemoteResult> {
   const ansiFlag = includeAnsi ? ' -e' : '';
   const cmd = `tmux capture-pane -t ${shQuote(`=${name}:`)} -p${ansiFlag} -S -${lines}`;
-  return runRemoteTmux(agent, target, cmd);
+  return runRemoteTmux(who, target, cmd);
 }
 
 export async function tmuxRemoteList(
-  agent: string,
+  who: Asking,
   target: string,
 ): Promise<{ ok: boolean; sessions: Array<{ name: string; created_at: number; windows: number }> }> {
   const cmd = `tmux list-sessions -F '#{session_name}|#{session_created}|#{session_windows}' 2>/dev/null || true`;
-  const r = await runRemoteTmux(agent, target, cmd);
+  const r = await runRemoteTmux(who, target, cmd);
   if (!r.stdout.trim()) {
     return { ok: true, sessions: [] };
   }
@@ -162,11 +173,11 @@ export async function tmuxRemoteList(
 }
 
 export async function tmuxRemoteKill(
-  agent: string,
+  who: Asking,
   target: string,
   name: string,
 ): Promise<TmuxRemoteResult> {
   const cmd = `tmux kill-session -t ${shQuote(`=${name}`)}`;
   logger.info({ msg: 'tmux.remote.kill', target, name });
-  return runRemoteTmux(agent, target, cmd);
+  return runRemoteTmux(who, target, cmd);
 }
