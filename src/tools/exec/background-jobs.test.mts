@@ -17,7 +17,7 @@
 //   5. recoverOrphanedJobs adopts live jobs instead of blanket-failing.
 
 import { execFile } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -139,6 +139,18 @@ async function waitFor(cond: () => Promise<boolean>, timeoutMs: number): Promise
     (probed.error ?? '').includes('process gone without exit record'),
     probed.error ?? '',
   );
+}
+
+// ── 3b. Asked about an hour late: the end is when it ended ──────────
+{
+  const started = Date.now() - 3_600_000;
+  const meta = { job_id: 'job_00000000_late', agent: AGENT, target: 'local', command: 'make', started_at: started, state: 'running' as const, pid: process.pid };
+  await writeMeta(AGENT, meta);
+  const exitFile = join(jobDir(AGENT, meta.job_id), 'exit');
+  writeFileSync(exitFile, '0\n');
+  utimesSync(exitFile, (started + 5_000) / 1000, (started + 5_000) / 1000);
+  const probed = await probeLocalJob(AGENT, meta);
+  check('late probe records the real end', probed.state === 'done' && Math.abs((probed.ended_at ?? 0) - started - 5_000) < 50, JSON.stringify(probed));
 }
 
 // ── 4. Live PID + no exit file → stays running ──────────────────────

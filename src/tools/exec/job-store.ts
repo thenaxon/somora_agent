@@ -137,13 +137,15 @@ export async function completeJob(
   agent: string,
   jobId: string,
   exitCode: number | null,
+  /** When it ended, for a caller that notices later. */
+  endedAt = Date.now(),
 ): Promise<void> {
   const meta = await readMeta(agent, jobId);
   if (!meta) return;
   if (meta.state !== 'running') return;
   meta.state = exitCode === 0 ? 'done' : 'failed';
   meta.exit_code = exitCode;
-  meta.ended_at = Date.now();
+  meta.ended_at = Math.max(meta.started_at, endedAt);
   await writeMeta(agent, meta);
   logger.info({
     msg: 'exec.job.completed',
@@ -303,12 +305,17 @@ export async function probeLocalJob(agent: string, meta: JobMeta): Promise<JobMe
   }
   let exitCode: number | null = null;
   let hasExitFile = false;
+  // The wrapper writes the file at the end: its time is the end, however
+  // much later somebody asks.
+  let endedAt: number | undefined;
   try {
-    const raw = await readFile(join(jobDir(agent, meta.job_id), 'exit'), 'utf8');
+    const exitFile = join(jobDir(agent, meta.job_id), 'exit');
+    const raw = await readFile(exitFile, 'utf8');
     const n = Number.parseInt(raw.trim(), 10);
     if (Number.isFinite(n)) {
       exitCode = n;
       hasExitFile = true;
+      endedAt = Math.round((await stat(exitFile)).mtimeMs);
     }
   } catch {
     // no exit file (yet) — fall through to the PID probe
@@ -328,7 +335,7 @@ export async function probeLocalJob(agent: string, meta: JobMeta): Promise<JobMe
       'process gone without exit record (external kill, OOM, or host reboot)',
     );
   } else {
-    await completeJob(agent, meta.job_id, exitCode);
+    await completeJob(agent, meta.job_id, exitCode, endedAt);
   }
   clearLivePid(meta.job_id);
   clearLiveStdin(meta.job_id);
