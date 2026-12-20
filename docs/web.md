@@ -85,7 +85,7 @@ again.
 | Pulse glow | A dream phase is running. Green: REM for this agent. Indigo: Deep, on every agent. Violet: Lucid, on the agent holding the review loop. |
 | Number badge | REM findings waiting for review, `9+` at most. It shrinks as an agent works through them with `dream_apply` and `dream_dismiss`. |
 | Grey outline and `builder` label | The agent is a builder. |
-| Sign in the bottom-left corner and `external · <system>` label | An [external agent](external-agents.md): 🦞 OpenClaw, ☤ Hermes, initials for other systems. Its chat header shows the system and its version instead of a model, and a question it asks appears as a card with buttons above the input. |
+| Sign in the bottom-left corner and `external · <system>` label | An [external agent](external-agents.md): 🦞 OpenClaw, ☤ Hermes, initials for other systems. Its chat header shows the system and its version instead of a model, and a question it asks appears as a card with buttons in the chat. |
 
 A session counts as seen when its chat window is open and focused. That
 clears the unread dot on all your clients. The state lives in the
@@ -479,7 +479,7 @@ session too.
 | Pictures and videos under a reply | Media the turn generated. |
 | `Image from <host>` with **Show** and **Always show** | A picture from another website, held back until you allow it. See [Security](security.md#pictures-from-other-websites). |
 | Thumbnails on your message | Your attachments. |
-| Question block | A question the agent asked you, with its options. Hidden only while its card is open. |
+| Question block | A question the agent asked you, with its options. While it is open, its card stands here instead. |
 | Folded call record, `call · <length> · N lines · <reason>` | One voice call: open it for what you and the voice said, with interruptions, questions to the agent and notices, each with its time into the call. See [Realtime voice](realtime-voice.md#what-the-session-records). |
 
 A notice appears once when a backup model takes over and once when the
@@ -550,8 +550,13 @@ guide has the details.
 
 ### Questions from the agent
 
-When an agent asks you something with options, a card appears above
-the input. A question from a chat agent in a conversation with you does
+When an agent asks you something with options, a card appears in the
+conversation, where the agent asked, and scrolls with the messages, so
+you can read again what it is about. While the card is out of sight,
+**Open question** above the input leads back to it. What you have
+already chosen or typed on the card stays.
+
+A question from a chat agent in a conversation with you does
 not hold the turn: the card stays until you answer, also after a
 reload. Click an option to send it as your next message, or write
 anything else, which answers it too. A card with several questions,

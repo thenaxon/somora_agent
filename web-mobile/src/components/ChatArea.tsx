@@ -6,6 +6,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import type { AskedQuestion } from '../../../web/src/lib/asked-question';
+import { askingMessage, watchCard, type CardAway } from '../../../web/src/lib/open-question';
 
 const ASKED_REMARK_PLUGINS = [remarkGfm];
 import { MARKDOWN_COMPONENTS } from './markdown';
@@ -21,9 +22,11 @@ import { resolveAgentColor } from '../hooks/agentColors';
 import { originPresentation, type OriginPresentation } from '../../../web/src/lib/origin';
 
 interface Props {
-  /** The question of the open card, if any: its row in the conversation
-   *  waits until the card is answered. */
+  /** The question of the open card, if any: the card takes the place of
+   *  its row in the conversation until it is answered. */
   openQuestionText?: string | null;
+  questionId?: string | null;
+  questionCard?: React.ReactNode;
   agent: string;
   messages: ChatMessage[];
   streaming: boolean;
@@ -79,6 +82,8 @@ export function ChatArea({
   liveStartedAt,
   builder,
   openQuestionText = null,
+  questionId = null,
+  questionCard,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const userScrolledUpRef = useRef(false);
@@ -124,7 +129,26 @@ export function ChatArea({
         el.scrollTop = el.scrollHeight;
       });
     });
-  }, [messages]);
+  }, [messages, questionId]);
+
+  // The card of an open question takes the place of the call that asked
+  // it, else the end of the conversation, and scrolls with it.
+  const askingId = useMemo(() => askingMessage(messages, openQuestionText, (m) => m.asked?.question), [messages, openQuestionText]);
+  const questionRef = useRef<HTMLDivElement>(null);
+  const [questionAway, setQuestionAway] = useState<CardAway>(null);
+  useEffect(() => {
+    if (!questionId || !scrollRef.current || !questionRef.current) return;
+    const stop = watchCard(scrollRef.current, questionRef.current, setQuestionAway);
+    return () => {
+      stop();
+      setQuestionAway(null);
+    };
+  }, [questionId, askingId]);
+  const card = questionId && questionCard && (
+    <div key={`question-${questionId}`} ref={questionRef} className="question-in-chat">
+      {questionCard}
+    </div>
+  );
 
   // Lookup table: agent name → resolved color + icon. Used for
   // both the active agent's own bubbles AND A2A peer inbounds.
@@ -167,16 +191,16 @@ export function ChatArea({
             )}
           </div>
         )}
-        {messages.length === 0 && !streaming && (
+        {messages.length === 0 && !streaming && !card && (
           <div className="chat-empty">
             Say something to <strong>{agent}</strong>.
           </div>
         )}
-        {messages.map((m) => m.role === 'memory' ? (
+        {/* One list: the card keeps what was typed when its place changes. */}
+        {[...messages.map((m) => m.id === askingId && card ? card : m.role === 'memory' ? (
           showMemory && m.memory ? <MemoryLine key={m.id} memory={m.memory} /> : null
         ) : m.role === 'asked' ? (
-          // While its card is open, the card shows the question.
-          m.asked && m.asked.question !== openQuestionText ? <AskedQuestionRow key={m.id} asked={m.asked} /> : null
+          m.asked ? <AskedQuestionRow key={m.id} asked={m.asked} /> : null
         ) : m.role === 'activity' ? (
           showTools && m.activity ? (
             <ActivityBlock
@@ -199,7 +223,7 @@ export function ChatArea({
             onAbort={onAbort}
             {...(onRecall ? { onRecall } : {})}
           />
-        ))}
+        )), askingId ? null : card]}
         {/* Typing-indicator: shown when the server is working but the
             agent hasn't started emitting text yet (model thinking,
             ToolSearch, tool_call still running). Disappears as soon
@@ -225,6 +249,13 @@ export function ChatArea({
           </div>
         )}
       </div>
+      {card && questionAway && (
+        <div className="open-question-hint">
+          <button type="button" data-testid="open-question-hint" onClick={() => questionRef.current?.scrollIntoView({ block: 'start' })}>
+            <span aria-hidden="true">{questionAway === 'above' ? '↑' : '↓'}</span> Open question
+          </button>
+        </div>
+      )}
     </>
   );
 }

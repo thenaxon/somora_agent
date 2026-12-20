@@ -1,4 +1,4 @@
-// An open question of the session, as a card above the input: an external
+// An open question of the session, as a card in the conversation: an external
 // agent asking "may I run this?" (docs/external-agents.md). One button per
 // option; the turn waits until one is clicked or the time runs out (then
 // the server picks the safest option). The builder keeps its own panel.
@@ -16,13 +16,7 @@ import { AssistantMarkdown } from './AssistantMarkdown';
 /** What the person decides on, in full: the text to approve, the drafts
  *  to pick from. On the card itself, because the agent's reply around it
  *  may not be in view (2026-11-06: posts approved whose text was never
- *  shown). Scrolls on its own when long. */
-/** In a small chat window (520x460 by default) a card with details
- *  pushed its options and the input below the window's edge: it shrinks
- *  to the room left and scrolls as a whole instead. The transcript above
- *  is flex 1 and gives way first. */
-const FIT_WINDOW: React.CSSProperties = { flexShrink: 1, minHeight: 120, overflowY: 'auto', overscrollBehavior: 'contain' };
-
+ *  shown). */
 function QuestionDetails({ text }: { text: string }) {
   return (
     <div className="question-card-details" data-testid="question-details">
@@ -84,7 +78,7 @@ function WaitingQuestionCard({ agent, session, question, onAnswered }: { agent: 
         display: 'flex',
         flexDirection: 'column',
         gap: 8,
-        ...FIT_WINDOW,
+        flexShrink: 0,
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--warn)', fontWeight: 600, fontSize: 11.5, textTransform: 'uppercase', letterSpacing: 0.6 }}>
@@ -214,7 +208,7 @@ function AsyncQuestionCard({ agent, session, question, onAnswered }: { agent: st
         display: 'flex',
         flexDirection: 'column',
         gap: 8,
-        ...FIT_WINDOW,
+        flexShrink: 0,
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--accent)', fontWeight: 600, fontSize: 11.5, textTransform: 'uppercase', letterSpacing: 0.6 }}>

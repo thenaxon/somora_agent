@@ -7,6 +7,8 @@ import { BrowserHandoffNotice } from './BrowserHandoffNotice';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Brain,
   MoreHorizontal,
   Paperclip,
@@ -42,6 +44,7 @@ import { WorkBadge, WorkQueuePopover } from './WorkQueuePopover';
 import { BuilderPanel } from './BuilderPanel';
 import { QuestionCard } from './QuestionCard';
 import { askedQuestionFrom, isAskUserTool } from '../lib/asked-question';
+import { askingMessage, watchCard, type CardAway } from '../lib/open-question';
 import { useSessionQuestion } from '../hooks/useSessionQuestion';
 import { useSessionWork } from '../hooks/useSessionWork';
 import type { WorkItemDto } from '../lib/api';
@@ -103,7 +106,7 @@ export function ChatWindow({
   );
   const chat = useChatSessionFromContext(agent.name, sessionId);
   const { question: pendingQuestion, refresh: refreshQuestion } = useSessionQuestion(agent.name, sessionId, true, chat.streaming);
-  // An open ask_user card shows its question; the row for that call waits.
+  // An open ask_user card takes the place of the row for that call.
   const openQuestionText = pendingQuestion && pendingQuestion.source !== 'codex' ? pendingQuestion.question : null;
   // Keep the header's model/thinking honest: re-read on a model switch
   // made elsewhere, and around every turn (a turn is where the model is
@@ -410,7 +413,7 @@ export function ChatWindow({
     // `zoom` is a dependency because changing it re-flows the whole
     // transcript: without it, a pinned chat drifts off the latest
     // message the moment the text size changes.
-  }, [chat.messages, chat.streaming, chat.thinking, zoom]);
+  }, [chat.messages, chat.streaming, chat.thinking, zoom, pendingQuestion?.id]);
 
   // Set userScrollGuardRef while the user is dragging the horizontal
   // scrollbar of a code block / table inside a bubble. Detection: a
@@ -529,6 +532,26 @@ export function ChatWindow({
   // plan/state side-channel, conceptually same bucket as tool calls);
   // memory-toggle hides memory_inject rows. State stays intact in
   // either case — toggling on restores the rows.
+  const isBuilder = agent.kind === 'builder';
+  // A builder's waiting question lives in its task panel; one that does
+  // not wait (Codex's own question tool) is a card here too.
+  const showQuestionCard = pendingQuestion !== null && (!isBuilder || !!pendingQuestion.async);
+  const askingId = useMemo(
+    () => askingMessage(chat.messages, openQuestionText, (m) => (m.role === 'tool_call' ? askedQuestionFrom(m.toolCall)?.question : undefined)),
+    [chat.messages, openQuestionText],
+  );
+  const questionRef = useRef<HTMLDivElement>(null);
+  const [questionAway, setQuestionAway] = useState<CardAway>(null);
+  const questionKey = showQuestionCard && !chat.loading ? pendingQuestion.id : null;
+  useEffect(() => {
+    if (!questionKey || !scrollRef.current || !questionRef.current) return;
+    const stop = watchCard(scrollRef.current, questionRef.current, setQuestionAway);
+    return () => {
+      stop();
+      setQuestionAway(null);
+    };
+    // Where it stands may change with the history: another element then.
+  }, [questionKey, askingId]);
   const visibleMessages = useMemo(() => {
     return chat.messages.filter((m) => {
       // A call's own rows are not engine internals and do not hide with
@@ -545,18 +568,14 @@ export function ChatWindow({
         m.role === 'engine_meta' && (m.meta.engine === 'somora' || m.meta.itemType === 'context_compacted');
       // A question the agent asked (ask_user) is part of the conversation,
       // not an engine internal: it stays once its card is answered. While
-      // the card is still open it shows the question itself, so the row
-      // waits until then (2026-11-14 report).
-      if (m.role === 'tool_call' && isAskUserTool(m.toolCall.tool)) {
-        if (!openQuestionText) return true;
-        const asked = askedQuestionFrom(m.toolCall);
-        return asked?.question !== openQuestionText;
-      }
+      // the card is still open it stands in this very place, or in the
+      // builder's panel (2026-11-14 report).
+      if (m.role === 'tool_call' && isAskUserTool(m.toolCall.tool)) return m.id !== askingId || showQuestionCard;
       if (!showTools && !isVoiceRow && !isSomoraRow && (m.role === 'tool_call' || m.role === 'tool_result' || m.role === 'engine_meta')) return false;
       if (!showMemory && m.role === 'memory_inject') return false;
       return true;
     });
-  }, [chat.messages, showTools, showMemory, openQuestionText]);
+  }, [chat.messages, showTools, showMemory, askingId, showQuestionCard]);
 
   // Run a slash command resolved by the popup. Returns nothing — the
   // result is communicated via systemNotice (transient banner above
@@ -1004,7 +1023,11 @@ export function ChatWindow({
   // not conversation (the operator 2026-09-03). `/sampling` reports it on
   // demand, same as the TUI.
 
-  const isBuilder = agent.kind === 'builder';
+  const questionCard = questionKey && pendingQuestion && (
+    <div key={`question-${questionKey}`} ref={questionRef} className="question-in-chat">
+      <QuestionCard agent={agent.name} session={sessionId} question={pendingQuestion} onAnswered={refreshQuestion} />
+    </div>
+  );
   return (
     <div
       ref={chatRootRef}
@@ -1517,7 +1540,7 @@ export function ChatWindow({
           >
             loading history…
           </div>
-        ) : visibleMessages.length === 0 ? (
+        ) : visibleMessages.length === 0 && !questionCard ? (
           <div
             style={{
               color: 'var(--text-3)',
@@ -1529,43 +1552,48 @@ export function ChatWindow({
             no messages yet — say hi
           </div>
         ) : (
-          visibleMessages.map((m) => {
-            const isPinned = pinnedMsgIds?.has(m.id) ?? false;
-            const onPinClick = onPin
-              ? () => {
-                  if (m.role !== 'assistant' || !m.text) return;
-                  if (isPinned) {
-                    onUnpin?.(m.id);
-                    return;
+          // One list: the card keeps what was typed when its place changes.
+          [
+            ...visibleMessages.map((m) => {
+              if (m.id === askingId && questionCard) return questionCard;
+              const isPinned = pinnedMsgIds?.has(m.id) ?? false;
+              const onPinClick = onPin
+                ? () => {
+                    if (m.role !== 'assistant' || !m.text) return;
+                    if (isPinned) {
+                      onUnpin?.(m.id);
+                      return;
+                    }
+                    onPin({
+                      msgId: m.id,
+                      text: m.text,
+                      agentName: agent.name,
+                      ...(agent.icon ? { agentIcon: agent.icon } : {}),
+                      ...(color ? { agentColor: color } : {}),
+                      sessionId,
+                      sessionLabel: sessionId === 'main' ? 'main' : sessionId,
+                      ts: m.ts,
+                      pinnedAt: Date.now(),
+                    });
                   }
-                  onPin({
-                    msgId: m.id,
-                    text: m.text,
-                    agentName: agent.name,
-                    ...(agent.icon ? { agentIcon: agent.icon } : {}),
-                    ...(color ? { agentColor: color } : {}),
-                    sessionId,
-                    sessionLabel: sessionId === 'main' ? 'main' : sessionId,
-                    ts: m.ts,
-                    pinnedAt: Date.now(),
-                  });
-                }
-              : undefined;
-            return (
-              <MessageItem
-                key={m.id}
-                msg={m}
-                agentColor={color}
-                agentIcon={agent.icon}
-                peerAgents={peerAgents}
-                isPinned={isPinned}
-                onAbort={onAbort}
-                onRecall={onRecall}
-                showThinking={showThinking}
-                {...(onPinClick ? { onPinClick } : {})}
-              />
-            );
-          })
+                : undefined;
+              return (
+                <MessageItem
+                  key={m.id}
+                  msg={m}
+                  agentColor={color}
+                  agentIcon={agent.icon}
+                  peerAgents={peerAgents}
+                  isPinned={isPinned}
+                  onAbort={onAbort}
+                  onRecall={onRecall}
+                  showThinking={showThinking}
+                  {...(onPinClick ? { onPinClick } : {})}
+                />
+              );
+            }),
+            questionCard && !visibleMessages.some((m) => m.id === askingId) ? questionCard : null,
+          ]
         )}
         {chat.thinking && !chat.streaming && (
           <div className="chat-msg agent">
@@ -1587,10 +1615,12 @@ export function ChatWindow({
         <div ref={bottomSentinelRef} aria-hidden="true" />
       </div>
 
-      {/* A builder's waiting question lives in its task panel; one that
-          does not wait (Codex's own question tool) is a card here too. */}
-      {pendingQuestion && (!isBuilder || pendingQuestion.async) && (
-        <QuestionCard key={pendingQuestion.id} agent={agent.name} session={sessionId} question={pendingQuestion} onAnswered={refreshQuestion} />
+      {questionCard && questionAway && (
+        <div className="open-question-hint">
+          <button type="button" data-testid="open-question-hint" onClick={() => questionRef.current?.scrollIntoView({ block: 'start' })}>
+            {questionAway === 'above' ? <ArrowUp size={12} /> : <ArrowDown size={12} />} Open question
+          </button>
+        </div>
       )}
       <AttachmentTray items={pendingAttachments} onRemove={removePendingAttachment} />
 

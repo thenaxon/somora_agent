@@ -1384,10 +1384,33 @@ input, textarea { font: inherit; color: inherit; background: none; border: 0; ou
   margin: 6px 0;
 }
 
-/* The content a question card asks about (QuestionCard.tsx): markdown
- * like a reply, in its own scroll box. Capped in px as well as vh: the
- * vh is the browser's, and a chat window at its default size (520x460)
- * lost the options and the input below its edge at 40vh. The reset
+/* An open question stands in the conversation and scrolls with it, at
+ * its full height. Out of sight, a hint over the input leads back. */
+.question-in-chat { flex-shrink: 0; scroll-margin: 12px; }
+.question-in-chat .question-card-details { max-height: none; overflow-y: visible; }
+.open-question-hint { position: relative; height: 0; z-index: 2; }
+.open-question-hint button {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-2));
+  color: var(--text-0);
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
+}
+
+/* The content a question asks about (QuestionCard.tsx): markdown like a
+ * reply. Once answered, in its own scroll box, capped in px as well as
+ * vh: the vh is the browser's, not the chat window's. The reset
  * strips list markers, link colour and spacing, so the bubble's rules
  * are repeated here, plus a blockquote (drafts are quoted). */
 .question-card-details {

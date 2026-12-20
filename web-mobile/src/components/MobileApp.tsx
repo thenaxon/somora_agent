@@ -637,6 +637,8 @@ export function MobileApp() {
             showMemory={showMemory}
             busy={sessionBusy}
             openQuestionText={question.question && question.question.source !== 'codex' ? question.question.question : null}
+            questionId={question.question?.id ?? null}
+            questionCard={question.question && <QuestionCard agent={activeAgent} session={session.id} question={question.question} onAnswered={question.refresh} />}
             {...(work?.active?.startedAt !== undefined ? { liveStartedAt: work.active.startedAt } : {})}
             builder={builderTurn}
             onRecall={(id) => {
@@ -645,9 +647,6 @@ export function MobileApp() {
               });
             }}
           />
-          {question.question && (
-            <QuestionCard key={question.question.id} agent={activeAgent} session={session.id} question={question.question} onAnswered={question.refresh} />
-          )}
           <MessageInput
             agent={activeAgent}
             onSend={chat.send}

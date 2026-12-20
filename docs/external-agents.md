@@ -156,8 +156,8 @@ something the chat cannot show well, that is what a profile is for.
 
 ## Questions and permissions
 
-When the agent asks before it acts, the turn waits. The card above the
-input shows the question, how long it still waits, and the options as
+When the agent asks before it acts, the turn waits. The card at the
+end of the chat shows the question, how long it still waits, and the options as
 buttons: green for allowing, red for rejecting. Answering in one client
 closes the card in all of them. In the TUI, type the option's number.
 

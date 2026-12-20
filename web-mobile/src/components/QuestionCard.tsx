@@ -1,4 +1,4 @@
-// An open question of the session, as a card above the input — the
+// An open question of the session, as a card in the conversation — the
 // phone version of the web's QuestionCard (docs/external-agents.md): an
 // external agent asks "may I run this?", one button per option. Polled
 // while a turn runs, re-read on question events. Without an answer the

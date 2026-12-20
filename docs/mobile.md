@@ -164,9 +164,13 @@ running any more, a steered message queues as usual.
 
 ### Questions from the agent
 
-A question with options appears as a card above the text field. A chat
-agent's question in a conversation with you does not hold the turn: the
-card stays until you answer. Tap an option to send it as your next
+A question with options appears as a card in the chat, where the agent
+asked it, and scrolls with the messages. While it is out of sight,
+**Open question** above the text field leads back to it. What you have
+already chosen or typed on the card stays.
+
+A chat agent's question in a conversation with you does not hold the
+turn: the card stays until you answer. Tap an option to send it as your next
 message, or write anything else, which answers it too. A card with
 several questions, or one that allows several answers, has a **Send**
 button.
@@ -255,7 +259,7 @@ the koala in the top-left corner to find it. It is off by default and remembered
 | `memory · N notes` line | The notes recalled for the turn, see "Recalled notes" below. Only with the memory switch on. |
 | `⇄ fallback · <model>` | A backup model answered. The tooltip names the models that failed and why. |
 | **⚠** block | The turn ended in an error. |
-| Question row | A question the agent asked you, with its options. Hidden only while its card is open. |
+| Question row | A question the agent asked you, with its options. While it is open, its card stands here instead. |
 | `◌ history compacted …` divider | The history was compacted: before a turn, by hand, or by the engine itself. When somora compacted, the line says by how much. |
 | Link to a file | A link in a reply to a file on the server. Tap it to read the file, see "Files in chat" below. |
 | Media line | The reply produced a picture or video. The phone shows a line naming it. Open the web client to see it. |
@@ -344,7 +348,7 @@ sheet from the bottom, the same panel as in the
 | **Tasks** | The task list, `✓` done, `▶` in progress, `○` open. |
 | **Acceptance** | Per requirement its status and evidence. Tap a requirement for its whole evidence. **accept** accepts the item; **reject** opens a field for the reason, then **reject** below it sends the review. |
 
-A question from the builder is answered on the card above the input,
+A question from the builder is answered on the card in the chat,
 as for every agent; the panel only points to it. The sheet reads the
 panel every two seconds while it is open. Tap outside it to close it.
 
@@ -361,7 +365,7 @@ you send the order, or at any time later.
 | **REM / DEEP / LUCID pulse** | The agent is in a dream phase. |
 | **Number badge** | REM findings waiting for review. |
 | **Violet wiki chip** | Lucid runs waiting for review. |
-| **Sign in the bottom-left corner** | An [external agent](external-agents.md). The header shows its system instead of a model, the session sheet has no model list, and a question it asks appears as a card with buttons above the input. |
+| **Sign in the bottom-left corner** | An [external agent](external-agents.md). The header shows its system instead of a model, the session sheet has no model list, and a question it asks appears as a card with buttons in the chat. |
 
 The unread dot covers every session of an agent except the one on
 screen. The session sheet shows which session it is. Opening the session

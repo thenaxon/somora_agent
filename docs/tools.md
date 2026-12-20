@@ -493,7 +493,7 @@ says, and the window does not offer them.
 `ask_user` lets an agent ask you a question with two to six options,
 each with a short explanation. It can allow several answers at once
 (`multiple`) and carries a short `header` for the card. The question
-appears as a card above the input in the web client and on the phone,
+appears as a card in the conversation in the web client and on the phone,
 and with numbered options in the TUI.
 
 When you are to approve or pick content, such as a text to post or
