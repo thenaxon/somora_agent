@@ -19,6 +19,8 @@ export interface ClientInfo {
   connected: boolean;
   paused: boolean;
   allows: Allows | null;
+  /** Its windows too (Hello.screen); null when not known. */
+  screen: boolean | null;
   model: string | null;
   os: string | null;
   app: string | null;
@@ -50,7 +52,8 @@ function helloOf(m: unknown): Hello | null {
   if (h?.t !== 'hello' || typeof h.protocol !== 'number') return null;
   if (h.protocol !== PROTOCOL) return h as Hello;
   const texts = [h.app, h.home, h.user, h.host, h.os].every((x) => typeof x === 'string');
-  return texts && h.home!.startsWith('/') && ALLOWS.includes(h.allows!) && typeof h.paused === 'boolean' && isStringList(h.programs) && isStringList(h.hostKeys) ? (h as Hello) : null;
+  const screen = h.screen === undefined || typeof h.screen === 'boolean';
+  return texts && screen && h.home!.startsWith('/') && ALLOWS.includes(h.allows!) && typeof h.paused === 'boolean' && isStringList(h.programs) && isStringList(h.hostKeys) ? (h as Hello) : null;
 }
 
 export class ClientHub {
@@ -99,7 +102,7 @@ export class ClientHub {
         hostKeys: hello.hostKeys.map((k) => fingerprint(Buffer.from(k, 'base64'))),
       });
       ws.send(JSON.stringify({ t: 'welcome', protocol: PROTOCOL, name }));
-      logger.info({ msg: 'client.connected', id, name, app: hello.app, allows: hello.allows, paused: hello.paused });
+      logger.info({ msg: 'client.connected', id, name, app: hello.app, allows: hello.allows, screen: hello.screen ?? null, paused: hello.paused });
     };
 
     ws.on('message', (raw: Buffer, isBinary: boolean) => {
@@ -123,10 +126,11 @@ export class ClientHub {
         });
         return;
       }
-      if (m.t === 'state' && ALLOWS.includes(m.allows as Allows) && typeof m.paused === 'boolean') {
-        device.hello = { ...device.hello, allows: m.allows as Allows, paused: m.paused };
+      if (m.t === 'state' && ALLOWS.includes(m.allows as Allows) && typeof m.paused === 'boolean' && (m.screen === undefined || typeof m.screen === 'boolean')) {
+        const { screen: _old, ...before } = device.hello;
+        device.hello = { ...before, allows: m.allows as Allows, paused: m.paused, ...(typeof m.screen === 'boolean' ? { screen: m.screen } : {}) };
         this.remember(id, { allows: m.allows as Allows });
-        logger.info({ msg: 'client.state', id, name: device.name, allows: m.allows, paused: m.paused });
+        logger.info({ msg: 'client.state', id, name: device.name, allows: m.allows, screen: m.screen ?? null, paused: m.paused });
         return;
       }
       device.link.onText(m as unknown as FromPeer);
@@ -232,6 +236,7 @@ export class ClientHub {
         connected: !!d,
         paused: d?.hello.paused ?? false,
         allows: d?.hello.allows ?? rec.allows ?? null,
+        screen: d?.hello.screen ?? null,
         model: rec.model ?? null,
         os: rec.os ?? null,
         app: rec.app ?? null,

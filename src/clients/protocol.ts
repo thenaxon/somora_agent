@@ -37,11 +37,15 @@ export interface Hello {
   programs: string[];
   /** Its public SSH host keys, base64 as in /etc/ssh/*.pub. */
   hostKeys: string[];
+  /** Agents may also see and use its windows: true allowed, false it
+   *  could but is not allowed, absent the app is too old for it. Beside
+   *  `allows`, so that a server of before knows the hello all the same. */
+  screen?: boolean;
 }
 
 /** One operation, as asked for. Who asks is named for the person's eyes. */
 export interface Request {
-  op: 'info' | 'stat' | 'realpath' | 'list' | 'read' | 'write' | 'mkdir' | 'search' | 'run' | 'job-start' | 'job-status' | 'job-log' | 'job-kill';
+  op: 'info' | 'stat' | 'realpath' | 'list' | 'read' | 'write' | 'mkdir' | 'search' | 'run' | 'job-start' | 'job-status' | 'job-log' | 'job-kill' | 'screen';
   agent: string;
   session?: string;
   [param: string]: unknown;

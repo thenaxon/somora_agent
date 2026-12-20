@@ -37,6 +37,7 @@ const NAME_MAX = 128;
 export const CODEX_MULTIMODAL_RESULT_TOOLS: ReadonlySet<string> = new Set([
   'file_read',
   'image_generate',
+  'computer',
 ]);
 
 export interface CodexDynamicFunctionSpec {

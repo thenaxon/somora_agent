@@ -23,6 +23,7 @@ import { decisionTools } from './decision/tools.ts';
 import { setToolsetLookup } from './gating.ts';
 import { videoTools } from './video/index.ts';
 import { browserTools } from './browser/index.ts';
+import { computerTools } from './computer/index.ts';
 import { builderTools } from './builder/tools.ts';
 
 export { ToolRegistry } from './registry.ts';
@@ -100,6 +101,7 @@ export function registerAllTools(registry: ToolRegistry): void {
   registry.registerMany(decisionTools());
   // Shared browser: self-gates on config.browser.enabled via `available`.
   registry.registerMany(browserTools());
+  registry.registerMany(computerTools());
   // Builder tools (task list, questions, plan): registered for everyone,
   // offered to builders by their kind allow-list (gating.ts) — a chat
   // agent sees them only when its agent.yaml allows them.

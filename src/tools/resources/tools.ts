@@ -31,6 +31,8 @@ interface ListedResource {
   last_seen?: string | null;
   paused?: boolean;
   allows?: string | null;
+  /** Only for client: agents may also see and use its windows (tool `computer`). */
+  screen?: boolean;
   /** Other names in this list for the same machine. */
   same_machine_as?: string[];
   description: string | null;
@@ -55,7 +57,7 @@ export const resourceList: ToolDefinition<z.infer<typeof ListInput>> = {
     '`name` to use as the `target` parameter in file_* / exec tools. Type "ssh": reached over SSH. ' +
     'Type "client": a person\'s own machine, paired through the somora app; it can be away ' +
     '(`connected`, `last_seen`), and its person sets what agents may do there (`allows`: nothing, ' +
-    'files, or files and commands). `same_machine_as` names other entries for the same machine. ' +
+    'files, or files and commands; `screen: true` when the computer tool may also use its windows). `same_machine_as` names other entries for the same machine. ' +
     'Resources are configured in the global config.yaml under `resources:`; per-agent visibility ' +
     'filters in agent.yaml `resources.deny` hide individual entries. Use `resource_test` to verify ' +
     'reachability before running commands.',
@@ -98,10 +100,10 @@ function sameMachine(name: string, paired: ClientInfo[]): string[] {
   return [...new Set(groups.flatMap((c) => [c.name!, ...c.sameMachineAs]))].filter((n) => n !== name);
 }
 
-function clientState(id: string, paired: ClientInfo[] | null): Pick<ListedResource, 'connected' | 'last_seen' | 'paused' | 'allows'> {
+function clientState(id: string, paired: ClientInfo[] | null): Pick<ListedResource, 'connected' | 'last_seen' | 'paused' | 'allows' | 'screen'> {
   if (!paired) return { connected: null };
   const c = paired.find((x) => x.id === id);
-  return { connected: c?.connected ?? false, last_seen: c?.lastSeen ?? null, allows: c?.allows ?? null, ...(c?.paused ? { paused: true } : {}) };
+  return { connected: c?.connected ?? false, last_seen: c?.lastSeen ?? null, allows: c?.allows ?? null, ...(c?.screen ? { screen: true } : {}), ...(c?.paused ? { paused: true } : {}) };
 }
 
 // ─────────────────────────────────────────────────────────────────────

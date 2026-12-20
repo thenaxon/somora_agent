@@ -85,3 +85,12 @@ function defaultPromptFor(kind: DetectedKind): string {
   if (kind === 'pdf') return 'Summarize this document in detail.';
   return 'Describe the attached content.';
 }
+
+/** What the session history keeps of a tool result made of content
+ *  blocks: the kinds, and the text in full — the pictures stay where the
+ *  tool put them. Without the text a later reader (a dream, training)
+ *  sees only that there was a result. */
+export function multimodalRecord(blocks: readonly ContentBlock[]): { multimodal: true; blocks: number; kinds: string[]; text?: string } {
+  const text = blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n');
+  return { multimodal: true, blocks: blocks.length, kinds: blocks.map((b) => b.type), ...(text ? { text } : {}) };
+}

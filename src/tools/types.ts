@@ -156,6 +156,7 @@ export type Toolset =
   | 'video'
   | 'media'
   | 'browser'
+  | 'computer'
   | 'builder'
   | 'mcp';
 

@@ -59,12 +59,17 @@ function connect(): Line {
     link,
     open: (client) => ({
       open(request, handlers) {
+        const at = waiting ? waiting.length : -1;
         const op = link.open({ ...request, client }, handlers);
+        const first = at >= 0 ? waiting?.[at] : undefined;
+        const id = typeof first === 'string' ? (JSON.parse(first) as { id?: number }).id : undefined;
         hold();
         return {
           ...op,
           cancel() {
             op.cancel();
+            // Not sent yet: withdrawn whole, the machine never hears of it.
+            if (waiting && id !== undefined) waiting = waiting.filter((d) => (typeof d === 'string' ? (JSON.parse(d) as { id?: number }).id : decodeData(d)?.id) !== id);
             hold();
           },
         };

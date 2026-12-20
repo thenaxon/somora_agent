@@ -55,6 +55,7 @@ import { imageOriginalNotes } from '../multimodal/attachment-note.ts';
 import { DEFAULT_ALWAYS_VISIBLE } from '../tools/catalog.ts';
 import { explainInvalidInput, planCatalog, routeCall, runToolSearch, TOOL_CALL, TOOL_SEARCH, type CallRoute } from './openai-tool-catalog.ts';
 import { createLimiter, runsConcurrently } from './tool-concurrency.ts';
+import { multimodalRecord } from '../multimodal/blocks.ts';
 
 const ENGINE = 'openai-compatible';
 
@@ -2485,7 +2486,7 @@ export const openAiCompatibleEngine: AgentEngine = {
               // messages; ts narrows tightly here so we cast.
               return resultOut(
                 callId,
-                { multimodal: true, blocks: blocks.length, kinds: blocks.map((b) => b.type) },
+                multimodalRecord(blocks),
                 undefined,
                 contentArray as unknown as ChatMessage['content'],
               );

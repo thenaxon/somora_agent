@@ -53,6 +53,7 @@ import {
 import { buildCodexThreadConfig } from './codex-thread-config.ts';
 import { DEFAULT_ALWAYS_VISIBLE } from '../tools/catalog.ts';
 import type { Compaction } from '../compaction/index.ts';
+import { multimodalRecord } from '../multimodal/blocks.ts';
 
 const ENGINE = 'codex-cli';
 
@@ -768,7 +769,7 @@ export const codexCliEngine: AgentEngine = {
           ts: ts(),
           engine: ENGINE,
           callId,
-          output: result.ok ? (result.data ?? null) : null,
+          output: result.ok ? (result.contentBlocks ? multimodalRecord(result.contentBlocks) : (result.data ?? null)) : null,
           ...(result.ok ? {} : { error: result.error ?? 'tool failed' }),
         });
         return toolResultToCodexResponse(result);

@@ -40,6 +40,10 @@ export function clock(iso: string, now = new Date()): string {
 
 /** The refusal in words. `during`: what was going on when it ended. */
 async function explain(err: LinkError, name: string, caller: Caller, request: Request): Promise<Error> {
+  if (request.op === 'screen') {
+    const screen = explainScreen(err, name);
+    if (screen) return screen;
+  }
   const command = request.op === 'run' || request.op === 'job-start';
   const say = (text: string, code?: number) => Object.assign(new Error(text), code === undefined ? {} : { code });
   const nothing = command ? 'Nothing was run.' : 'Nothing was done.';
@@ -86,6 +90,39 @@ async function explain(err: LinkError, name: string, caller: Caller, request: Re
   }
 }
 
+/** Refusals only the screen has; null for the ones every operation shares. */
+function explainScreen(err: LinkError, name: string): Error | null {
+  const say = (text: string) => new Error(text);
+  switch (err.code) {
+    case 'no-screen':
+    case 'files-only':
+      return say(`'${name}' does not allow using its screen. The person can change this in the somora app on that Mac.`);
+    case 'no-rights':
+      return say(`macOS has not given somora the right '${err.message}' on '${name}'. Only the person can grant it, in System Settings. Nothing was done.`);
+    case 'macos-asks':
+      return say(`macOS is asking the person something on '${name}' and gives no picture until it is answered. Only the person can answer it there. Nothing was done.`);
+    case 'locked':
+      return say(`'${name}' is locked; nothing was sent.`);
+    case 'no-window':
+      return say(`${err.message} Call op "windows" for the windows there now.`);
+    case 'protected':
+      return say(`macOS or somora is showing that window on '${name}', and only the person may use it. Nothing was done.`);
+    case 'unknown-operation':
+      return say(`The somora app on '${name}' is too old to use its screen; it needs version ${SCREEN_APP_VERSION}.`);
+    case 'stopped':
+      return say(`The person paused or narrowed agent access to '${name}' while you looked. Nothing was done.`);
+    case 'lost':
+      return say(`The connection to '${name}' was lost before the answer came. Look again.`);
+    case 'no-answer':
+      return say(`'${name}' did not answer in time. Look again.`);
+    default:
+      return null;
+  }
+}
+
+/** The first version of the app that shows its windows to agents. */
+export const SCREEN_APP_VERSION = '0.8';
+
 /** The same machine under another name, when this agent may use it. */
 async function otherWay(name: string, caller: Caller): Promise<string> {
   try {
@@ -113,27 +150,49 @@ interface Answer<T> {
   errors: Buffer;
 }
 
-/** One operation from start to end. */
-function ask<T>(to: Opener, name: string, caller: Caller, request: Request, opts: { input?: Buffer; limitMs?: number } = {}): Promise<Answer<T>> {
+/** One operation from start to end. A turn that is stopped withdraws it. */
+function ask<T>(to: Opener, name: string, caller: Caller, request: Request, opts: { input?: Buffer; limitMs?: number; signal?: AbortSignal } = {}): Promise<Answer<T>> {
   return new Promise<Answer<T>>((resolve, reject) => {
+    const { signal } = opts;
+    if (signal?.aborted) return reject(new Error(`The turn was stopped; nothing was asked of '${name}'.`));
     const output: Buffer[] = [];
     const errors: Buffer[] = [];
-    const fail = (err: LinkError) => {
+    let settled = false;
+    let op: Operation | null = null;
+    const settle = (): boolean => {
+      if (settled) return false;
+      settled = true;
       clearTimeout(timer);
-      void explain(err, name, caller, request).then(reject);
+      signal?.removeEventListener('abort', withdraw);
+      return true;
+    };
+    const fail = (err: LinkError) => {
+      if (settle()) void explain(err, name, caller, request).then(reject);
+    };
+    const withdraw = () => {
+      if (!settle()) return;
+      op?.cancel();
+      reject(new Error(`The turn was stopped; the request to '${name}' was withdrawn.`));
     };
     const timer = setTimeout(() => {
-      op.cancel();
+      op?.cancel();
       fail(new LinkError('no-answer'));
     }, opts.limitMs ?? FILE_LIMIT_MS);
-    const op: Operation = to.open(request, {
-      onData: (channel, data) => void (channel === CHANNEL.errors ? errors : output).push(data),
-      onDone: (result) => {
-        clearTimeout(timer);
-        resolve({ result: result as T, output: Buffer.concat(output), errors: Buffer.concat(errors) });
-      },
-      onFail: fail,
-    });
+    try {
+      op = to.open(request, {
+        onData: (channel, data) => void (channel === CHANNEL.errors ? errors : output).push(data),
+        onDone: (result) => {
+          if (settle()) resolve({ result: result as T, output: Buffer.concat(output), errors: Buffer.concat(errors) });
+        },
+        onFail: fail,
+      });
+    } catch (err) {
+      settle();
+      return reject(err);
+    }
+    if (settled) return;
+    if (signal?.aborted) return withdraw();
+    signal?.addEventListener('abort', withdraw, { once: true });
     if (opts.input) {
       op.input(opts.input);
       op.end();
@@ -223,6 +282,73 @@ export function clientMachine(name: string, resource: ClientResource, caller: Ca
     files: (fn) => fn(files),
     jobs,
     markSession: (session) => `tmux set-option -t '=${session.replace(/'/g, `'\\''`)}:' @somora '${caller.agent.replace(/'/g, `'\\''`)}'`,
+  };
+}
+
+/** A window on a paired Mac, as `windows` lists it. */
+export interface ScreenWindow {
+  /** Its number there; stays the same while it is open. */
+  id: number;
+  app: string;
+  title: string;
+  /** In front of the person, on the current Space, or neither. */
+  front?: boolean;
+  onScreen: boolean;
+  minimized?: boolean;
+}
+
+/** One element of a look, as the app reports it. */
+export interface ScreenElement {
+  /** Its number within this look. */
+  i: number;
+  role: string;
+  label?: string;
+  value?: string;
+  enabled?: boolean;
+  depth?: number;
+  /** Text only shown: it has no number and cannot be used. */
+  shown?: boolean;
+}
+
+export interface ScreenLook {
+  window: { id: number; app: string; title: string };
+  /** Counts the looks of one session; an address is `<look>.<i>`. */
+  look: number;
+  elements: ScreenElement[];
+  /** How many there were before `elements` was cut short. */
+  total: number;
+  /** More elements than are listed. */
+  truncated: boolean;
+  /** Why the app's description of the window is incomplete, when it is. */
+  incomplete?: string;
+  /** Present when a picture came along, in the output channel. */
+  picture?: { width: number; height: number; mime: string };
+  /** Why the picture is missing although one was wanted. */
+  noPicture?: string;
+}
+
+export interface MachineScreen {
+  windows(filter?: { app?: string; signal?: AbortSignal }): Promise<ScreenWindow[]>;
+  look(window: number, opts: { find?: string; picture: boolean; maxEdge: number; signal?: AbortSignal }): Promise<ScreenLook & { pictureBytes?: Buffer }>;
+}
+
+/** How long a look may take; Cua bounds its own walk well below this. */
+const LOOK_LIMIT_MS = 30_000;
+
+/** The screen of a paired Mac. The Mac decides what is allowed there. */
+export function clientScreen(name: string, resource: ClientResource, caller: Caller, to: Opener = openerFor(resource.id)): MachineScreen {
+  const who = { agent: caller.agent, ...(caller.session ? { session: caller.session } : {}) };
+  const request = (action: string, params: Record<string, unknown>): Request => ({ ...params, action, op: 'screen', ...who });
+  return {
+    windows: async (filter = {}) =>
+      (await ask<{ windows: ScreenWindow[] }>(to, name, caller, request('windows', filter.app ? { app: filter.app } : {}), { limitMs: LOOK_LIMIT_MS, signal: filter.signal })).result.windows,
+    look: async (window, opts) => {
+      const { result, output } = await ask<ScreenLook>(to, name, caller, request('look', { window, picture: opts.picture, maxEdge: opts.maxEdge, ...(opts.find ? { find: opts.find } : {}) }), {
+        limitMs: LOOK_LIMIT_MS,
+        signal: opts.signal,
+      });
+      return { ...result, ...(result.picture && output.byteLength > 0 ? { pictureBytes: output } : {}) };
+    },
   };
 }
 
