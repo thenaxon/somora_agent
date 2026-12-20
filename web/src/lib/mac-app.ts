@@ -12,8 +12,10 @@
 import { sameSession } from './session-match';
 
 /** `windows`: chats and files in windows of their own.
- *  `terminal`: terminals open in the Mac's terminal app. */
-export type MacFeature = 'windows' | 'terminal';
+ *  `terminal`: terminals open in the Mac's terminal app.
+ *  `terminal-target`: a shell too can be one on a resource. An app
+ *  without it would open the server's. */
+export type MacFeature = 'windows' | 'terminal' | 'terminal-target';
 
 /** What a window of its own shows. The address has the same fields. */
 export type SingleView =

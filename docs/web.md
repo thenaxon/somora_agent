@@ -108,7 +108,7 @@ restart. Dream states refresh every 30 seconds.
 | Icon | Window | Shown |
 |---|---|---|
 | `tmux` | List of tmux sessions on the host and those somora started on SSH resources. Click one to attach. | always |
-| `terminal` | A fresh shell in the somora workspace. | always |
+| `terminal` | A fresh shell in the somora workspace. Right-click to open it on another machine. | always |
 | `sessions` | All sessions of all agents. | always |
 | `sentinel` | Triggers: list, history, test or dry run, pause, resume, delete. | always |
 | `abilities` | Tools and skills per agent, MCP server health. | always |
@@ -651,7 +651,7 @@ live, archived, dreamed and partial sessions.
 | Column | Meaning |
 |---|---|
 | Agent | The agent's name in its colour. |
-| Slug | The session name. A dot marks unread activity. |
+| Slug | The session name. A dot marks unread activity. A label marks sessions you did not start yourself: `sub-agent`, `card`, `agents` for a conversation between agents, `reset copy`. Behind `sub-agent` and `card` stands what still needs the session: `working`, `open question`, `work still running`, `card not done`. |
 | Project | The session's project. Only with `projects.enabled`. |
 | Engine | `claude-cli`, `codex-cli`, `grok-cli`, `agy-cli` or `openai-compatible`: the engine that last ran it. |
 | Status | `●` a client is connected to it right now. `📦` archived. `★` the `main` session. |
@@ -666,11 +666,12 @@ run.
 | Control | What it does |
 |---|---|
 | Tabs | **Active** (default), **Archived**, **All**. |
-| Filters | Agent, engine, REM state (`dreamed`, `partial`, `never`) and a text search over slug, agent and id. |
+| Filters | Kind (`yours`, `sub-agents`, `cards`, `between agents`, `reset copies`), agent, engine, REM state (`dreamed`, `partial`, `never`) and a text search over slug, agent and id. |
 | Column headers | Agent, Last activity, Msgs and Size sort. Click again to reverse. |
 | Click a row | Opens the chat window of that session. |
 | Archive button | Archives or unarchives the session. Not offered for `main`: use `/reset` there. A session `/reset` archived comes back as `<name>-archive`, with its whole history, ready to continue. |
 | Checkboxes | Select several sessions and archive them together. |
+| **Select automated** | Selects the sessions of sub-agents and cards whose work is over, within the current filters. Those something still needs stay unselected, and one that goes back to work before you archive is left out. |
 | Two download buttons | Export as a readable Markdown transcript or as the raw JSONL file. Works for archived sessions too. |
 | Reload and auto-refresh | Reload by hand. The list also refreshes every 60 seconds unless you switch that off. |
 
@@ -708,6 +709,16 @@ and media bytes come from `GET /files/raw`.
 
 **terminal** opens a fresh shell in the somora workspace. Each window
 is its own shell, and closing the window ends it.
+
+Right-click **terminal**, on the desktop or in the start menu, to choose
+the machine: the somora server or one of your
+[resources](resources.md). On a resource it is your login shell there,
+started in the resource's `workspace`, or at home when there is none.
+The window's title names the machine.
+
+Nothing an agent is refused applies here: it is your own shell, as over
+`ssh`. When the connection breaks, the shell ends, and the window opens
+a new one as soon as the machine answers again.
 
 **tmux** lists the tmux sessions on the host and refreshes every 5
 seconds, plus those somora started on SSH resources, marked "on
@@ -906,6 +917,7 @@ controls on this page:
 | `PUT /agents/<a>/sessions/<s>/model` | Model switch |
 | `GET /agents/:agent/persona`, `PUT /agents/:agent/dreams`, `PUT /agents/:agent/a2a` | Agent window, its dreams and A2A switches |
 | `GET /agents/:agent/sessions/:session/export?format=…` | Session export |
+| `GET /terminal/targets`, `WS /terminal/attach` | The terminal's right-click menu and the terminal |
 | `GET /sessions` | Sessions window; pinned sessions in the Projects window |
 | `GET /projects`, `GET /projects/entities`, `GET /projects/card-options`, `POST /projects`, `PATCH /projects/:slug` | Projects window |
 | `GET`/`POST /projects/:slug/cards`, `GET`/`PATCH …/cards/:id`, `POST …/move`, `…/send-back`, `…/approve`, `…/note`, `…/archive`, `…/unarchive`, `…/start` | The board |

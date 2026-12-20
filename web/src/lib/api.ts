@@ -1185,6 +1185,8 @@ export const api = {
       sessions: r.sessions,
       unreachable: r.unreachable ?? [],
     })),
+  /** Where a terminal window can be opened besides the somora server. */
+  terminalTargets: () => getJson<{ targets: TerminalTarget[] }>('/terminal/targets').then((r) => r.targets),
   sessions: (agent: string) =>
     getJson<SessionSummary[]>(`/agents/${encodeURIComponent(agent)}/sessions`),
   loopState: () => getJson<LoopState>('/dream/loop-state'),
@@ -2235,6 +2237,25 @@ export interface GlobalSessionRow {
   unreadAt?: string | null;
   /** ISO timestamp when any client last opened this session. */
   seenAt?: string | null;
+  /** Where the session comes from. Absent on older servers. */
+  kind?: SessionKind;
+  /** The agent that started a sub-agent. */
+  startedBy?: string;
+  /** The card a card session works on. */
+  card?: string;
+  /** What a sub-agent's or card's session is still needed for. */
+  inUse?: 'turn' | 'question' | 'work' | 'card';
+}
+
+export type SessionKind = 'own' | 'subagent' | 'card' | 'a2a' | 'reset';
+
+/** A row of GET /terminal/targets. */
+export interface TerminalTarget {
+  name: string;
+  kind: 'ssh' | 'client';
+  description?: string;
+  /** Why it cannot be opened now. */
+  unavailable?: string;
 }
 
 /** GET /external. */

@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
-import { WebSocketServer } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 import { fakeApp, type FakeApp } from '../../testing/fake-app.mts';
 
 const CONFIG = join(OWN_HOME, 'config.yaml');
@@ -22,6 +22,7 @@ const { ClientHub, startClientHub } = await import('../../clients/hub.ts');
 const { agentMachine } = await import('../../machines/index.ts');
 const { registerAuthRoutes } = await import('./auth.ts');
 const { registerClientRoutes, isTailscaleAddress, machineMark } = await import('./clients.ts');
+const { registerTerminalRoutes } = await import('./terminals.ts');
 const { KeyStore } = await import('../auth-key.ts');
 const { setConfig } = await import('../server-state.ts');
 const { getFreshConfig, validateConfigText } = await import('../../config/loader.ts');
@@ -38,11 +39,13 @@ const app = new Hono();
 registerAuthRoutes(app, { keyStore });
 let reloads = 0;
 registerClientRoutes(app, { hub, reload: async () => ({ ok: !!++reloads }), ownMachine: async () => 'the-server' });
+registerTerminalRoutes(app, { TERMINAL_WS_DEAD_MS: 80_000, TERMINAL_WS_PING_MS: 25_000 });
 const server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1', websocket: { server: new WebSocketServer({ noServer: true }) } });
 await new Promise((r) => server.once('listening', r));
 const port = (server.address() as AddressInfo).port;
 const http = `http://127.0.0.1:${port}`;
 process.env.SOMORA_PORT = String(port);
+process.env.SHELL = '/bin/sh';
 
 after(() => {
   hub.shutdown();
@@ -370,6 +373,38 @@ test('a tool process that dies takes its command along', async () => {
   child.kill('SIGKILL');
   await new Promise((r) => setTimeout(r, 1400));
   assert.ok(!existsSync(mark));
+});
+
+/** A terminal window of the web client. */
+function terminalWindow(target: string) {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/terminal/attach?target=${encodeURIComponent(target)}`, { headers: { authorization: `Bearer ${key}` } });
+  const w = { ws, shown: '', closed: null as null | { code: number; reason: string } };
+  ws.on('message', (d, binary) => void (w.shown += binary ? String(d) : ''));
+  ws.on('close', (code, reason) => void (w.closed = { code, reason: String(reason) }));
+  return w;
+}
+
+test('the person opens a shell there; it lives as long as the window', async () => {
+  const targets = async () => (await call('GET', '/terminal/targets')).body.targets as Array<Record<string, string>>;
+  assert.deepEqual((await targets()).map(({ name, kind, unavailable }) => [name, kind, unavailable]), [['build-box', 'ssh', undefined], ['laptop', 'client', undefined]]);
+  const w = terminalWindow('laptop');
+  await until(() => String(mac.asked.at(-1)?.command).startsWith('exec sh -c'));
+  w.ws.send(Buffer.from('echo "there: $((6 * 7)) $TERM"\n'));
+  await until(() => w.shown.includes('there: 42 xterm-256color'));
+  w.ws.send(Buffer.from('exit 3\n'));
+  await until(() => w.closed);
+  assert.deepEqual(w.closed, { code: 1000, reason: 'shell exited (3)' });
+
+  mac.set('files', false);
+  await until(async () => (await targets())[1]!.unavailable === 'commands not allowed there');
+  mac.set('files and commands', true);
+  await until(async () => (await targets())[1]!.unavailable === 'paused there');
+  mac.set('files and commands', false);
+  await until(async () => !(await targets())[1]!.unavailable);
+
+  const none = terminalWindow('nowhere');
+  await until(() => none.closed);
+  assert.equal(none.closed!.code, 1008);
 });
 
 test('an entry taken out of config.yaml ends the access; pairing again brings it back', async () => {

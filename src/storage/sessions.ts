@@ -20,7 +20,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { SessionMeta, SessionMetaStore } from '../engine/types.ts';
 import type { NormalizedEvent } from '../types/events.ts';
-import { isQuietSession } from '../tools/gating.ts';
+import { isPeerSession, isQuietSession, isSubagentSession } from '../tools/gating.ts';
 import { assertNotRenaming } from '../persona/rename-lock.ts';
 
 const EXACT_ID_PATTERN = /^\d{8}-\d{6}_[A-Za-z0-9_-]+$/;
@@ -400,6 +400,23 @@ export interface SessionSummary {
   /** ISO timestamp of when the user last opened this session in any
    *  client. Updated by POST /sessions/:agent/:session/seen. */
   seenAt?: string | null;
+  /** Where it comes from: `subagent` started by `startedBy`, `a2a` a
+   *  conversation agents have with each other, `reset` the copy a /reset
+   *  put away, `own` every other one. */
+  kind: 'own' | 'subagent' | 'a2a' | 'reset';
+  /** The agent that started this sub-agent. */
+  startedBy?: string;
+}
+
+function kindOf(id: string, meta: SessionMeta): Pick<SessionSummary, 'kind' | 'startedBy'> {
+  // First: the copy keeps what its session said about itself.
+  if (RESET_ARCHIVE_ID.test(id)) return { kind: 'reset' };
+  if (isSubagentSession(meta)) {
+    const by = (meta.spawn as { parent_agent?: unknown }).parent_agent;
+    return { kind: 'subagent', ...(typeof by === 'string' ? { startedBy: by } : {}) };
+  }
+  if (isPeerSession(meta) || isQuietSession(meta)) return { kind: 'a2a' };
+  return { kind: 'own' };
 }
 
 /** Returns true if the session is considered archived for filtering purposes:
@@ -558,6 +575,7 @@ export async function listSessions(
       // marked. Older marks of such sessions are ignored here too.
       unreadAt: typeof meta.unreadAt === 'string' && !isQuietSession(meta) ? meta.unreadAt : null,
       seenAt: typeof meta.seenAt === 'string' ? meta.seenAt : null,
+      ...kindOf(id, meta),
     });
   }
 
@@ -575,6 +593,7 @@ export async function listSessions(
       byteSize: 0,
       dreamCoverageTs: null,
       dreamLagEvents: 0,
+      kind: 'own',
     });
   }
 

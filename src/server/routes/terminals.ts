@@ -9,6 +9,10 @@ import { listTmuxSessions } from '../../tmux/list.ts';
 import { getTmuxOrigin } from '../../tmux/origin-store.ts';
 import { attachRemoteTmux, listRemoteTmuxSessions, remoteFullViewSize, remoteResizeWindow } from '../../tmux/remote-sessions.ts';
 import { GrowingWindow, parseViewSize, releaseWindow, resizeCommand, VIEW_SIZE_FORMAT, type SessionIdentity, type ViewSize } from '../../tmux/window-size.ts';
+import { clientHub } from '../../clients/hub.ts';
+import { personMachine } from '../../machines/index.ts';
+import { shellCommand, terminalTargets } from '../../machines/person-shell.ts';
+import { getFreshConfig } from '../../config/loader.ts';
 import { logger } from '../logger.ts';
 import { config } from '../server-state.ts';
 import { upgradeWebSocket } from '@hono/node-server';
@@ -123,17 +127,81 @@ export function registerTerminalRoutes(app: Hono, routeDeps: TerminalRoutesDeps)
     }, routeDeps.TERMINAL_WS_PING_MS);
   }
 
+  /** A close reason may hold 123 bytes; a longer one makes close() throw. */
+  function closeWith(ws: WSContext, code: number, reason: string): void {
+    const b = Buffer.from(reason);
+    try {
+      ws.close(code, b.length <= 120 ? reason : b.subarray(0, 120).toString().replace(/\uFFFD$/, ''));
+    } catch {
+      /* already closed */
+    }
+  }
+
+  /** The machine may be off, asleep or without a network: worth another
+   *  try. A refused key or login stays refused, and asking again and
+   *  again could get this server locked out there. */
+  function isOutOfReach(err: unknown): boolean {
+    const e = err as { level?: string; code?: unknown };
+    return e.level === 'client-socket' || e.level === 'client-timeout' || (typeof e.code === 'string' && /^E[A-Z]+$/.test(e.code));
+  }
+
+  /** The person's login shell on a resource. Like the local one it lives
+   *  as long as the window: a connection that breaks takes it along, and
+   *  the client gets a new one (4001) once the machine is back. */
+  async function openRemoteShell(ws: WSContext, target: string): Promise<void> {
+    try {
+      const resource = (await getFreshConfig()).resources[target];
+      const machine = await personMachine(target);
+      if (!machine || !resource) {
+        closeWith(ws, 1008, `there is no resource '${target}' to open a terminal on`);
+        return;
+      }
+      const raw = ws.raw as PtyWsBag | undefined;
+      if (raw?.__closed) return;
+      const term = await machine.openTerminal(shellCommand(resource.workspace), 'shell', {
+        onData: (d) => {
+          try {
+            ws.send(new Uint8Array(d));
+          } catch {
+            /* socket closed mid-write */
+          }
+        },
+        onExit: (reason, lost) => closeWith(ws, lost ? 4001 : 1000, reason),
+      });
+      if (!raw) return;
+      if (raw.__closed) {
+        term.kill();
+        return;
+      }
+      raw.__pty = term;
+      applyEarlySize(raw);
+      armTerminalHeartbeat(ws, raw, 'terminal.attach');
+      logger.info({ msg: 'terminal.attach.open', target });
+    } catch (err) {
+      logger.error({ msg: 'terminal.attach.remote_failed', target, err: (err as Error).message });
+      closeWith(ws, isOutOfReach(err) ? 4002 : 1011, `${target}: ${(err as Error).message}`);
+    }
+  }
+
+  // Where a terminal can be opened besides this machine.
+  app.get('/terminal/targets', async (c) => c.json({ targets: await terminalTargets(async () => (await clientHub()?.list()) ?? []) }));
+
   // Plain shell terminal: WebSocket bridge to a fresh `$SHELL` PTY
   // rooted in the configured workspace (`config.workspace.default`,
   // usually `~/somoraworkspace`). One terminal per WS connection —
   // closing the WS kills the shell, opening multiple windows gets you
   // multiple independent shells. No session-id concept; nothing
-  // persistent to attach to.
+  // persistent to attach to. With `target`, a shell on that resource.
   app.get(
     '/terminal/attach',
-    upgradeWebSocket(() => {
+    upgradeWebSocket((c) => {
+      const target = c.req.query('target') ?? '';
       return {
         async onOpen(_evt, ws) {
+          if (target && target !== 'local') {
+            await openRemoteShell(ws, target);
+            return;
+          }
           try {
             const pty = await import('node-pty');
             const shell = process.env.SHELL || '/bin/bash';
@@ -233,11 +301,7 @@ export function registerTerminalRoutes(app: Hono, routeDeps: TerminalRoutesDeps)
     session: string,
     grow: boolean,
   ): Promise<void> {
-    // A close reason may hold 123 bytes; a longer one makes close() throw.
-    const close = (code: number, reason: string) => {
-      const b = Buffer.from(reason);
-      ws.close(code, b.length <= 120 ? reason : b.subarray(0, 120).toString().replace(/\uFFFD$/, ''));
-    };
+    const close = (code: number, reason: string) => closeWith(ws, code, reason);
     // Any name config.yaml allows; the origin check below only passes
     // for a resource somora started a session on.
     if (target.length > 256 || /[\x00-\x1f]/.test(target)) {

@@ -76,7 +76,7 @@ looks like `somora_` followed by 43 letters, digits, `-` and `_`. With
 `server.auth: on`, the default, every request needs it: from the same
 machine, over the network and over Tailscale alike. There are no user
 accounts. The key opens every route, including the shell
-(`WS /terminal/attach`).
+(`WS /terminal/attach`) on the server and on your resources.
 
 | Who | What it takes |
 |---|---|

@@ -165,6 +165,8 @@ export function XTermBridge({ attachPath, busyLabel = 'terminal', isBack, onAtta
     let attempt = 0;
     let lastMsgAt = 0;
     let announcedDrop = false;
+    /** The terminal has been there at least once. */
+    let spoke = false;
 
     function sendResize(): void {
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -175,11 +177,12 @@ export function XTermBridge({ attachPath, busyLabel = 'terminal', isBack, onAtta
       }
     }
 
-    function scheduleReconnect(): void {
+    /** `why`: what the server said when it gave the terminal up. */
+    function scheduleReconnect(why = ''): void {
       if (disposed || reconnectTimer) return;
       if (!announcedDrop) {
         announcedDrop = true;
-        term.write(`\r\n\x1b[33m[somora] ${busyLabel} connection lost — reconnecting…\x1b[0m\r\n`);
+        term.write(`\r\n\x1b[33m[somora] ${busyLabel} ${spoke ? 'connection lost — reconnecting…' : 'not reachable — trying again…'}${why ? ` (${why})` : ''}\x1b[0m\r\n`);
       }
       setStatus('reconnecting');
       const delay = Math.min(1000 * 2 ** attempt, RECONNECT_MAX_DELAY_MS);
@@ -224,8 +227,7 @@ export function XTermBridge({ attachPath, busyLabel = 'terminal', isBack, onAtta
         // The retry count starts over once the terminal speaks (output or
         // the attached frame), not on open: a server that accepts the
         // socket and then cannot attach (a resource that is off) would
-        // otherwise be retried every second.
-        announcedDrop = false;
+        // otherwise be retried, and announced, every second.
         lastMsgAt = Date.now();
         setStatus('open');
         setStatusDetail(null);
@@ -237,6 +239,8 @@ export function XTermBridge({ attachPath, busyLabel = 'terminal', isBack, onAtta
         const data = ev.data;
         if (data instanceof ArrayBuffer) {
           attempt = 0;
+          announcedDrop = false;
+          spoke = true;
           term.write(new Uint8Array(data));
         } else if (typeof data === 'string') {
           // Text frame = control message (heartbeat). Answer pings so
@@ -245,6 +249,8 @@ export function XTermBridge({ attachPath, busyLabel = 'terminal', isBack, onAtta
             const msg = JSON.parse(data) as { type?: string } & Record<string, unknown>;
             if (msg.type === 'attached') {
               attempt = 0;
+              announcedDrop = false;
+              spoke = true;
               onAttachedRef.current?.(msg);
               const cols = Number(msg.fixedCols);
               const rows = Number(msg.fixedRows);
@@ -284,7 +290,7 @@ export function XTermBridge({ attachPath, busyLabel = 'terminal', isBack, onAtta
           }
           return;
         }
-        scheduleReconnect();
+        scheduleReconnect(ev.reason);
       };
       sock.onerror = () => {
         if (disposed || ws !== sock) return;

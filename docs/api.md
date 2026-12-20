@@ -1208,7 +1208,8 @@ The sessions of one agent.
     "dreamCoverageTs": 1715520120000,
     "dreamLagEvents": 4,
     "unreadAt": "2026-05-12T14:08:22.000Z",
-    "seenAt": "2026-05-12T13:55:00.000Z"
+    "seenAt": "2026-05-12T13:55:00.000Z",
+    "kind": "own"
   }
 ]
 ```
@@ -1219,6 +1220,7 @@ The sessions of one agent.
 | `unreadAt`, `seenAt` | Unread state, see `GET /activity/stream`. |
 | `archivedAt`, `archiveReason` | Present on archived sessions. |
 | `projectSlug` | Present when a project is pinned. |
+| `kind`, `startedBy` | Where the session comes from: `subagent` (started by the agent in `startedBy`), `a2a` (agents talk with each other there), `reset` (the copy a reset put away), `own` for every other one. |
 
 ### `GET /sessions`
 
@@ -1237,6 +1239,8 @@ Each row has the fields above with the id as `sessionId`, plus:
 | `liveSubscribers` | Clients connected to its stream right now. |
 | `dream` | `{status, coverageTs, lagEvents}` with `status` `dreamed`, `partial` or `never`. Replaces the two `dream*` fields. |
 | `busy`, `queueLength`, `activeSince` | Whether a turn runs, how many wait, and since when (ms, `null` when idle). |
+| `kind`, `card` | As above, and `card` for the session a board card was started in, with the card's id in `card`. |
+| `inUse` | Only for sub-agents and cards that are not archived, when something still needs the session: `turn` (one runs or waits), `question` (open for the person), `work` (something it started still runs), `card` (not done yet). |
 
 ### `POST /agents/:agent/sessions`
 
@@ -3324,11 +3328,24 @@ With `target`, `4001` means the SSH connection was lost and
 `4002` that the resource did not answer; the session may still be
 there, so connect again after a pause.
 
-### `WS /terminal/attach`
+### `GET /terminal/targets`
+
+The machines a terminal can be opened on besides the server:
+`{targets: [{name, kind, description?, unavailable?}]}`. `kind` is the
+resource's type. `unavailable` says why one cannot be opened now. An SSH
+resource is not asked first; opening it shows whether it answers.
+
+### `WS /terminal/attach?target=<resource>`
 
 A WebSocket to a fresh shell in the default workspace folder, without
 tmux. Same frames, pings and close codes as `/tmux/attach`. The shell
 ends when the socket closes.
+
+With `target` it is the login shell on that resource, in its
+`workspace`. `1008` means there is no such resource, `1011` that it
+refused the connection or the shell could not start, `1000` that the
+shell exited. After `4001` (connection lost) or `4002` (not reachable)
+connect again after a pause: you get a new shell.
 
 ## Browser
 

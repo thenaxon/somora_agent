@@ -9,9 +9,10 @@
 // POST /agents/<a>/sessions/<s>/archive, POST .../unarchive. See
 // private/sessions-tool-design.md for the full architecture.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, Archive, ArchiveRestore, MessageSquare, FileJson, FileText } from 'lucide-react';
 import { api, type GlobalSessionRow, type ProjectInfo } from '../lib/api';
+import { SESSION_KINDS, badgeOf, canBePutAway, isAutomated } from '../lib/session-kinds';
 import { DreamPhaseIcon } from './DreamPhaseIcon';
 import { useChatContext } from './ChatProvider';
 import { useActivity } from './ActivityProvider';
@@ -33,6 +34,7 @@ export function SessionsWindow({ onOpenChat }: Props) {
   const [agentFilter, setAgentFilter] = useState<Set<string>>(new Set());
   const [engineFilter, setEngineFilter] = useState<Set<string>>(new Set());
   const [dreamFilter, setDreamFilter] = useState<Set<string>>(new Set());
+  const [kindFilter, setKindFilter] = useState<Set<string>>(new Set());
   const [sortKey, setSortKey] = useState<SortKey>('lastActivity');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -70,6 +72,7 @@ export function SessionsWindow({ onOpenChat }: Props) {
       });
       setRows(data);
       setLoading(false);
+      return data;
     } catch (err) {
       if ((err as Error).name === 'AbortError') return;
       setError((err as Error).message);
@@ -105,6 +108,9 @@ export function SessionsWindow({ onOpenChat }: Props) {
     return [...set].sort();
   }, [rows]);
 
+  // Only the kinds there are; a server that does not know them sends none.
+  const kindOptions = useMemo(() => SESSION_KINDS.filter((k) => rows.some((r) => r.kind === k.kind)).map((k) => k.filter), [rows]);
+
   const activity = useActivity();
   // Merge live activity-state (from /activity/stream) on top of the
   // server-fetched rows so badges live-update without a page refresh.
@@ -121,23 +127,23 @@ export function SessionsWindow({ onOpenChat }: Props) {
     });
   }, [rows, activity]);
 
+  const passesFilters = useCallback(
+    (r: GlobalSessionRow) => {
+      if (kindFilter.size > 0 && !SESSION_KINDS.some((k) => k.kind === r.kind && kindFilter.has(k.filter))) return false;
+      if (agentFilter.size > 0 && !agentFilter.has(r.agent)) return false;
+      if (engineFilter.size > 0 && !(r.engine && engineFilter.has(r.engine))) return false;
+      if (dreamFilter.size > 0 && !dreamFilter.has(r.dream.status)) return false;
+      const q = search.trim().toLowerCase();
+      return !q || [r.slug, r.agent, r.sessionId].some((t) => t.toLowerCase().includes(q));
+    },
+    [kindFilter, agentFilter, engineFilter, dreamFilter, search],
+  );
+
   const filtered = useMemo(() => {
-    let out = rowsLive;
+    let out = rowsLive.filter(passesFilters);
     if (tab === 'active') out = out.filter((r) => !r.isArchived);
     else if (tab === 'archived') out = out.filter((r) => r.isArchived);
     // tab === 'all' → no filter on archive state
-    if (agentFilter.size > 0) out = out.filter((r) => agentFilter.has(r.agent));
-    if (engineFilter.size > 0) out = out.filter((r) => r.engine && engineFilter.has(r.engine));
-    if (dreamFilter.size > 0) out = out.filter((r) => dreamFilter.has(r.dream.status));
-    if (search.trim()) {
-      const q = search.trim().toLowerCase();
-      out = out.filter(
-        (r) =>
-          r.slug.toLowerCase().includes(q) ||
-          r.agent.toLowerCase().includes(q) ||
-          r.sessionId.toLowerCase().includes(q),
-      );
-    }
     const sorted = [...out].sort((a, b) => {
       const dir = sortDir === 'asc' ? 1 : -1;
       switch (sortKey) {
@@ -152,7 +158,7 @@ export function SessionsWindow({ onOpenChat }: Props) {
       }
     });
     return sorted;
-  }, [rowsLive, tab, agentFilter, engineFilter, dreamFilter, search, sortKey, sortDir]);
+  }, [rowsLive, tab, passesFilters, sortKey, sortDir]);
 
   const kpi = useMemo(() => {
     const all = rows.length;
@@ -195,8 +201,35 @@ export function SessionsWindow({ onOpenChat }: Props) {
     [fetchSessions],
   );
 
+  const automated = filtered.filter((r) => isAutomated(r) && !r.isArchived);
+  const toPutAway = automated.filter(canBePutAway);
+  /** What the button selected, not the person. */
+  const selectedForUser = useRef<Set<string>>(new Set());
+  /** Asks again first: one may have gone back to work since the last look. */
+  const selectAutomated = async () => {
+    const fresh = await fetchSessions();
+    if (!fresh) return;
+    const keys = fresh.filter((r) => canBePutAway(r) && passesFilters(r)).map(rowKey);
+    setSelected(new Set(keys));
+    selectedForUser.current = new Set(keys);
+  };
+
+  // What the buttons act on: only what is in sight.
+  const chosen = filtered.filter((r) => selected.has(rowKey(r)) && !r.isMain);
+
   const handleBulkArchive = useCallback(async () => {
-    const targets = filtered.filter((r) => selected.has(rowKey(r)) && !r.isMain);
+    let targets = filtered.filter((r) => selected.has(rowKey(r)) && !r.isMain);
+    let resumed = 0;
+    if (targets.some((r) => selectedForUser.current.has(rowKey(r)))) {
+      // One of those the button picked may be at work again by now.
+      const fresh = await fetchSessions();
+      if (!fresh) return;
+      const free = new Set(fresh.filter(canBePutAway).map(rowKey));
+      const all = targets.length;
+      targets = targets.filter((r) => !selectedForUser.current.has(rowKey(r)) || free.has(rowKey(r)));
+      resumed = all - targets.length;
+    }
+    const failed: string[] = [];
     for (const r of targets) {
       try {
         if (r.isArchived) await api.unarchiveSession(r.agent, r.sessionId);
@@ -204,10 +237,16 @@ export function SessionsWindow({ onOpenChat }: Props) {
       } catch (err) {
         // eslint-disable-next-line no-console
         console.warn('[somora-web] bulk archive skipped', r.agent, r.sessionId, err);
+        failed.push(`${r.agent} · ${r.slug}: ${(err as Error).message}`);
       }
     }
     setSelected(new Set());
     await fetchSessions();
+    const notes = [
+      ...(resumed > 0 ? [`${resumed} in use again, left as ${resumed === 1 ? 'it is' : 'they are'}.`] : []),
+      ...(failed.length > 0 ? [`${failed.length} of ${targets.length} not changed. ${failed[0]}`] : []),
+    ];
+    if (notes.length > 0) setError(notes.join(' '));
   }, [filtered, selected, fetchSessions]);
 
   const allInTabSelected = filtered.length > 0 && filtered.every((r) => selected.has(rowKey(r)));
@@ -259,6 +298,27 @@ export function SessionsWindow({ onOpenChat }: Props) {
             {t === 'active' ? `Active (${rows.filter((r) => !r.isArchived).length})` : t === 'archived' ? `Archived (${kpi.archived})` : `All (${rows.length})`}
           </button>
         ))}
+        <div style={{ flex: 1 }} />
+        {tab === 'active' && automated.length > 0 && (
+          <button
+            type="button"
+            data-testid="select-automated"
+            disabled={toPutAway.length === 0}
+            onClick={() => void selectAutomated()}
+            title={`Sessions of sub-agents and cards whose work is over${automated.length > toPutAway.length ? `. ${automated.length - toPutAway.length} still in use, not selected` : ''}`}
+            style={{
+              padding: '4px 10px',
+              border: '1px solid var(--bg-3)',
+              background: 'transparent',
+              color: toPutAway.length > 0 ? 'var(--text-1)' : 'var(--text-3)',
+              cursor: toPutAway.length > 0 ? 'pointer' : 'default',
+              fontFamily: 'inherit',
+              fontSize: 11,
+            }}
+          >
+            Select automated ({toPutAway.length})
+          </button>
+        )}
       </div>
 
       {/* Filter row */}
@@ -278,6 +338,14 @@ export function SessionsWindow({ onOpenChat }: Props) {
             minWidth: 200,
           }}
         />
+        {kindOptions.length > 1 && (
+          <ChipGroup
+            label="kind"
+            options={kindOptions}
+            selected={kindFilter}
+            onToggle={(k) => setKindFilter((s) => toggleSet(s, k))}
+          />
+        )}
         <ChipGroup
           label="agent"
           options={agentOptions}
@@ -301,7 +369,7 @@ export function SessionsWindow({ onOpenChat }: Props) {
       </div>
 
       {/* Bulk action bar — only visible when something is selected */}
-      {selected.size > 0 && (
+      {chosen.length > 0 && (
         <div
           style={{
             display: 'flex',
@@ -313,7 +381,7 @@ export function SessionsWindow({ onOpenChat }: Props) {
             marginBottom: 8,
           }}
         >
-          <span>{selected.size} selected</span>
+          <span>{chosen.length} selected</span>
           <button
             type="button"
             onClick={() => void handleBulkArchive()}
@@ -424,6 +492,7 @@ export function SessionsWindow({ onOpenChat }: Props) {
                     </td>
                     <td style={cellBody} title={r.sessionId}>
                       {r.slug}{r.isMain ? ' ★' : ''}
+                      <KindBadge row={r} />
                       {hasUnread(r) && (
                         <span
                           className="session-unread-dot"
@@ -520,6 +589,17 @@ export function SessionsWindow({ onOpenChat }: Props) {
         </div>
       )}
     </div>
+  );
+}
+
+function KindBadge({ row }: { row: GlobalSessionRow }) {
+  const badge = badgeOf(row);
+  if (!badge) return null;
+  return (
+    <span data-testid="session-kind" title={badge.title} style={{ marginLeft: 6, fontSize: 10, color: 'var(--text-2)' }}>
+      <span style={{ padding: '1px 5px', border: '1px solid var(--line-2)', borderRadius: 3 }}>{badge.text}</span>
+      {badge.inUse && <span style={{ marginLeft: 5, color: 'var(--warn)' }}>{badge.inUse}</span>}
+    </span>
   );
 }
 

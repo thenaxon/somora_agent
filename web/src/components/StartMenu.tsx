@@ -4,8 +4,9 @@
 //
 // Agents: a click opens the main chat, like the tile; the › button or a
 // right-click opens the same menu as a right-click on the tile, which also
-// holds "On the desktop". Apps: a click opens the app, the pin puts its
-// tile on the desktop or takes it off. A search field on top (focused on
+// holds "On the desktop". Apps: a click opens the app (a right-click on the
+// terminal asks on which machine), the pin puts its tile on the desktop or
+// takes it off. A search field on top (focused on
 // open) narrows both lists; Enter opens the first hit, arrow keys move.
 // Settings and Sign out at the bottom.
 
@@ -33,6 +34,10 @@ export interface StartApp {
   open: () => void;
   /** Count shown next to the name (the wiki's pending lucid findings). */
   badge?: number;
+  /** Open its menu at this point (viewport coordinates). */
+  menu?: (x: number, y: number) => void;
+  /** Shown on hover instead of `Open <name>`. */
+  hint?: string;
 }
 
 interface Props {
@@ -201,8 +206,17 @@ export function StartMenu({ agents, apps, hidden, onToggleDesktop, onOpenAgent, 
             const app = h.item;
             const on = !hidden.has(app.id);
             return (
-              <div key={h.id} className={`start-row${selectedId === h.id ? ' selected' : ''}`} data-testid={`start-${app.id.replace(':', '-')}`}>
-                <button type="button" className="start-row-main" onClick={() => activate(h)} title={`Open ${app.label}`}>
+              <div key={h.id} className={`start-row${selectedId === h.id ? ' selected' : ''}`} data-testid={`start-${app.id.replace(':', '-')}`}
+                onContextMenu={
+                  app.menu &&
+                  ((e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    app.menu!(e.clientX, e.clientY);
+                  })
+                }
+              >
+                <button type="button" className="start-row-main" onClick={() => activate(h)} title={app.hint ?? `Open ${app.label}`}>
                   <span className="start-row-icon">{app.glyph}</span>
                   <span className="start-row-name">{app.label}</span>
                   {app.badge ? <span className="start-badge">{app.badge > 9 ? '9+' : app.badge}</span> : null}

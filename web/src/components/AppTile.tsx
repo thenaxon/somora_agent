@@ -14,17 +14,21 @@ interface Props {
   /** The app's window is open — drives the `.active` highlight. */
   active: boolean;
   onClick: () => void;
+  onContextMenu?: (e: React.MouseEvent) => void;
+  title?: string;
   /** Optional count badge in the glyph corner (same slot as the
    *  agent-tile REM badge). */
   badge?: ReactNode;
 }
 
-export function AppTile({ label, icon, active, onClick, badge }: Props) {
+export function AppTile({ label, icon, active, onClick, onContextMenu, title, badge }: Props) {
   return (
     <div
       role="button"
       tabIndex={0}
       onClick={onClick}
+      onContextMenu={onContextMenu}
+      title={title}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();

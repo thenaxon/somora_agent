@@ -322,5 +322,6 @@ there, and `tmux` needs tmux.
   protected paths.
 - [Files](files.md): the `file_*` tools and the `target` parameter.
 - [tmux](tmux.md): long-running terminal sessions on a resource.
+- [Web client](web.md#terminals): a shell of your own on a resource.
 - [Tools](tools.md): all tool families at a glance.
 - [Agents](agents.md): `agent.yaml`, where `resources.deny` lives.

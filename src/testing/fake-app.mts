@@ -174,6 +174,7 @@ export function fakeApp(url: string, device: string, home: string, hello: Partia
       if (isBinary) {
         const d = decodeData(raw)!;
         inputs.get(d.id)?.push(Buffer.from(d.data));
+        commands.get(d.id)?.stdin?.write(Buffer.from(d.data));
         return;
       }
       const m = JSON.parse(raw.toString()) as ToPeer | { t: 'welcome'; name: string } | { t: 'name'; name: string };

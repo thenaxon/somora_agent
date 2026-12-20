@@ -24,6 +24,7 @@ import { config } from '../server-state.ts';
 import { compactSessionByHand, manualCompactionText } from '../session-compact.ts';
 import { readSessionJsonlRaw, renderSessionMarkdown } from '../session-export.ts';
 import { acquireSessionLock, getSessionLockStatus } from '../session-queue.ts';
+import { cardOfSession, cardStates, inUse, sessionsWithBusyTmux } from '../session-use.ts';
 import { serializeSessionEvent } from '../sse-serializer.ts';
 import { VALID_THINKING_LEVELS, resolveThinking } from '../thinking-resolve.ts';
 
@@ -61,6 +62,8 @@ export function registerSessionRoutes(app: Hono, routeDeps: SessionRoutesDeps): 
     ];
     const rows: Array<Record<string, unknown>> = [];
     let liveByKey: Map<string, number> | null = null;
+    const cards = config.projects?.enabled ? await cardStates() : new Map<string, never[]>();
+    const busyTmux = sessionsWithBusyTmux();
     for (const agentInfo of agents) {
       const sessions = await listSessions(agentInfo.name, { includeArchived });
       for (const s of sessions) {
@@ -82,6 +85,9 @@ export function registerSessionRoutes(app: Hono, routeDeps: SessionRoutesDeps): 
           : s.dreamLagEvents === 0
             ? 'dreamed'
             : 'partial';
+        const card = s.kind === 'own' ? await cardOfSession(agentInfo.name, s, cards) : null;
+        const automated = card !== null || s.kind === 'subagent';
+        const use = automated && !s.isArchived ? await inUse(agentInfo.name, s.id, card, busyTmux) : null;
         rows.push({
           agent: agentInfo.name,
           agentColor: agentInfo.color,
@@ -107,6 +113,11 @@ export function registerSessionRoutes(app: Hono, routeDeps: SessionRoutesDeps): 
           ...(s.projectSlug !== undefined ? { projectSlug: s.projectSlug } : {}),
           unreadAt: s.unreadAt ?? null,
           seenAt: s.seenAt ?? null,
+          kind: card ? 'card' : s.kind,
+          ...(s.startedBy ? { startedBy: s.startedBy } : {}),
+          ...(card ? { card: card.id } : {}),
+          // Only for sub-agents and cards: what still needs the session.
+          ...(use ? { inUse: use } : {}),
           // Is a turn running there right now, and how many wait behind
           // it — the question a person asks about a session they cannot
           // see ("is anything still running at <agent>?"). Lives only in

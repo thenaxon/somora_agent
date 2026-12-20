@@ -541,16 +541,17 @@ export function useWindowManager() {
   );
 
   /** Open a fresh shell-terminal window rooted in the somora
-   *  workspace. NOT deduped — every click spawns another independent
+   *  workspace, or on a resource. NOT deduped — every click spawns another independent
    *  shell. Phase 1.5. */
-  const openShellTerm = useCallback(() => {
+  const openShellTerm = useCallback((target?: string) => {
     const pos = randomPos(720, 520, zCounter + 1);
     const id = `shell-term-${Date.now()}`;
     const next: WindowState = {
       id,
       kind: 'shell-term',
-      title: 'terminal',
+      title: target ? `terminal · ${target}` : 'terminal',
       meta: 'shell',
+      ...(target ? { shellTarget: target } : {}),
       ...pos,
       minimized: false,
     };

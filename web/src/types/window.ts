@@ -63,6 +63,8 @@ export interface WindowState {
   tmuxName?: string;
   /** The SSH resource of a tmux-term window's session; absent = this machine. */
   tmuxTarget?: string;
+  /** The resource of a shell-term window; absent = this machine. */
+  shellTarget?: string;
   // pin-note specific — the captured message snapshot.
   pinNote?: PinNote;
   // file-view specific — absolute path to the artefact being viewed.

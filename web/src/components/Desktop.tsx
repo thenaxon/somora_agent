@@ -15,6 +15,7 @@ import { Bell, BookOpen, FolderKanban, Globe, ImagePlus, MessagesSquare, Mic, Sc
 import { DesktopIcons, type DesktopIcon } from './DesktopIcons';
 import { AgentTile } from './AgentTile';
 import { AgentContextMenu } from './AgentContextMenu';
+import { TerminalMenu } from './TerminalMenu';
 import { StartMenu, type StartApp } from './StartMenu';
 import { signOut } from './KeyGate';
 import { readHidden, toggled, writeHidden } from '../lib/start-menu';
@@ -167,11 +168,15 @@ export function Desktop() {
       if (!done) wm.openTmuxTerm(name, target);
     });
   }
-  function openShellTerm() {
-    void inMacTerminal({}).then((done) => {
-      if (!done) wm.openShellTerm();
+  function openShellTerm(target?: string) {
+    const there = target ? (macHas('terminal-target') ? inMacTerminal({ target }) : Promise.resolve(false)) : inMacTerminal({});
+    void there.then((done) => {
+      if (!done) wm.openShellTerm(target);
     });
   }
+  // Right-click on the terminal: on which machine.
+  const [terminalMenu, setTerminalMenu] = useState<{ x: number; y: number } | null>(null);
+  const closeTerminalMenu = useCallback(() => setTerminalMenu(null), []);
 
   // What the Mac app asks of the desktop. A chat asked for before the
   // agents are known waits for them.
@@ -293,7 +298,7 @@ export function Desktop() {
     { id: 'app:tmux', label: 'tmux', glyph: <Terminal size={15} />, tileGlyph: <Terminal size={28} />, active: activeApps.has('tmux'), open: () => wm.openTmuxList() },
     // Non-singleton: every click spawns another independent terminal
     // window, so it never shows an active state.
-    { id: 'app:terminal', label: 'terminal', glyph: <Square size={14} strokeWidth={1.5} />, tileGlyph: <Square size={26} strokeWidth={1.5} />, active: false, open: openShellTerm },
+    { id: 'app:terminal', label: 'terminal', glyph: <Square size={14} strokeWidth={1.5} />, tileGlyph: <Square size={26} strokeWidth={1.5} />, active: false, open: () => openShellTerm(), menu: (x, y) => setTerminalMenu({ x, y }), hint: 'Open terminal · right-click: on another machine' },
     { id: 'app:sessions', label: 'sessions', glyph: <MessagesSquare size={14} />, tileGlyph: <MessagesSquare size={26} />, active: activeApps.has('sessions'), open: () => wm.openSessionsList() },
     { id: 'app:sentinel', label: 'sentinel', glyph: <Bell size={14} />, tileGlyph: <Bell size={26} />, active: activeApps.has('sentinel'), open: () => wm.openSentinelList() },
     { id: 'app:tools', label: 'abilities', glyph: <Wrench size={14} />, tileGlyph: <Wrench size={26} />, active: activeApps.has('tools'), open: () => wm.openTools() },
@@ -374,6 +379,16 @@ export function Desktop() {
           icon={app.tileGlyph}
           active={app.active}
           onClick={app.open}
+          {...(app.hint ? { title: app.hint } : {})}
+          {...(app.menu
+            ? {
+                onContextMenu: (e: React.MouseEvent) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  app.menu!(e.clientX, e.clientY);
+                },
+              }
+            : {})}
           {...(app.badge
             ? {
                 badge: (
@@ -599,7 +614,7 @@ export function Desktop() {
                 onMove={wm.move}
                 onResize={wm.resize}
               >
-                <ShellTerminalWindow />
+                <ShellTerminalWindow {...(win.shellTarget ? { target: win.shellTarget } : {})} />
               </Window>
             );
           }
@@ -793,6 +808,17 @@ export function Desktop() {
           }}
           onDesktop={!hiddenTiles.has(`agent:${agentMenu.agent.name}`)}
           onToggleDesktop={() => toggleDesktop(`agent:${agentMenu.agent.name}`)}
+        />
+      )}
+      {terminalMenu && (
+        <TerminalMenu
+          x={terminalMenu.x}
+          y={terminalMenu.y}
+          onClose={closeTerminalMenu}
+          onOpen={(target) => {
+            openShellTerm(target);
+            setStartOpen(false);
+          }}
         />
       )}
       {startOpen && (
