@@ -124,7 +124,8 @@ nohup my-server </dev/null >/tmp/my-server.log 2>&1 &
 ```
 
 For long work you want to follow, use `exec` with `background: true`
-instead. It returns a job id, and `process` reads its output later.
+instead. It returns a job id, `process` reads its output later, and the
+agent is woken [when it ends](tools.md#when-a-background-job-ends).
 
 ## Allowing blocked commands
 

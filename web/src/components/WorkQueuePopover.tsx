@@ -24,6 +24,7 @@ import {
   Bell,
   Bot,
   Clapperboard,
+  Flag,
   Cog,
   CornerDownLeft,
   Globe,
@@ -61,6 +62,7 @@ const WORK_ICONS: Record<WorkIconKey, LucideIcon> = {
   subagent: Bot,
   a2a: CornerDownLeft,
   job: Clapperboard,
+  command: Flag,
   system: Cog,
   voice: PhoneCall,
   peer: ArrowLeftRight,
@@ -359,13 +361,13 @@ export function WorkQueuePopover({ open, onClose, anchorRect, work, onStop, onRe
           <Divider />
           <Section title="ARRIVING">
             {sections.arriving.map((item, i) => {
-              const gl = originGlyphLabel('wake', item.about);
+              const gl = originGlyphLabel('wake', item.about, item.id ?? undefined);
               const Icon = WORK_ICONS[gl.icon];
               return (
                 <div key={item.id ?? `a-${i}`} style={rowStyle}>
                   <Icon size={12} style={{ color: 'var(--text-2)', flexShrink: 0 }} />
                   <span style={{ ...previewStyle, color: 'var(--text-1)' }}>
-                    {workArrivingLabel(item.about, item.target)}
+                    {workArrivingLabel(item.about, item.target, item.id ?? undefined)}
                   </span>
                   {item.state === 'failed' && <span style={{ color: 'var(--danger)', fontSize: 10 }}>failed</span>}
                 </div>
@@ -380,7 +382,7 @@ export function WorkQueuePopover({ open, onClose, anchorRect, work, onStop, onRe
           <Divider />
           <Section title="FROM HERE">
             {sections.children.map((item, i) => {
-              const gl = originGlyphLabel(item.kind, item.about);
+              const gl = originGlyphLabel(item.kind, item.about, item.id ?? undefined);
               const Icon = WORK_ICONS[gl.icon];
               const target = item.target;
               const clickable = Boolean(onOpenSession && target);
@@ -474,7 +476,7 @@ function Row({
   meta: string;
   trailing?: React.ReactNode;
 }) {
-  const gl = originGlyphLabel(item.kind, item.about);
+  const gl = originGlyphLabel(item.kind, item.about, item.id ?? undefined);
   const Icon = WORK_ICONS[gl.icon];
   return (
     <div style={rowStyle} title={item.preview || undefined}>

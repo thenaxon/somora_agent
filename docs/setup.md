@@ -702,7 +702,7 @@ codexCli:
 | `agentLoop.toolCallTimeoutMs` | `30000` | Time limit of a fast tool call: memory, web, files, time. |
 | `agentLoop.longTaskDefaultTimeoutMs` | `300000` | How long `agent_ask` and `subagent_result` wait when the caller gives no `timeout_ms`. |
 | `agentLoop.longTaskMaxTimeoutMs` | `1800000` | Longest such wait. After it the tool answers `pending` and the work keeps running. Keep `claudeCli.mcpToolTimeoutMs` and `codexCli.toolTimeoutSec` at least this high. |
-| `agentLoop.wakeGraceMs` | `3000` | When work an agent started and left finishes, the agent is woken unless it fetched the result within this time. 0 to 60000. |
+| `agentLoop.wakeGraceMs` | `3000` | When work an agent started and left finishes (a sub-agent, a question, a video, a background job), the agent is woken unless it fetched the result within this time. 0 to 60000. |
 | `agentLoop.execMaxConcurrentPerAgent` | `8` | Background shell jobs one agent may hold. |
 | `agentLoop.execMaxConcurrentGlobal` | `32` | The same across all agents. |
 | `agentLoop.toolUsageReminder` | `true` | Adds a short "call tools, do not describe them" block to the prompt of an agent that has tools. Helps smaller local models. |

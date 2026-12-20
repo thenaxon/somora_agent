@@ -144,7 +144,7 @@ export function timeoutNote(timeoutMs: number, quietMs: number | undefined, prin
   return (
     `[somora] killed: timeout after ${timeoutMs}ms${quiet}. ` +
     'The command and its child processes were killed; files, ports or processes it started may remain — check the state before running it again. ' +
-    'If it is slow but working, raise timeout_ms or run it with background:true and poll it with process. ' +
+    'If it is slow but working, raise timeout_ms or run it with background:true. ' +
     'If it hangs, do not rerun it unchanged: find what keeps it from exiting (a server, thread or watcher left open, a prompt waiting for input) or run a smaller part.'
   );
 }
@@ -488,6 +488,9 @@ export interface LocalBackgroundOptions {
   agent: string;
   /** Recorded on the job, so a report lists only its own session's jobs. */
   session?: string;
+  /** The server wakes the session when the job ends. */
+  wake?: boolean;
+  depth?: number;
   command: string;
   cwd?: string;
   env?: Record<string, string>;
@@ -529,6 +532,8 @@ export async function localExecBackground(
     job_id,
     agent: opts.agent,
     ...(opts.session ? { session: opts.session } : {}),
+    ...(opts.wake ? { wake: true } : {}),
+    ...(opts.depth ? { depth: opts.depth } : {}),
     target: 'local',
     command: opts.command,
     ...(opts.cwd ? { cwd: opts.cwd } : {}),

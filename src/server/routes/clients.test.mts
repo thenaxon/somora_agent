@@ -4,7 +4,7 @@ import { OWN_HOME } from '../../testing/own-home.mts';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -234,8 +234,14 @@ test('a background command runs on there, is asked about, read and killed', asyn
   // A kill that comes too late says how it ended.
   const third = await use('exec', { target: 'laptop', background: true, command: 'true' });
   await until(() => existsSync(join(home, `${third.job_id}.exit`)));
+  // It ended when the Mac says it did, not when somebody asked.
+  const minuteAgo = new Date(Date.now() - 60_000);
+  utimesSync(join(home, `${third.job_id}.exit`), minuteAgo, minuteAgo);
+  const meta = join(process.env.SOMORA_HOME!, 'agents/ada/exec-jobs', third.job_id, 'meta.json');
+  writeFileSync(meta, JSON.stringify({ ...JSON.parse(readFileSync(meta, 'utf8')), started_at: Date.now() - 120_000 }));
   const late = await use('process', { action: 'kill', job_id: third.job_id });
   assert.deepEqual([late.ok, late.signal_sent, late.was_running, late.note], [true, null, false, "job is already 'done' — no signal sent."]);
+  assert.ok(Math.abs(JSON.parse(readFileSync(meta, 'utf8')).ended_at - minuteAgo.getTime()) < 5_000);
   assert.deepEqual([mac.asked.at(-1)!.op, mac.asked.at(-1)!.session], ['job-status', 's1']);
 
   // One the app knows nothing of any more is over, not running for ever.

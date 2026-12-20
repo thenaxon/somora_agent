@@ -497,6 +497,7 @@ Dividers name where the message came from:
 | `agent answer · <agent>` | A late answer to an `agent_ask`. |
 | `subagent · <task>` | A background sub-agent finished. |
 | `video` | A video job finished. |
+| `background job · <command>` | A command the agent had left running ended. |
 | `⚙ system · <cause>` | somora itself, for example `restart` after a restart. |
 
 The window follows new messages while you are at the bottom. Scroll up

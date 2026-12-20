@@ -4,7 +4,7 @@
 // private/exec-design.md for the full story and DECISION-trail.
 
 import { logger } from '../server/logger.ts';
-import type { Machine, MachineJobs } from './types.ts';
+import type { JobStatus, Machine, MachineJobs } from './types.ts';
 
 export const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const file = (jobId: string, end: string) => `/tmp/somora-exec-${jobId}.${end}`;
@@ -93,14 +93,14 @@ async function start(name: string, run: Machine['run'], jobId: string, command: 
   return { pid, outFile: remoteOutFile, errFile: remoteErrFile };
 }
 
-async function status(name: string, run: Machine['run'], jobId: string, pid: number): Promise<{ alive: boolean; exit_code: number | null }> {
+async function status(name: string, run: Machine['run'], jobId: string, pid: number): Promise<JobStatus> {
   const exitFile = file(jobId, 'exit');
   // kill -0 returns 0 if the pid exists and we have permission to
   // signal it, non-zero otherwise (with stderr 'No such process'
   // when the pid is gone). We chain it with a probe of the exit
   // file so we can resolve "alive vs cleanly-ended-with-code-X" in
   // one round-trip.
-  const probe = `if kill -0 ${pid} 2>/dev/null; then echo ALIVE; else if [ -r ${exitFile} ]; then echo ENDED:$(cat ${exitFile}); else echo GONE; fi; fi`;
+  const probe = `if kill -0 ${pid} 2>/dev/null; then echo ALIVE; else if [ -r ${exitFile} ]; then echo ENDED:$(cat ${exitFile}):$(( $(date +%s) - $(stat -c %Y ${exitFile} 2>/dev/null || stat -f %m ${exitFile}) )); else echo GONE; fi; fi`;
   const r = await run(probe, { timeoutMs: 5_000 });
   const out = r.stdout.trim();
   if (out === 'ALIVE') {
@@ -113,8 +113,8 @@ async function status(name: string, run: Machine['run'], jobId: string, pid: num
     return { alive: false, exit_code: null };
   }
   if (out.startsWith('ENDED:')) {
-    const code = parseInt(out.slice('ENDED:'.length), 10);
-    return { alive: false, exit_code: Number.isFinite(code) ? code : null };
+    const [code, ago] = out.slice('ENDED:'.length).split(':').map((n) => parseInt(n, 10));
+    return { alive: false, exit_code: Number.isFinite(code) ? code! : null, ...(Number.isFinite(ago) && ago! >= 0 ? { endedAgoMs: ago! * 1000 } : {}) };
   }
   // Something we didn't expect — log and treat as still running so
   // we don't false-finish a job. Next poll will retry.

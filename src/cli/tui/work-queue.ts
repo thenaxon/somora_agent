@@ -2,20 +2,20 @@
 // status-line counters and the /queue listing. No React, no HTTP —
 // the App fetches, this file only turns the server's view into text.
 
-import { SYSTEM_LABELS } from './turn-views.tsx';
+import { COMMAND_LABEL, SYSTEM_LABELS, isCommandJob } from './turn-views.tsx';
 import type { SessionWork, WorkItemInfo, WorkRequesterInfo } from './types.ts';
 
 /** Glyph + label per work kind. System-inbound kinds reuse the glyphs
  *  the scrollback shows for the same turns; `human` and `agent` (a
  *  question another agent asked) have no scrollback label of their own. */
-export function workLabel(it: Pick<WorkItemInfo, 'kind' | 'about'>): string {
+export function workLabel(it: Pick<WorkItemInfo, 'kind' | 'about'> & { id?: WorkItemInfo['id'] }): string {
   switch (it.kind) {
     case 'human':
       return '👤 you';
     case 'agent':
       return '💬 agent ask';
     case 'wake':
-      return SYSTEM_LABELS[it.about ?? 'a2a'];
+      return it.about === 'job' && isCommandJob(it.id) ? COMMAND_LABEL : SYSTEM_LABELS[it.about ?? 'a2a'];
     case 'sentinel':
     case 'subagent':
     case 'browser':
@@ -90,7 +90,7 @@ function arrivingLine(it: WorkItemInfo, now: number): string {
     case 'subagent':
       return `${SYSTEM_LABELS.subagent}  result from ${from}${outcome}${ago}`;
     case 'job':
-      return `${SYSTEM_LABELS.job}  ${preview(it)}${outcome}${ago}`;
+      return `${isCommandJob(it.id) ? COMMAND_LABEL : SYSTEM_LABELS.job}  ${preview(it)}${outcome}${ago}`;
     default:
       return `${workLabel(it)}  ${preview(it)}${outcome}${ago}`;
   }

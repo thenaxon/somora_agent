@@ -330,8 +330,8 @@ same way.
 
 The wake waits `agentLoop.wakeGraceMs` (3 seconds). Reading the result
 inside that time cancels it. An asker still waiting gets none. The same
-mechanism brings back a finished background sub-agent and a rendered
-video.
+mechanism brings back a finished background sub-agent, a rendered video
+and a [background job](tools.md#when-a-background-job-ends).
 
 ### Taking a question back
 

@@ -36,7 +36,7 @@ import { runChatTurn as runChatTurnReal, type RunChatTurnArgs } from './run-turn
 import type { ChatTurnResolveDeps, ChatTurnResult } from './run-turn-types.ts';
 import { acquireSessionLock, DequeuedError } from './session-queue.ts';
 import { originCallId, originKind, originLabel, originToLegacy, type TurnOrigin } from './turn-origin-kind.ts';
-import { failWork, finishWork, markRunning, openWork } from './work-ledger.ts';
+import { SKIPPED, failWork, finishWork, markRunning, openWork } from './work-ledger.ts';
 import { drainSteer, unmarkSteerable } from './steer-inbox.ts';
 import { releaseWorkdir } from './builder-busy.ts';
 import { dropQuestions } from './builder-questions.ts';
@@ -191,7 +191,7 @@ async function startTurnLocked(args: StartTurnArgs): Promise<ChatTurnResult | nu
     if (args.workId) markRunning(args.workId, turnId);
     if (args.beforeRun && !(await args.beforeRun())) {
       logger.info({ msg: 'turn.skipped_before_run', turnId, agent, session, origin: kind });
-      if (args.workId) failWork(args.workId, 'skipped before it started');
+      if (args.workId) failWork(args.workId, SKIPPED);
       return null;
     }
     // Registered only once the lock is held: the lock guarantees one

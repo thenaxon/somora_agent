@@ -69,6 +69,9 @@ export interface WorkItem {
   /** Nesting depth of the requester (a sub-orchestrator keeps it across
    *  the wake). */
   parentDepth?: number;
+  /** It may go on for ever (a dev server an agent left running): what
+   *  was asked for does not wait for it. */
+  mayNeverEnd?: true;
   /** Text a finisher hands over for the wake, when the default per-kind
    *  template does not know the item's domain (video). */
   wakeText?: string;
@@ -144,6 +147,9 @@ export interface OpenWorkInput {
   /** Explicit `startedDuring`; by default the active item of the
    *  requester's session (tests pass it, the server lets it default). */
   startedDuring?: string;
+  /** Such work is found later, not opened by the turn that started it:
+   *  `startedDuring` has to say which one that was. */
+  mayNeverEnd?: true;
 }
 
 export function openWork(input: OpenWorkInput): WorkItem {
@@ -164,7 +170,8 @@ export function openWork(input: OpenWorkInput): WorkItem {
     wake: input.wake ?? 'auto',
     ...(input.parentDepth !== undefined ? { parentDepth: input.parentDepth } : {}),
   };
-  const during = input.startedDuring ?? activeItemOf(input.requester);
+  if (input.mayNeverEnd) it.mayNeverEnd = true;
+  const during = input.startedDuring ?? (input.mayNeverEnd ? undefined : activeItemOf(input.requester));
   if (during && during !== it.id) it.startedDuring = during;
   // attention:false says "do not wake ME". When the sub was started
   // while answering someone else — a call, another agent — that someone
@@ -190,6 +197,11 @@ function activeItemOf(requester: WorkRequester | undefined): string | undefined 
   return st.activeWorkId;
 }
 
+/** The item whose turn ran in a session at that moment. */
+export function itemRunningAt(target: { agent: string; session: string }, at: number): string | undefined {
+  return listWork({ target }).find((it) => it.turnId !== undefined && (it.startedAt ?? Infinity) <= at && (it.finishedAt ?? Infinity) >= at)?.id;
+}
+
 /** The lock was granted; the turn runs. The waiting-only text is dropped. */
 export function markRunning(id: string, turnId?: string): void {
   const it = items.get(id);
@@ -199,6 +211,12 @@ export function markRunning(id: string, turnId?: string): void {
   if (turnId) it.turnId = turnId;
   delete it.text;
   delete it.attachments;
+}
+
+/** A turn about finished work. A video or a background job is entered
+ *  with a wake's origin too, but is the work itself. */
+function isWakeTurn(it: WorkItem): boolean {
+  return it.origin.kind === 'wake' && it.origin.ref !== it.id;
 }
 
 export interface FinishOptions {
@@ -223,7 +241,7 @@ export function finishWork(id: string, result: ChatTurnResult, opts: FinishOptio
   delete it.text;
   delete it.attachments;
   settle(it);
-  if (it.origin.kind === 'wake') maybeFollowUp(it);
+  if (isWakeTurn(it)) maybeFollowUp(it);
   return it;
 }
 
@@ -239,10 +257,12 @@ export function failWork(id: string, error: string, opts: FinishOptions = {}): W
   delete it.text;
   delete it.attachments;
   settle(it);
-  if (it.origin.kind === 'wake') maybeFollowUp(it);
+  if (isWakeTurn(it)) maybeFollowUp(it);
   return it;
 }
 
+/** A turn whose reason was gone when its place in the queue came. */
+export const SKIPPED = 'skipped before it started';
 export const WAKE_WITHDRAWN = 'withdrawn: the requester read the result before the wake turn started';
 
 export function markFetched(id: string): void {
@@ -750,14 +770,14 @@ export function chainRootOf(it: WorkItem): WorkItem | undefined {
   let cur: WorkItem | undefined = it;
   while (cur && !seen.has(cur.id)) {
     seen.add(cur.id);
-    if (cur.origin.kind === 'wake') {
+    if (cur.origin.kind === 'wake' && isWakeTurn(cur)) {
       cur = items.get(cur.origin.ref);
       continue;
     }
     if (!cur.startedDuring) return undefined;
     const parent = items.get(cur.startedDuring);
     if (!parent) return undefined;
-    if (parent.origin.kind === 'wake') {
+    if (isWakeTurn(parent)) {
       cur = parent;
       continue;
     }
@@ -787,7 +807,7 @@ export function openChainMembers(rootId: string): WorkItem[] {
   const out: WorkItem[] = [];
   for (const c of items.values()) {
     if (c.id === rootId) continue;
-    const open = c.state === 'queued' || c.state === 'running' || pendingWakes.has(c.id);
+    const open = c.state === 'queued' || (c.state === 'running' && !c.mayNeverEnd) || pendingWakes.has(c.id);
     if (!open) continue;
     if (inTreeOf(c, rootId)) out.push(c);
   }
@@ -843,6 +863,7 @@ function maybeFollowUp(wake: WorkItem): void {
   const r = root.requester;
   if (!r || 'human' in r) return skip('no_requester');
   if (wake.state === 'failed' && wake.error === 'stopped by the user') return skip('stopped_by_user');
+  if (wake.state === 'failed' && wake.error === SKIPPED) return skip('not_needed');
   const open = openChainMembers(root.id);
   if (open.length > 0) return skip(`open_children:${open.length}`);
   // The model reported on its own: an A2A message from the target's

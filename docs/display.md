@@ -119,6 +119,7 @@ line, not a message:
 | `🎙 voice · <text>` | A request from a voice call. |
 | `🖥 tmux · <tmux session>` | A watched terminal session needs attention. |
 | `🎬 video · <first line>` | A video render finished or failed. |
+| `🏁 background job · <command> finished after 12 min …` | A command the agent had left running ended. |
 | `⚙ system · <cause>` | somora itself speaks. After a restart the cause is `restart`. |
 
 ### The lettering

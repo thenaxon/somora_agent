@@ -8,6 +8,7 @@
 //    and asked about: src/machines/ssh-jobs.ts.
 
 import { agentMachine, expandPath } from '../../machines/index.ts';
+import type { JobStatus } from '../../machines/types.ts';
 import { logger } from '../../server/logger.ts';
 import {
   ensureJobDir,
@@ -92,6 +93,8 @@ export interface RemoteBackgroundOptions {
   command: string;
   cwd?: string;
   description?: string;
+  wake?: boolean;
+  depth?: number;
   releaseSlot?: () => void;
 }
 
@@ -124,6 +127,9 @@ export async function remoteExecBackground(
   const meta: JobMeta = {
     job_id,
     agent: opts.agent,
+    ...(opts.session ? { session: opts.session } : {}),
+    ...(opts.wake ? { wake: true } : {}),
+    ...(opts.depth ? { depth: opts.depth } : {}),
     target: opts.target,
     command: opts.command,
     ...(opts.cwd ? { cwd: opts.cwd } : {}),
@@ -168,10 +174,7 @@ export async function remoteExecBackground(
  * state from 'running' to 'done'/'failed' when the remote process
  * finishes.
  */
-export interface RemotePollResult {
-  alive: boolean;
-  exit_code: number | null;
-}
+export type RemotePollResult = JobStatus;
 
 export async function pollRemoteJob(
   agent: string,

@@ -18,15 +18,16 @@ import { resolveVisibleResourceFresh } from '../resources/visibility.ts';
 import { auditPrivilegedExec, evaluateExecPolicy } from './allowlist.ts';
 import { checkBlacklist } from './blacklist.ts';
 import { releaseRemoteSlot, tryAcquireExecSlot } from './concurrency.ts';
+import { loadPersona } from '../../persona/loader.ts';
+import { probeJob, probeRemoteJob } from './job-probe.ts';
 import {
   clearLivePid,
   clearLiveStdin,
-  completeJob,
-  failJob,
   getLivePid,
   getLiveStdin,
   listJobsForAgent,
   markJobKilled,
+  markJobSeen,
   probeLocalJob,
   readJobLog,
   readMeta,
@@ -237,7 +238,8 @@ export const exec: ToolDefinition<z.infer<typeof ExecInput>, ExecResult> = {
     '(target:<resource-name> from resource_list). Default: synchronous, returns stdout/stderr/exit. ' +
     'Set background:true for long-running tasks (build, test-suite, dev server) — returns a ' +
     'job_id immediately, output streams to disk, interact via the process tool ' +
-    '(list/poll/log/write/kill). Background jobs are fully detached: they keep running across ' +
+    '(list/poll/log/write/kill). When the job ends, somora wakes you in this session with its exit code and ' +
+    'the end of its output, unless you have seen that it ended: end your turn, do not wait or poll. Background jobs are fully detached: they keep running across ' +
     'turns and somora/MCP restarts until they finish or you kill them. Note: process write ' +
     '(stdin) only works while the somora process that spawned the job is alive. ' +
     '\n\n' +
@@ -265,7 +267,6 @@ export const exec: ToolDefinition<z.infer<typeof ExecInput>, ExecResult> = {
     'before relying on them, or pipe a JSON post-processor through stdin on the local side. ' +
     'A remote of type "client" is a person\'s own machine, reached through the somora app: it can be ' +
     'away or paused, or allow files only, and the error then says so and that nothing was run. ' +
-    'background:true does not work there yet. ' +
     'To leave something running on a remote target from a sync call, detach all three streams: ' +
     '`nohup cmd </dev/null >/tmp/cmd.log 2>&1 &` — a bare `cmd &` keeps the call open, and it returns ' +
     'a few seconds after your command exits with a note; or use background:true. ' +
@@ -433,11 +434,14 @@ export const exec: ToolDefinition<z.infer<typeof ExecInput>, ExecResult> = {
         };
       }
       try {
+        const wake = await wakesCaller(ctx);
+        const origin = { ...(ctx.session ? { session: ctx.session } : {}), wake, ...(ctx.subagentDepth ? { depth: ctx.subagentDepth } : {}) };
+        const then = wake ? 'somora wakes you here when it ends, with the end of its output: end your turn instead of waiting or polling. ' : '';
         if (input.target === 'local') {
           const bgSkillScope = await skillEnvScopeForCommand(input.command, ctx.config);
           const result = await localExecBackground({
             agent: ctx.agent,
-            ...(ctx.session ? { session: ctx.session } : {}),
+            ...origin,
             command: input.command,
             ...(input.cwd ? { cwd: input.cwd } : {}),
             env: { ...callerIdentityEnv(ctx), ...(input.env ?? {}) },
@@ -453,7 +457,7 @@ export const exec: ToolDefinition<z.infer<typeof ExecInput>, ExecResult> = {
             pid: result.pid,
             target: 'local',
             hint:
-              `Job started in the background. Use process({action:"poll", job_id:"${result.job_id}"}) ` +
+              `Job started in the background. ${then}Use process({action:"poll", job_id:"${result.job_id}"}) ` +
               `to check status, process({action:"log", job_id:"${result.job_id}"}) for output, ` +
               `process({action:"kill", job_id:"${result.job_id}"}) to terminate.`,
           };
@@ -467,7 +471,7 @@ export const exec: ToolDefinition<z.infer<typeof ExecInput>, ExecResult> = {
         // floods, not against long-running jobs.
         const remote = await remoteExecBackground({
           agent: ctx.agent,
-          ...(ctx.session ? { session: ctx.session } : {}),
+          ...origin,
           target: input.target,
           command: input.command,
           ...(input.cwd ? { cwd: input.cwd } : {}),
@@ -481,7 +485,7 @@ export const exec: ToolDefinition<z.infer<typeof ExecInput>, ExecResult> = {
           pid: remote.remote_pid,
           target: input.target,
           hint:
-            `Remote job started on ${input.target} (pid=${remote.remote_pid}). Output streams to ` +
+            `Remote job started on ${input.target} (pid=${remote.remote_pid}). ${then}Output streams to ` +
             `${remote.remote_out_file} / ${remote.remote_err_file} on the remote host. Use ` +
             `process({action:"poll", job_id:"${remote.job_id}"}) to check status, ` +
             `process({action:"log", job_id:"${remote.job_id}"}) for tail, ` +
@@ -679,6 +683,8 @@ interface ProcessPollResult {
 interface ProcessLogResult {
   action: 'log';
   job_id: string;
+  state: JobMeta['state'];
+  exit_code?: number | null;
   stdout_tail: string;
   stderr_tail: string;
   total_stdout_bytes: number;
@@ -719,17 +725,19 @@ function tailLines(text: string, n: number): string {
   return lines.slice(-n).join('\n');
 }
 
-/** How a job on another machine is doing now; its end is written down.
- *  Throws when the machine cannot be asked. */
-async function probeRemoteJob({ agent, session }: ToolContext, meta: JobMeta, pid: number): Promise<JobMeta> {
-  const probe = await pollRemoteJob(agent, meta.target, pid, meta.job_id, session);
-  if (probe.alive) return meta;
-  if (probe.exit_code === null) await failJob(agent, meta.job_id, 'remote process gone without exit-file');
-  else await completeJob(agent, meta.job_id, probe.exit_code);
-  // Free the concurrency slot — remote jobs have no local close-handler
-  // equivalent.
-  releaseRemoteSlot(meta.job_id);
-  return (await readMeta(agent, meta.job_id)) ?? meta;
+/** The caller has read how this job ended: somora need not wake it. */
+async function readByCaller(ctx: ToolContext, meta: JobMeta): Promise<void> {
+  if (!meta.wake || meta.state === 'running' || meta.session !== ctx.session) return;
+  await markJobSeen(ctx.agent, meta.job_id).catch((err: unknown) => {
+    logger.warn({ msg: 'exec.job_seen_failed', job_id: meta.job_id, err: (err as Error).message });
+  });
+}
+
+/** Whether the server wakes this session when its job ends. A builder
+ *  finishes its order and reports what still runs; it is not woken. */
+async function wakesCaller(ctx: ToolContext): Promise<boolean> {
+  if (!ctx.session) return false;
+  return (await loadPersona(ctx.agent).catch(() => null))?.kind === 'chat';
 }
 
 export const processTool: ToolDefinition<z.infer<typeof ProcessInput>, ProcessResult> = {
@@ -767,6 +775,7 @@ export const processTool: ToolDefinition<z.infer<typeof ProcessInput>, ProcessRe
       // listener in THIS process, so meta alone can lie (2026-07-27
       // report). probeLocalJob is a no-op for terminal/remote jobs.
       const jobs = await Promise.all(listed.map((j) => probeLocalJob(ctx.agent, j)));
+      for (const j of jobs) await readByCaller(ctx, j);
       return {
         action: 'list',
         count: jobs.length,
@@ -800,6 +809,7 @@ export const processTool: ToolDefinition<z.infer<typeof ProcessInput>, ProcessRe
       // reported 'running' for long-dead PIDs (2026-07-27 report).
       if (meta.target === 'local' && meta.state === 'running') {
         const fresh = await probeLocalJob(ctx.agent, meta);
+        await readByCaller(ctx, fresh);
         return {
           action: 'poll',
           job_id: input.job_id,
@@ -817,7 +827,7 @@ export const processTool: ToolDefinition<z.infer<typeof ProcessInput>, ProcessRe
       let unasked: string | undefined;
       if (meta.target !== 'local' && meta.state === 'running' && meta.pid != null) {
         try {
-          now = await probeRemoteJob(ctx, meta, meta.pid);
+          now = await probeRemoteJob(meta, ctx.session, meta.pid);
         } catch (err) {
           unasked = `${(err as Error).message} The state is the last one known.`;
           logger.warn({
@@ -829,6 +839,7 @@ export const processTool: ToolDefinition<z.infer<typeof ProcessInput>, ProcessRe
         }
       }
       const error = unasked ?? now.error;
+      await readByCaller(ctx, now);
       return {
         action: 'poll',
         job_id: input.job_id,
@@ -842,12 +853,17 @@ export const processTool: ToolDefinition<z.infer<typeof ProcessInput>, ProcessRe
 
     if (input.action === 'log') {
       const lines = input.tail_lines ?? 50;
+      // Before the output: a job that ended has written all of it by then.
+      const now = await probeJob(meta, ctx.session).catch(() => meta);
+      const state = { state: now.state, ...(now.exit_code !== undefined ? { exit_code: now.exit_code } : {}) };
       // Remote: tail the files on the remote host via short ssh exec.
       if (meta.target !== 'local') {
         const remote = await tailRemoteJobLog(ctx.agent, meta.target, input.job_id, ctx.session);
+        await readByCaller(ctx, now);
         return {
           action: 'log',
           job_id: input.job_id,
+          ...state,
           stdout_tail: tailLines(remote.stdout, lines),
           stderr_tail: tailLines(remote.stderr, lines),
           total_stdout_bytes: remote.stdout.length,
@@ -868,11 +884,13 @@ export const processTool: ToolDefinition<z.infer<typeof ProcessInput>, ProcessRe
       if (!log) {
         throw new Error(`process: log not available for job '${input.job_id}'`);
       }
+      await readByCaller(ctx, now);
       const stdoutTail = tailLines(log.stdout_tail, lines);
       const stderrTail = tailLines(log.stderr_tail, lines);
       return {
         action: 'log',
         job_id: input.job_id,
+        ...state,
         stdout_tail: stdoutTail,
         stderr_tail: stderrTail,
         total_stdout_bytes: log.total_stdout_bytes,
@@ -926,6 +944,7 @@ export const processTool: ToolDefinition<z.infer<typeof ProcessInput>, ProcessRe
 
     // kill
     if (meta.state !== 'running') {
+      await readByCaller(ctx, meta);
       // Honest no-op: nothing was signalled. Note for jobs from
       // pre-group-kill somora versions: their workload may have
       // survived a "successful" kill (only the wrapper sh died) —
@@ -952,6 +971,7 @@ export const processTool: ToolDefinition<z.infer<typeof ProcessInput>, ProcessRe
       const r = killLocalJob(pid, sig);
       if (r.delivered) {
         await markJobKilled(ctx.agent, input.job_id, sig);
+        await readByCaller(ctx, { ...meta, state: 'killed' });
         clearLivePid(input.job_id);
         clearLiveStdin(input.job_id);
       }
@@ -974,11 +994,13 @@ export const processTool: ToolDefinition<z.infer<typeof ProcessInput>, ProcessRe
     const r = await killRemoteJob(ctx.agent, meta.target, input.job_id, meta.pid, remoteSig, ctx.session);
     if (r.delivered) {
       await markJobKilled(ctx.agent, input.job_id, sig);
+      await readByCaller(ctx, { ...meta, state: 'killed' });
       releaseRemoteSlot(input.job_id);
     } else {
       // It had ended by itself: how, instead of a kill that failed.
-      const now = await probeRemoteJob(ctx, meta, meta.pid);
+      const now = await probeRemoteJob(meta, ctx.session, meta.pid);
       if (now.state !== 'running') {
+        await readByCaller(ctx, now);
         return { action: 'kill', job_id: input.job_id, ok: true, signal_sent: null, was_running: false, note: `job is already '${now.state}' — no signal sent.` };
       }
     }

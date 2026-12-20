@@ -5,6 +5,7 @@
 //   stdout.log    — full stdout, append-only
 //   stderr.log    — full stderr, append-only
 //   exit          — integer exit code, written when process ends
+//   seen          — its session knows that it ended (empty file)
 //
 // Survives server restart: jobs are fully detached (own process
 // group, log files as raw FDs, exit-code file) so a running job
@@ -18,7 +19,7 @@
 // huge log files the model is expected to use file_read with
 // offset/limit to page through.
 
-import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, open, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { logger } from '../../server/logger.ts';
@@ -44,6 +45,10 @@ export interface JobMeta {
   ended_at?: number;
   exit_code?: number | null;
   error?: string;
+  /** The server wakes the session when the job ends (server/job-watcher.ts). */
+  wake?: true;
+  /** Sub-agent depth of the turn that started it; its wake runs there. */
+  depth?: number;
 }
 
 export function jobsDir(agent: string): string {
@@ -222,6 +227,38 @@ export async function listJobsForAgent(agent: string): Promise<JobMeta[]> {
   return out;
 }
 
+/** The ids of an agent's jobs, without reading them. */
+export async function listJobIds(agent: string): Promise<string[]> {
+  return (await readdir(jobsDir(agent)).catch(() => [] as string[])).filter(isJobId);
+}
+
+/** The session knows how the job ended. False when it did already. */
+export async function markJobSeen(agent: string, jobId: string, how: 'woken' | 'known' = 'known'): Promise<boolean> {
+  try {
+    await writeFile(join(jobDir(agent, jobId), 'seen'), how, { flag: 'wx' });
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw err;
+  }
+}
+
+export async function isJobSeen(agent: string, jobId: string): Promise<boolean> {
+  return access(join(jobDir(agent, jobId), 'seen')).then(() => true, () => false);
+}
+
+/** The wakes a session got from its jobs since then. */
+export async function countJobWakes(agent: string, session: string, since: number): Promise<number> {
+  let count = 0;
+  for (const id of await listJobIds(agent)) {
+    const seen = join(jobDir(agent, id), 'seen');
+    const at = await stat(seen).then((s) => s.mtimeMs, () => 0);
+    if (at < since || (await readFile(seen, 'utf8').catch(() => '')) !== 'woken') continue;
+    if ((await readMeta(agent, id).catch(() => null))?.session === session) count++;
+  }
+  return count;
+}
+
 /**
  * Read a tail of stdout/stderr for a job. Returns the LAST
  * `maxBytesPerStream` bytes of each (default 256 KB), with a
@@ -246,19 +283,15 @@ export async function readJobLog(
   const tailOf = async (name: 'stdout.log' | 'stderr.log'): Promise<{ tail: string; total: number; truncated: boolean }> => {
     const path = join(jobDir(agent, jobId), name);
     try {
-      const st = await stat(path);
-      const total = st.size;
-      // For small files: read whole. For big: read last `cap` bytes.
-      // node has no easy "read last N bytes" — we just read the whole
-      // and slice. For multi-MB log files this is wasteful but jobs
-      // that produce that much output are rare; if it becomes a
-      // problem we can switch to fs.read with offset.
-      const buf = await readFile(path);
-      if (buf.length <= cap) {
-        return { tail: buf.toString('utf8'), total, truncated: false };
+      const file = await open(path, 'r');
+      try {
+        const total = (await file.stat()).size;
+        const buf = Buffer.alloc(Math.min(total, cap));
+        const { bytesRead } = await file.read(buf, 0, buf.length, total - buf.length);
+        return { tail: buf.subarray(0, bytesRead).toString('utf8'), total, truncated: total > cap };
+      } finally {
+        await file.close();
       }
-      const tail = buf.subarray(buf.length - cap).toString('utf8');
-      return { tail, total, truncated: true };
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
         return { tail: '', total: 0, truncated: false };

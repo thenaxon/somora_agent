@@ -8,7 +8,7 @@ import { clientInfos, openerFor } from '../clients/relay.ts';
 import type { Opener, Operation } from '../clients/link.ts';
 import { CHANNEL, LinkError, type Request } from '../clients/protocol.ts';
 import { visibleResourcesForAgentFresh } from '../tools/resources/visibility.ts';
-import type { DirEntry, FileStat, JobFiles, Machine, MachineFiles, MachineJobs, MachineTerminal, RunResult, TerminalHandlers } from './types.ts';
+import type { DirEntry, FileStat, JobFiles, JobStatus, Machine, MachineFiles, MachineJobs, MachineTerminal, RunResult, TerminalHandlers } from './types.ts';
 
 /** Who asks, shown and noted down on the machine. */
 export interface Caller {
@@ -194,8 +194,8 @@ export function clientMachine(name: string, resource: ClientResource, caller: Ca
   const jobs: MachineJobs = {
     start: (job, command, cwd) => one<{ pid: number } & JobFiles>('job-start', { job, command, ...(cwd ? { cwd } : {}) }),
     status: async (job) => {
-      const r = await one<{ alive: boolean; exit_code?: number | null }>('job-status', { job }).catch(unknownJob({ alive: false, exit_code: null }));
-      return { alive: r.alive, exit_code: r.exit_code ?? null };
+      const r = await one<Partial<JobStatus> & { alive: boolean }>('job-status', { job }).catch(unknownJob<Partial<JobStatus> & { alive: boolean }>({ alive: false }));
+      return { alive: r.alive, exit_code: r.exit_code ?? null, ...(r.endedAgoMs === undefined ? {} : { endedAgoMs: r.endedAgoMs }) };
     },
     log: async (job, maxOutput) => {
       const { result, output, errors } = await ask<{ truncated: boolean } & JobFiles>(to, name, caller, request('job-log', { job, maxOutput }));

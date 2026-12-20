@@ -19,7 +19,7 @@ import type { FromSystem, TurnOrigin } from '../types/origin';
 
 /** The divider row a message maps to. `subagent` here is the WAKE
  *  ("your sub-agent finished"), not a sub-agent's own session. */
-export type OriginRowKind = 'sentinel' | 'tmux' | 'browser' | 'voice' | 'a2a' | 'subagent' | 'job' | 'system' | 'peer' | 'card';
+export type OriginRowKind = 'sentinel' | 'tmux' | 'browser' | 'voice' | 'a2a' | 'subagent' | 'job' | 'command' | 'system' | 'peer' | 'card';
 
 export interface OriginPresentation {
   /** Which row matched — components pick their icon set by this. */
@@ -100,6 +100,21 @@ export function videoLineFromText(text: string): string {
   return line;
 }
 
+/** `about: job` is a finished video, or a background command of the
+ *  agent: told apart by the id (the server's `job_<ms>_<4>`; a video has
+ *  another form). Also in front of it: `wake-`, the turn about it. */
+export function isCommandJob(id: string | undefined): boolean {
+  return /^(?:wake-)?job_\d{10,}_[a-z0-9]{4}$/.test(id ?? '');
+}
+
+/** `[background job] "npm test" failed after 3 min (exit code 1). Job …`
+ *  → `npm test · failed after 3 min`. */
+export function commandLineFromText(text: string): string {
+  const line = stripOriginMarker(text).split('\n')[0]?.trim() ?? '';
+  const m = /^"(.*)"(?: on (\S+))? ((?:finished|failed) after [^(]+|is gone)/.exec(line);
+  return m ? `${m[1]}${m[2] ? ` on ${m[2]}` : ''} · ${m[3]!.trim()}` : line;
+}
+
 /** `[system: restart] …` → `restart`. */
 export function systemCauseFromText(text: string): string {
   return text.match(/^\[system:\s*([^\]]+)\]/)?.[1]?.trim() ?? '';
@@ -136,7 +151,7 @@ function rowFromOrigin(origin: TurnOrigin): OriginRowKind | null {
     case 'voice':
       return origin.kind;
     case 'wake':
-      return origin.about;
+      return isCommandJob(origin.ref) && origin.about === 'job' ? 'command' : origin.about;
     case 'peer':
       return 'peer';
     case 'card':
@@ -259,6 +274,16 @@ export function originPresentation(msg: OriginPresentationInput): OriginPresenta
         ariaLabel: 'video render finished',
         body,
       };
+    case 'command':
+      return {
+        kind,
+        glyph: '🏁',
+        label: 'background job',
+        subtitle: commandLineFromText(text),
+        ...(origin?.kind === 'wake' ? { detail: origin.ref } : {}),
+        ariaLabel: 'background job ended',
+        body,
+      };
     case 'system':
       // somora itself speaking. The occasion (`restart`) comes from the
       // origin, else from the `[system: restart]` lead-in.
@@ -306,7 +331,7 @@ export interface WorkGlyphLabel {
 /** Glyph + label for one queue entry by its origin kind (and `about`
  *  for a wake). Unknown kinds fall back to the kind word itself so a
  *  new server kind still renders instead of crashing the popover. */
-export function originGlyphLabel(kind: string, about?: string): WorkGlyphLabel {
+export function originGlyphLabel(kind: string, about?: string, id?: string): WorkGlyphLabel {
   switch (kind) {
     case 'human':
       return { glyph: '💬', label: 'message', icon: 'human' };
@@ -333,6 +358,7 @@ export function originGlyphLabel(kind: string, about?: string): WorkGlyphLabel {
         case 'subagent':
           return { glyph: '🤖', label: 'sub-agent result', icon: 'subagent' };
         case 'job':
+          if (isCommandJob(id)) return { glyph: '🏁', label: 'background job', icon: 'command' };
           return { glyph: '🎬', label: 'video', icon: 'job' };
         case 'system':
           return { glyph: '⚙', label: 'system', icon: 'system' };
@@ -358,14 +384,14 @@ export function workRequesterLabel(requester: WorkRequester | undefined): string
 /** The one-liner of the Arriving section: what is on its way back to
  *  this session. `target` is where the work ran (the agent asked, the
  *  sub-agent's own session, the video job). */
-export function workArrivingLabel(about: string | undefined, target: { agent: string } | undefined): string {
+export function workArrivingLabel(about: string | undefined, target: { agent: string } | undefined, id?: string): string {
   switch (about) {
     case 'a2a':
       return target ? `answer from ${target.agent} arriving` : 'agent answer arriving';
     case 'subagent':
       return 'sub-agent result arriving';
     case 'job':
-      return 'video arriving';
+      return isCommandJob(id) ? 'end of a background job arriving' : 'video arriving';
     case 'system':
       return 'system message arriving';
     default:

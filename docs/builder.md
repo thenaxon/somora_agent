@@ -230,6 +230,7 @@ of the working copy (from somora, not from the builder)":
 - commands that timed out in this order ([When a command times
   out](tools.md#when-a-command-times-out)),
 - background jobs this session started in this order that still run.
+  The end of a job does not wake a builder.
 
 When everything is committed, one line says so. A worktree whose `git
 status` gives no answer within the time limit is listed as "state

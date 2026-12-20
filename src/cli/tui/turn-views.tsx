@@ -213,6 +213,11 @@ export const SYSTEM_LABELS: Record<FromSystemKind, string> = {
   card: '🗂  card',
 };
 
+/** `job` is also the end of a background command of the agent. */
+const COMMAND_MARKER = '[background job]';
+export const COMMAND_LABEL = '🏁 background job';
+export const isCommandJob = (id: string | null | undefined): boolean => /^(?:wake-)?job_\d{10,}_[a-z0-9]{4}$/.test(id ?? '');
+
 function fromSystemOfOrigin(origin: TurnOrigin): FromSystemKind | undefined {
   switch (origin.kind) {
     case 'sentinel':
@@ -271,7 +276,7 @@ export function systemNoticeOf(
           '',
       };
     case 'job':
-      return { label, name: summarizeVideoWakeText(text) };
+      return text.startsWith(COMMAND_MARKER) ? { label: COMMAND_LABEL, name: (text.split('\n', 1)[0] ?? '').slice(COMMAND_MARKER.length).trim() } : { label, name: summarizeVideoWakeText(text) };
     case 'peer':
       return { label, name: origin?.kind === 'peer' ? `from ${origin.peer}` : 'from another system' };
     case 'card':

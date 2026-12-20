@@ -3,7 +3,7 @@
 // what it refuses and when is the part that has to be right.
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, openSync, promises as fs, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, openSync, promises as fs, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { WebSocket } from 'ws';
 import { CHANNEL, PIECE, decodeData, encodeData, type Allows, type Hello, type ToPeer } from '../clients/protocol.ts';
 
@@ -105,9 +105,9 @@ export function fakeApp(url: string, device: string, home: string, hello: Partia
     }
   }
 
-  function jobStatus(job: string): { alive: boolean; exit_code: number | null } {
+  function jobStatus(job: string): { alive: boolean; exit_code: number | null; endedAgoMs?: number } {
     const exit = `${home}/${job}.exit`;
-    if (existsSync(exit)) return { alive: false, exit_code: Number(readFileSync(exit, 'utf8')) };
+    if (existsSync(exit)) return { alive: false, exit_code: Number(readFileSync(exit, 'utf8')), endedAgoMs: Math.round(Date.now() - statSync(exit).mtimeMs) };
     if (!existsSync(`${home}/${job}.pid`)) throw Object.assign(new Error('no such job'), { code: 'no-job' });
     try {
       process.kill(Number(readFileSync(`${home}/${job}.pid`, 'utf8')), 0);

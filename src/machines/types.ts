@@ -60,11 +60,18 @@ export interface JobFiles {
   errFile: string;
 }
 
+export interface JobStatus {
+  alive: boolean;
+  exit_code: number | null;
+  /** How long ago it ended, by that machine's clock, where it can tell. */
+  endedAgoMs?: number;
+}
+
 /** A command that runs on without anyone waiting for it. Its output and
  *  exit code go to files on the machine. */
 export interface MachineJobs {
   start(jobId: string, command: string, cwd: string | undefined): Promise<{ pid: number } & JobFiles>;
-  status(jobId: string, pid: number): Promise<{ alive: boolean; exit_code: number | null }>;
+  status(jobId: string, pid: number): Promise<JobStatus>;
   log(jobId: string, maxBytesPerStream: number): Promise<{ stdout: string; stderr: string; truncated: boolean } & JobFiles>;
   /** `delivered` false: there was nothing left to signal. */
   kill(jobId: string, pid: number, signal: string): Promise<{ delivered: boolean }>;

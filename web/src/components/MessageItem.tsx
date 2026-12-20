@@ -43,6 +43,7 @@ import {
   ArrowLeftRight,
   SquareKanban,
   Clapperboard,
+  Flag,
   Cog,
   type LucideIcon,
 } from 'lucide-react';
@@ -435,6 +436,7 @@ const ORIGIN_ICONS: Record<OriginRowKind, LucideIcon> = {
   subagent: Bot,
   a2a: CornerDownLeft,
   job: Clapperboard,
+  command: Flag,
   system: Cog,
   voice: PhoneCall,
   peer: ArrowLeftRight,

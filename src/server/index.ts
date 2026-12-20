@@ -113,6 +113,7 @@ import { inboxFromLog, inboxFromState } from './inbox-sources.ts';
 import { readBuilderState } from './builder-session.ts';
 import { sessionToolAllows } from './ask-attended.ts';
 import { configureStartTurn, startTurn } from './start-turn.ts';
+import { claimJobWake, startJobWatcher } from './job-watcher.ts';
 import type { TurnOrigin } from './turn-origin-kind.ts';
 import { VoiceCallManager } from '../voice/realtime/manager.ts';
 import type { SessionVoiceWork, VoiceCallSnapshot } from '../voice/realtime/call.ts';
@@ -1034,10 +1035,7 @@ try {
   logger.warn({ msg: 'dream.consolidate_failed', err: String(err) });
 }
 
-// Mark any background exec jobs that were `running` when the previous
-// server instance died as `failed` — we can't safely re-attach to a
-// possibly-still-alive PID across restarts. Stdout/stderr log files
-// persist and remain readable via process({action:"log"}).
+// Background exec jobs outlive a restart: look what became of them.
 try {
   await recoverOrphanedJobs(agentList.map((a) => a.name));
 } catch (err) {
@@ -1395,6 +1393,7 @@ configureWorkWake({
         ...(prefix ? { turnPrefix: prefix } : {}),
         workId,
         origin,
+        ...(about === 'job' ? { beforeRun: () => claimJobWake(agent, ref) } : {}),
         ...(mediaIds && mediaIds.length > 0 ? { attachMediaIds: mediaIds } : {}),
       });
     } catch (err) {
@@ -1418,6 +1417,9 @@ configureWorkWake({
     await startTurn({ agent: to.agent, session: to.session, text, turnPrefix: prefix, workId: id, origin });
   },
 });
+
+// Background jobs wake the session that started them when they end.
+startJobWatcher();
 
 // The askers of the turns the last process died in (see boot above).
 for (const t of interruptedTurns) {

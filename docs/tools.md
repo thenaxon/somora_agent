@@ -198,9 +198,34 @@ another tool, where the same words are harmless text.
 
 Background jobs are detached: they survive a somora restart and are
 tracked on disk. `poll` checks the real process, never a remembered
-state. When somora runs as a systemd service, each background job, and
-a tmux server an agent starts, runs in a systemd scope of its own, so a
-restart or `somora update` does not end it.
+state, and `log` says whether the job still runs. When somora runs as a
+systemd service, each background job, and a tmux server an agent starts,
+runs in a systemd scope of its own, so a restart or `somora update` does
+not end it.
+
+#### When a background job ends
+
+somora wakes the agent in the session that started the job:
+
+```text
+[background job] "npm test" failed after 12 min (exit code 1). Job job_….
+```
+
+The turn also carries the end of the output. There is nothing to poll
+for: the agent ends its turn and is back when the job is done.
+
+| Good to know | |
+|---|---|
+| On another machine | Works for jobs on a resource too. somora looks every 20 seconds, less often while the machine does not answer. |
+| Restart of somora | The job runs on and still wakes the agent, also when it ended while somora was away. |
+| No wake | The agent saw the end with `process` or stopped the job itself, the work it belonged to was stopped, or the session was archived or reset by then. |
+| The session is busy | The wake waits behind the running turn. |
+| Work for another agent | The answer to the wake goes on to the agent that had asked, like any [follow-up](agents.md#follow-ups-from-a-sub). |
+| Builders | Are not woken. Their report names the jobs that still run. |
+| Limit | 40 wakes in 24 hours per session, so a job that starts the next one does not go on for ever. |
+
+A job counts as work still running for its session in the
+[Sessions window](web.md#the-sessions-window).
 
 #### When a command times out
 

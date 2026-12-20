@@ -5,7 +5,7 @@
 // recorded before 2026-09-13, and bubbles (null) for people, peer
 // agents and a sub-agent's own brief.
 import assert from 'node:assert/strict';
-import { originPresentation, videoLineFromText } from './origin';
+import { commandLineFromText, originPresentation, videoLineFromText } from './origin';
 
 // --- bubbles, not dividers ------------------------------------------
 assert.equal(originPresentation({ text: 'hi', origin: { kind: 'human', via: 'chat' } }), null);
@@ -96,6 +96,16 @@ const long = 'x'.repeat(120);
 }
 assert.equal(originPresentation({ text: '[voice] short', fromSystem: 'voice' })?.subtitle, 'short');
 
+// --- wake: a background command --------------------------------------
+{
+  const text = '[background job] "npm test" on studio failed after 3 min (exit code 1). Job job_1797775926415_c7ck.';
+  const p = originPresentation({ text, origin: { kind: 'wake', about: 'job', ref: 'job_1797775926415_c7ck' } });
+  assert.equal(p?.kind, 'command');
+  assert.equal(p?.label, 'background job');
+  assert.equal(p?.subtitle, 'npm test on studio · failed after 3 min');
+  assert.equal(commandLineFromText('[background job] "a "b" c" is gone without an exit code: x. Job j.'), 'a "b" c · is gone');
+}
+
 // --- wake: a2a / subagent / job -------------------------------------
 const answerText = '[agent answer] ada has answered the question you sent to session main …';
 {
@@ -183,6 +193,8 @@ assert.equal(originGlyphLabel('sentinel').glyph, '🔔');
 assert.equal(originGlyphLabel('wake', 'a2a').label, 'agent answer');
 assert.equal(originGlyphLabel('wake', 'subagent').label, 'sub-agent result');
 assert.equal(originGlyphLabel('wake', 'job').label, 'video');
+assert.equal(originGlyphLabel('wake', 'job', 'wake-job_1797775926415_c7ck').label, 'background job');
+assert.equal(workArrivingLabel('job', undefined, 'job_1797775926415_c7ck'), 'end of a background job arriving');
 assert.equal(originGlyphLabel('wake').label, 'wake');
 // A kind the client has never heard of still gets a row.
 assert.equal(originGlyphLabel('telepathy').label, 'telepathy');

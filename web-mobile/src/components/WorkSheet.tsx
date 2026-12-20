@@ -182,11 +182,11 @@ export function WorkSheet({ open, onClose, work, onStop, onRemove, onStopChild, 
           <section className="work-section">
             <h3>Arriving</h3>
             {arriving.map((item, i) => {
-              const gl = originGlyphLabel('wake', item.about);
+              const gl = originGlyphLabel('wake', item.about, item.id ?? undefined);
               return (
                 <div key={item.id ?? `a-${i}`} className="work-line">
                   <span className="work-line-glyph" aria-hidden="true">{gl.glyph}</span>
-                  <span className="work-line-preview strong">{workArrivingLabel(item.about, item.target)}</span>
+                  <span className="work-line-preview strong">{workArrivingLabel(item.about, item.target, item.id ?? undefined)}</span>
                   {item.state === 'failed' && <span className="work-line-meta danger">failed</span>}
                 </div>
               );
@@ -198,7 +198,7 @@ export function WorkSheet({ open, onClose, work, onStop, onRemove, onStopChild, 
           <section className="work-section">
             <h3>From here</h3>
             {children.map((item, i) => {
-              const gl = originGlyphLabel(item.kind, item.about);
+              const gl = originGlyphLabel(item.kind, item.about, item.id ?? undefined);
               const target = item.target;
               const canOpen = Boolean(onOpenSession && target && (canOpenSession ? canOpenSession(target.agent, target.session) : true));
               const body = (
@@ -272,7 +272,7 @@ function Line({
   meta: string;
   trailing?: React.ReactNode;
 }) {
-  const gl = originGlyphLabel(item.kind, item.about);
+  const gl = originGlyphLabel(item.kind, item.about, item.id ?? undefined);
   return (
     <div className="work-line">
       {position !== undefined && <span className="work-line-pos">{position}</span>}

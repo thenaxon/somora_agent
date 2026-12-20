@@ -1086,7 +1086,7 @@ origin?:
 | `agent` | Another agent's question, or its follow-up on one (`callId` is the original call). |
 | `subagent` | A brief running in its own `sub-…` session. |
 | `sentinel`, `tmux`, `browser`, `voice` | A trigger, a coding agent in tmux that finished or stopped at a dialog, a browser window handed back, a question from a voice call. |
-| `wake` | Something the agent started earlier has finished: a late answer (`about: "a2a"`, `ref` is the call id), a sub-agent (`subagent`, task id) or a video (`job`, job id). |
+| `wake` | Something the agent started earlier has finished: a late answer (`about: "a2a"`, `ref` is the call id), a sub-agent (`subagent`, task id), a video or a background command (both `job`, with the job id; the text of a command's begins `[background job]`). |
 | `peer` | A task from another agent system over A2A ([A2A](a2a.md#taking-work-in)). |
 | `card` | A started card of a project board: the order to work it ([Projects](projects.md#working-a-card)). |
 | `wake` with `about: "system"` | somora itself speaks. `cause` names the occasion: `restart` (the text begins `[system: restart]`), `open items` for a builder, or `card` when a card this chat started was handed in. |
