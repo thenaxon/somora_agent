@@ -249,6 +249,41 @@ export function initialAttentionState(): AttentionSessionState {
   };
 }
 
+/**
+ * The state as the mirror of the server's last run left it, so that an
+ * agent that finished while the server restarted still wakes its origin.
+ * Nobody here looked at a pane while the server was away: what the agent
+ * was last seen doing counts until now, unless an event says otherwise.
+ * Null when it says nothing about this session.
+ */
+export function resumeAttentionState(d: AttentionDisplay, createdAt: number, now: number, observation: ObservationRecord | null): AttentionSessionState | null {
+  if (!d.state) return null;
+  // Another session that had this name before.
+  if (Math.max(d.task_started_at ?? 0, d.task_ended_at ?? 0, d.last_event_at ?? 0) < createdAt) return null;
+  const wokenSince = d.last_wake_at !== null && d.last_wake_at >= (d.last_event_at ?? 0);
+  // Noticed, and the wake was still waiting for its moment.
+  const pending = d.needs_attention && d.last_event_at !== null && !wokenSince && d.state !== 'running' ? { eventAt: d.last_event_at, reason: d.state } : null;
+  const seenAt = pending ? pending.eventAt : now;
+  return {
+    ...initialAttentionState(),
+    lastState: d.state,
+    lastNotBlockedSeenAt: d.state === 'blocked' ? d.last_event_at : seenAt,
+    lastRunningSeenAt: seenAt,
+    seenRunning: d.state === 'running' || d.last_event_at !== null || (d.task_started_at ?? null) !== null,
+    pending,
+    lastWakeAt: d.last_wake_at,
+    wakeDay: d.last_wake_at === null ? '' : utcDay(d.last_wake_at),
+    wakesToday: d.wakes_today,
+    disarmed: d.last_wake_at !== null && !(observation && observation.lastObservedAt > d.last_wake_at),
+    needsAttention: d.needs_attention,
+    lastEventAt: d.last_event_at,
+    taskStartedAt: d.task_started_at ?? null,
+    lastTaskMs: d.last_task_ms ?? null,
+    taskEndedAt: d.task_ended_at ?? null,
+    blockedRule: d.rule ?? null,
+  };
+}
+
 export type AttentionAction =
   | { kind: 'none' }
   | { kind: 'event' } // became_ready detected this tick (pending set)

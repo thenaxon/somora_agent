@@ -29,7 +29,9 @@ import { agentStateOf, observePane } from './observe.ts';
 import {
   paneStateOf,
   initialAttentionState,
+  readAttentionMirror,
   readTmuxObservations,
+  resumeAttentionState,
   stepAttention,
   toDisplay,
   writeAttentionMirror,
@@ -114,6 +116,7 @@ export class TmuxAttentionWatcher {
 
   start(): void {
     if (this.timer) return;
+    this.resume();
     this.timer = setInterval(() => {
       void this.tick();
     }, this.config.pollMs);
@@ -124,6 +127,21 @@ export class TmuxAttentionWatcher {
       pollMs: this.config.pollMs,
       wake: this.config.wake,
     });
+  }
+
+  /** Goes on where the last run of the server stopped. */
+  private resume(): void {
+    const mirror = readAttentionMirror();
+    const observations = readTmuxObservations();
+    const now = Date.now();
+    for (const o of listTmuxOrigins()) {
+      const key = originKey(o.target, o.name);
+      const before = mirror[key];
+      if (!before) continue;
+      const state = resumeAttentionState(before, Date.parse(o.createdAt) || 0, now, observations[key] ?? null);
+      if (state) this.states.set(key, state);
+    }
+    logger.info({ msg: 'tmux.attention_resumed', sessions: this.states.size });
   }
 
   stop(): void {

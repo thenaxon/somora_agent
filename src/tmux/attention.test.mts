@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict';
 import {
   initialAttentionState,
+  resumeAttentionState,
   toDisplay,
   stepAttention,
   type AttentionSessionState,
@@ -407,6 +408,46 @@ function step(
   check('blocked: the rule is shown', toDisplay(r.state).rule === 'permission_required');
   r = step(r.state, { tuiState: 'running', now: T0 + 2000, originBusy: true });
   check('not blocked: no rule', toDisplay(r.state).rule === null);
+}
+
+// ── the server restarts: it goes on from the mirror it left ──────────
+{
+  const UP = T0 + 60_000; // the server is back
+  const back = (s: AttentionSessionState, obs: Parameters<typeof resumeAttentionState>[3] = null, createdAt = T0 - 1000) => resumeAttentionState(toDisplay(s), createdAt, UP, obs);
+  const look = (sawState: 'ready' | 'running', lastObservedAt: number) => ({ ...ORIGIN, sawState, lastObservedAt });
+  const working = step(initialAttentionState(), { tuiState: 'running', now: T0 }).state;
+
+  let r = step(back(working)!, { tuiState: 'ready', now: UP + 3000 });
+  check('finished while the server was away: wakes', r.action.kind === 'wake');
+  r = step(back(working)!, { tuiState: 'ready', now: UP + 3000, observation: look('ready', T0 + 500) });
+  check('a look from before it worked does not count as seen', r.action.kind === 'wake');
+  r = step(back(working)!, { tuiState: 'ready', now: UP + 3000, observation: look('ready', UP + 1000) });
+  check('seen after the restart: no wake', r.action.kind === 'observed');
+  r = step(back(working)!, { tuiState: 'running', now: UP + 3000 });
+  check('still at work: the task keeps its start', r.action.kind === 'none' && r.state.taskStartedAt === T0);
+  r = step(back(working)!, { tuiState: 'blocked', now: UP + 3000 });
+  check('a dialog that came meanwhile wakes', r.action.kind === 'wake');
+
+  // Finished before, the wake held back by a turn of the origin.
+  const held = step(working, { tuiState: 'ready', now: T0 + 6000, originBusy: true }).state;
+  r = step(back(held)!, { tuiState: 'ready', now: UP + 3000 });
+  check('a wake that was waiting is not lost', r.action.kind === 'wake');
+  r = step(back(held)!, { tuiState: 'ready', now: UP + 3000, observation: look('ready', T0 + 7000) });
+  check('unless the origin has looked', r.action.kind === 'observed');
+
+  // Woken before: not again, and the count of the day goes on.
+  const woken = step(working, { tuiState: 'ready', now: T0 + 6000 }).state;
+  check('(woken)', woken.disarmed && woken.wakesToday === 1);
+  r = step(back(woken)!, { tuiState: 'ready', now: UP + 3000 });
+  check('woken already: not a second time', r.action.kind === 'none' && r.state.wakesToday === 1);
+  check('ignored wake stays disarmed', back(woken)!.disarmed && !back(woken, look('ready', T0 + 9000))!.disarmed);
+
+  // Idle all along, or another session under the same name.
+  const idle = step(initialAttentionState(), { tuiState: 'ready', now: T0 }).state;
+  r = step(back(idle, null, 0)!, { tuiState: 'ready', now: UP + 3000 });
+  check('idle before and after fires nothing', r.action.kind === 'none');
+  check('an older session of this name is not resumed', back(working, null, T0 + 30_000) === null);
+  check('never looked at: nothing to resume', back(initialAttentionState()) === null);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
