@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let notifier = Notifier()
     private var menuBar: MenuBarItem?
     private var connectWindow: NSWindow?
+    private var installWait: Task<(URL, String)?, Never>?
     private(set) var monitor: Monitor?
     private(set) var windows: WindowCoordinator?
     private(set) var device: Device?
@@ -132,7 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private func showConnect(server: URL?, problem: String?) {
         connectWindow?.close()
-        let view = ConnectView(address: server?.absoluteString ?? "", problem: problem) { [weak self] server, key in
+        let signIn: (URL, String) async -> String? = { [weak self] server, key in
             do {
                 _ = try await ServerClient(url: server, key: key).signIn()
                 try KeyStore.set(key.isEmpty ? nil : key, for: server)
@@ -142,6 +143,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self?.use(server: server, key: key.isEmpty ? nil : key)
             return nil
         }
+        let view = ConnectView(address: server?.absoluteString ?? "", problem: problem, connect: signIn) { [weak self] in
+            guard await InstallHere.start() else { return nil }
+            // Ends when the window closes.
+            let waiting = Task { await InstallHere.waitForServer() }
+            self?.installWait = waiting
+            guard let (server, key) = await waiting.value else { return nil }
+            return await signIn(server, key)
+        }
         let content = NSHostingController(rootView: view)
         let window = NSWindow(contentViewController: content)
         window.styleMask = [.titled, .closable]
@@ -149,6 +158,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         window.isReleasedWhenClosed = false
         window.setContentSize(content.view.fittingSize)
         window.center()
+        // Closed: no more waiting for an installer.
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.installWait?.cancel() }
+        }
         connectWindow = window
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)

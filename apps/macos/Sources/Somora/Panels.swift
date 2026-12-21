@@ -27,8 +27,11 @@ struct ConnectView: View {
     @State var key = ""
     @State var problem: String?
     @State private var isBusy = false
+    @State private var isInstalling = false
     /// Returns what went wrong, or nil.
     let connect: (URL, String) async -> String?
+    /// Installs somora on this Mac and connects to it; what went wrong, or nil.
+    let install: () async -> String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -43,7 +46,20 @@ struct ConnectView: View {
             HStack {
                 Spacer()
                 if isBusy { ProgressView().controlSize(.small) }
-                Button("Connect", action: submit).keyboardShortcut(.defaultAction).disabled(isBusy || ServerAddress(address) == nil)
+                Button("Connect", action: submit).keyboardShortcut(.defaultAction).disabled(isBusy || isInstalling || ServerAddress(address) == nil)
+            }
+            Divider()
+            if isInstalling {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("The installer runs in Terminal. This window connects as soon as somora runs on this Mac.")
+                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                HStack {
+                    Text("No somora server yet?").foregroundStyle(.secondary)
+                    Button("Install somora on this Mac…", action: installHere).disabled(isBusy)
+                }
             }
         }
         .padding(24)
@@ -51,6 +67,15 @@ struct ConnectView: View {
         .onChange(of: address) { before, now in
             // Pasted, not typed: a key half typed is no key.
             if now.count > before.count + 1 { takeKeyFromLink() }
+        }
+    }
+
+    private func installHere() {
+        isInstalling = true
+        problem = nil
+        Task {
+            problem = await install()
+            isInstalling = false
         }
     }
 
