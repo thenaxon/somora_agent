@@ -159,8 +159,9 @@ function explainHand(err: LinkError, name: string): string | null {
     case 'stopped':
       return `The person stopped agents on '${name}' while it ran. It may have arrived partly; look before you repeat it, and do not go on with this Mac unless the person asks.`;
     case 'lost':
-    case 'no-answer':
       return `The connection to '${name}' was lost while it ran; whether it arrived is unknown. Look before you repeat it.`;
+    case 'no-answer':
+      return `It did not finish in time on '${name}' and was stopped there; part of it may have arrived. Look before you repeat it, and type long text in smaller parts.`;
     default:
       return null;
   }
@@ -442,7 +443,7 @@ export interface MachineScreen {
 const LOOK_LIMIT_MS = 30_000;
 /** A hand may wait up to 30 s for the person to stop, then type in
  *  pieces and look again. */
-const HAND_LIMIT_MS = 180_000;
+export const HAND_LIMIT_MS = 180_000;
 
 /** The screen of a paired Mac. The Mac decides what is allowed there. */
 export function clientScreen(name: string, resource: ClientResource, caller: Caller, to: Opener = openerFor(resource.id)): MachineScreen {

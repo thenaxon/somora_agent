@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { loadPersona } from '../../persona/loader.ts';
 import { effectiveWorkspace } from '../../server/workspace.ts';
-import { clientScreen, type ScreenActed, type ScreenElement, type ScreenHand, type ScreenLook, type ScreenOpened, type ScreenWindow } from '../../machines/client.ts';
+import { clientScreen, HAND_LIMIT_MS, type ScreenActed, type ScreenElement, type ScreenHand, type ScreenLook, type ScreenOpened, type ScreenWindow } from '../../machines/client.ts';
 import { resolveVisibleResourceFresh, visibleResourcesForAgentFresh } from '../resources/visibility.ts';
 import type { ContentBlock } from '../../multimodal/blocks.ts';
 import { DEFAULT_MAX_IMAGE_EDGE } from '../../multimodal/model-image.ts';
@@ -45,7 +45,7 @@ const FIELD = {
   to: 'drag: the element where it ends.',
   to_x: 'drag: instead of to, the point where it ends.',
   to_y: 'drag: instead of to, the point where it ends.',
-  text: 'type: the text to type where the element is (adds to what is there).',
+  text: 'type: the text to type where the element is, as keys would (what is selected there is replaced; use set to replace the whole value).',
   value: 'set: the new content of a text field or slider (replaces it). select: the entry of a dropdown to choose, as it is shown.',
   keys: 'press: a key or shortcut, e.g. "return", "escape", "tab", "cmd+s", "cmd+shift+z".',
   direction: 'scroll: up | down | left | right.',
@@ -485,6 +485,11 @@ export const computerTool: ToolDefinition<ComputerInputT, MultimodalToolResult> 
   },
   // Looks side by side; hands one after another, in the order given.
   concurrent: (input) => input.op === 'windows' || input.op === 'look',
+  // Each request has its own limit on the way to the machine (looks 30 s,
+  // hands 180 s); this one sits above them, so that their answer, not the
+  // engine's general 30 s, ends a call (that cut long typing off while it
+  // went on).
+  defaultTimeoutMs: HAND_LIMIT_MS + 15_000,
   available: hasPairedMac,
   handler: run,
 };

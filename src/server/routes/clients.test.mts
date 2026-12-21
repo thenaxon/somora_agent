@@ -358,6 +358,9 @@ test('its windows: refused until the person allows them, then listed and looked 
   const text = (r: { contentBlocks: Array<{ type: string; text?: string }> }) => r.contentBlocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
   const computer = (input: Record<string, unknown>, sees = true) => computerTool.handler(input as never, ctx(sees));
   assert.equal(await computerTool.available!(ctx(true)), true, 'offered: ada may use a paired Mac');
+  // A hand may take up to 180 s on the Mac; the engine's general 30 s
+  // must not cut it off while the Mac goes on (measured 2026-12-21).
+  assert.ok((computerTool.defaultTimeoutMs ?? 0) > 180_000, 'the tool waits longer than a hand may take');
   // An app of before knows no screen.
   await assert.rejects(computer({ op: 'windows', target: 'laptop' }), /^Error: The somora app on 'laptop' is too old to use its screen; it needs version 0\.8\.$/);
   mac.set('files and commands', false, false);
