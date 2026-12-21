@@ -408,6 +408,7 @@ has no body and no identifier. Its `User-Agent` names the somora
 version, the operating system, the Node.js version, the CPU type and
 how many Macs are paired through the somora app, for example
 `somora/2026.1221.4 (linux; node/22.23.5; x64; server; clients=1)`.
+
 The answer is `{"version": "…", "note": "…"}`. The note is an optional
 sentence to all installs, 500 characters at most. It appears in the
 inbox as a message from somora.ai, as plain text, and never reaches an
