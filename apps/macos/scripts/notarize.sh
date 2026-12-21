@@ -24,14 +24,14 @@ else
   xcrun notarytool submit "$work/upload.zip" "${notary[@]}" --wait --timeout 2h --output-format json > "$work/result.json" || true
 fi
 id=$(/usr/bin/plutil -extract id raw "$work/result.json" 2>/dev/null || true)
-status=$(/usr/bin/plutil -extract status raw "$work/result.json" 2>/dev/null || true)
-if [[ -z $status ]]; then
+outcome=$(/usr/bin/plutil -extract status raw "$work/result.json" 2>/dev/null || true)
+if [[ -z $outcome ]]; then
   echo "Apple has not answered yet. Wait for it with: scripts/notarize.sh $id" >&2
   cat "$work/result.json" >&2
   exit 2
 fi
-if [[ $status != Accepted ]]; then
-  echo "Apple says: $status ($id)" >&2
+if [[ $outcome != Accepted ]]; then
+  echo "Apple says: $outcome ($id)" >&2
   xcrun notarytool log "$id" "${notary[@]}" >&2 || true
   exit 1
 fi
