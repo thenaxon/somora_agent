@@ -2,6 +2,9 @@
 # Sends a Developer ID build to Apple, staples the ticket and packs it.
 # Usage: SIGN=developer-id scripts/build.sh Release && scripts/notarize.sh
 # Writes build/dist/somora-<version>.zip, the file to hand out.
+# Apple can take hours (the first time for a new account). When the wait
+# runs out, the script says so with the submission's id; run it again as
+# scripts/notarize.sh <id> to wait for that one instead of sending anew.
 set -e
 cd "${0:A:h}/.."
 source scripts/signing.zsh
@@ -15,9 +18,18 @@ notary=(--key "$NOTARY_KEY" --key-id "${ids[1]}" --issuer "${ids[2]}")
 mkdir -p build/dist
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 /usr/bin/ditto -c -k --keepParent "$app" "$work/upload.zip"
-xcrun notarytool submit "$work/upload.zip" "${notary[@]}" --wait --timeout 30m --output-format json > "$work/result.json"
-status=$(/usr/bin/plutil -extract status raw "$work/result.json")
-id=$(/usr/bin/plutil -extract id raw "$work/result.json")
+if [[ -n ${1:-} ]]; then
+  xcrun notarytool wait "$1" "${notary[@]}" --timeout 2h --output-format json > "$work/result.json" || true
+else
+  xcrun notarytool submit "$work/upload.zip" "${notary[@]}" --wait --timeout 2h --output-format json > "$work/result.json" || true
+fi
+id=$(/usr/bin/plutil -extract id raw "$work/result.json" 2>/dev/null || true)
+status=$(/usr/bin/plutil -extract status raw "$work/result.json" 2>/dev/null || true)
+if [[ -z $status ]]; then
+  echo "Apple has not answered yet. Wait for it with: scripts/notarize.sh $id" >&2
+  cat "$work/result.json" >&2
+  exit 2
+fi
 if [[ $status != Accepted ]]; then
   echo "Apple says: $status ($id)" >&2
   xcrun notarytool log "$id" "${notary[@]}" >&2 || true
