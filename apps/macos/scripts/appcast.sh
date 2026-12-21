@@ -33,7 +33,7 @@ import re, sys
 text = open(sys.argv[1]).read().split('<!-- sparkle-signatures:')[0]
 for m in re.finditer(r'    <item>.*?</item>', text, re.S):
     if f'<sparkle:version>{sys.argv[2]}</sparkle:version>' not in m.group(0):
-        print(m.group(0)); print('\0', end='')
+        sys.stdout.write(m.group(0) + '\0')
 PY
   old=("${(@0)$(<"$work/items")}")
 fi
@@ -43,7 +43,7 @@ fi
   print -r -- '  <channel>'
   print -r -- '    <title>somora for Mac</title>'
   print -r -- "$item"
-  for o in "${(@)old[1,9]}"; do [[ -n ${o//[[:space:]]/} ]] && print -r -- "${o#$'\n'}"; done
+  for o in "${(@)old[1,9]}"; do [[ -n ${o//[[:space:]]/} ]] && print -r -- "$o"; done
   print -r -- '  </channel>'
   print -r -- '</rss>'
 } > "$work/feed.xml"
