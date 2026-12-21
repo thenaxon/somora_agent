@@ -4,6 +4,14 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
   <channel>
     <title>somora for Mac</title>
     <item>
+      <title>somora 0.13</title>
+      <pubDate>Mon, 21 Dec 2026 17:38:17 +0000</pubDate>
+      <sparkle:version>0.13</sparkle:version>
+      <sparkle:shortVersionString>0.13</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/thenaxon/somora_agent/releases/download/mac-v0.13/somora-0.13.zip" sparkle:edSignature="hARQTZQrYUf4yFy5ECi3FkqqTrzZj721aIe2tf0oa323/Qjv9c/d1kygwzwGNa+B4KQESp0WOrZmwGDuqpGxAA==" length="15544269" type="application/octet-stream"></enclosure>
+    </item>
+    <item>
       <title>somora 0.12</title>
       <pubDate>Mon, 21 Dec 2026 16:48:29 +0000</pubDate>
       <sparkle:version>0.12</sparkle:version>
@@ -13,6 +21,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: doyl/GuCaj6gCi7XXg1PIKGmWymwAAQg1DTq5/OYnGE+wiMi+c+RUEqeeZn6paZ2vTHBFRrF1YwboHeq1zZNCg==
-length: 1025
+edSignature: S1HZAtM4ap51e9jLiPulweiilumZYQWbc8PrydponilKMemkynrCWC7DuAC+FJ8c4qlPkrR944PVScY+AtFoBQ==
+length: 1606
 -->
