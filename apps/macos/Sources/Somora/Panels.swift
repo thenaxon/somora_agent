@@ -52,7 +52,7 @@ struct ConnectView: View {
             if isInstalling {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("The installer runs in Terminal. This window connects as soon as somora runs on this Mac.")
+                    Text("The installer runs in Terminal. This window connects as soon as somora runs on this Mac. Should the setup assistant end without starting it (no model chosen yet), run **somora setup** in Terminal again.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             } else {
