@@ -1,0 +1,10 @@
+.DS_Store
+build/
+DerivedData/
+xcuserdata/
+Tools/
+*.xcuserstate
+
+# Internal notes, kept local.
+private/
+.build/
