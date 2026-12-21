@@ -24,6 +24,7 @@ import { loadAttachment, type LoadedAttachment } from '../../multimodal/load.ts'
 import { samplingBody } from '../../engine/sampling.ts';
 import { pdfPagesToOpenAiContent, toOpenAiContent } from '../../multimodal/blocks.ts';
 import { renderPdfPages } from '../../multimodal/pdf-render.ts';
+import { seesToolImages } from '../../multimodal/model-image.ts';
 import { checkReadAllowed, realpathSafeAncestor, resolveLocalPath } from './policy.ts';
 import type { ToolDefinition } from '../types.ts';
 
@@ -128,9 +129,9 @@ export const analyzeFile: ToolDefinition<z.infer<typeof AnalyzeInput>, AnalyzeOu
   // capability is enough to look at one.
   available: (ctx) => {
     if (!ctx.config.vision?.worker) return false;
-    const caps = ctx.activeModel?.model.capabilities;
     // No active model (debug invoke, tests): leave it available.
-    return !caps?.includes('image');
+    if (!ctx.activeModel) return true;
+    return !seesToolImages(ctx.activeModel);
   },
   defaultTimeoutMs: 120_000,
   async handler(input, ctx): Promise<AnalyzeOutput> {

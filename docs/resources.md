@@ -75,6 +75,7 @@ Agents…**: give it a name and choose what agents may do there.
 | Nothing | see the Mac, nothing else |
 | Files | read, search and write files |
 | Files and commands | also run commands, background jobs and tmux |
+| Files, commands and screen | also see and use the windows of your apps ([below](#using-the-screen)) |
 
 The choice holds for all agents and is made on the Mac only. To keep one
 agent away, use `resources.deny` as for any resource. The app can pause
@@ -93,6 +94,33 @@ short line for the agent, for example `Sent from the person's Mac,
 resource "macbook" (connected, allows files and commands).` The agent
 then knows which machine you mean. An agent that may not use the Mac gets
 no such line.
+
+### Using the screen
+
+With **Files, commands and screen** agents can look at the windows of
+your apps and use them with the [`computer`](tools.md#a-macs-windows)
+tool: click, type, fill in fields, choose from menus, scroll and drag.
+You keep working while they do.
+
+**macOS rights.** The level needs two rights in System Settings →
+Privacy & Security: **Accessibility** and **Screen Recording**. The app
+shows each as granted or missing, with a button to the right page.
+Accessibility is a switch. For Screen Recording, macOS may not list
+somora by itself: click **+** below the list, choose somora in
+Applications, then quit and reopen somora. While a right is missing,
+the agent is told which one.
+
+| While an agent works | |
+|---|---|
+| Background | Clicks and typing go to the agent's window behind yours. Your pointer stays where it is. |
+| Keyboard focus | Should a program take it anyway, you get it back at once, and the agent is told. |
+| You are typing | A step that may come to the front waits until you pause for 3 seconds, at most 30 seconds. A step in the program you are typing in waits the same way. Then the agent is told to try again later. |
+| One at a time | Only one session uses the screen at a time, for one turn. Another agent is refused and may try again later. Looking stays open to all. |
+| Stop | **⌃⌥⌘.** (Control, Option, Command, period) stops at once, whatever app is in front. It is the same as pausing agent access: screen use and running commands end until you allow them again. Background jobs and tmux sessions keep running. |
+| Activity | One line per step: agent, program, what was done, whether in front, the result. Typed text, labels and pictures are not written there. |
+| somora itself | The app's own windows and menu are never shown to agents or used by them, so no agent can change its own level. |
+
+Pictures leave the Mac: see [Security](security.md#a-macs-screen).
 
 **See and remove.** Settings → Tools & connections lists the paired
 machines above the remote machines: connected or last seen, what they
@@ -328,7 +356,7 @@ resources:
 
 | Tool | Parameters | What it does |
 |---|---|---|
-| `resource_list` | none | Lists the resources the agent may use: `name`, `type`, `host`, `user`, `description`, `workspace` and `allowBlockedCount`, the number of `allowBlocked` entries. A paired Mac has `connected`, `last_seen` and `allows` instead of `host` and `user`. |
+| `resource_list` | none | Lists the resources the agent may use: `name`, `type`, `host`, `user`, `description`, `workspace` and `allowBlockedCount`, the number of `allowBlocked` entries. A paired Mac has `connected`, `last_seen` and `allows` instead of `host` and `user`, and `screen: true` when the `computer` tool may use its windows. |
 | `resource_test` | `name` | Connects, or reuses the open connection, and runs `whoami`, `hostname`, `uname -srm` and `uptime`. Returns `ok`, `whoami`, `hostnameRemote`, `uname`, `uptime` and `ms`, or `error` with the reason. |
 
 There are no `somora` commands for resources. You manage them in the two

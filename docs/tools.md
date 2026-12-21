@@ -39,7 +39,7 @@ window in the web client. Each tool has a switch there.
 ## The tool families
 
 Every tool carries a toolset tag. The tag groups tools for the
-per-agent switch (`toolset:<tag>`). There are 66 built-in tools, plus
+per-agent switch (`toolset:<tag>`). There are 74 built-in tools, plus
 whatever your external MCP servers bring.
 
 | Toolset | Tools | Offered when |
@@ -55,10 +55,12 @@ whatever your external MCP servers bring.
 | `skills` | 2 | always |
 | `sentinel` | 1 | always |
 | `projects` | 6 | `projects.enabled: true` |
+| `cards` | 7 | `projects.enabled: true` |
 | `image` | 2 | `imageGen.enabled: true` and at least one entry in `imageGen.models` |
 | `video` | 3 | `videoGen.enabled: true` and at least one entry in `videoGen.models` |
 | `media` | 1 | image or video generation is set up |
 | `browser` | 1 | `browser.enabled: true` |
+| `computer` | 1 | the agent may use a [paired Mac](resources.md#a-mac-paired-through-the-app) |
 | `decision` | 1 | `decisions.model` names an entry in `decisions.models` |
 | `builder` | 3 | builder agents only |
 | `mcp` | varies | servers listed under `mcp.servers` |
@@ -386,6 +388,42 @@ closing frame.
 
 `media_list` has its own toolset because the gallery is shared: an
 install with video only still needs to list what it made.
+
+### A Mac's windows
+
+Toolset `computer`. One tool, `computer`, sees and uses the windows of
+a Mac paired through the somora app, while the person there keeps
+working. The Mac must allow it: the level **Files, commands and screen**
+([Resources](resources.md#using-the-screen)). `target`, the Mac, is
+always required; there is no default machine.
+
+| `op` | What it does |
+|---|---|
+| `windows` | The open windows, each with an id such as `w4127`. `app` narrows by program. |
+| `look` | One window: its elements, one per line with an address such as `[3.12]` (look 3, element 12), and a picture. `find` narrows a long list, `picture: false` leaves the picture out. |
+| `open` | Opens a program (`app`), a file on that Mac (`file`) or a web address (`url`), in the background. `app` with `file` or `url` opens it in that program. |
+| `act` | One thing in a window: `click`, `double_click`, `right_click`, `type`, `set`, `select`, `press`, `scroll`, `drag` or `menu`. It aims at an element by address, or at a point `x`, `y` of the last picture where no element fits. |
+| `release` | Lets go of the Mac before the turn ends. |
+
+Every `act` answers with one of three results, and with what changed in
+the window, under new addresses:
+
+| Result | Meaning |
+|---|---|
+| `done` | The program shows it. |
+| `sent` | On its way, not confirmed, for example because a field does not show the value that was set. The agent looks before it repeats anything. |
+| `refused` | Nothing was sent, with the reason. |
+
+Hands go to the window in the background. Should a program take the
+keyboard focus anyway, the person gets it back at once and the answer
+says so. A dropdown (`select`), and anything with `front: true`, comes
+to the front for that one step. Using the screen belongs to the turn:
+while it runs no other session can use that Mac, and it ends with the
+turn. Looking stays open to every session.
+
+Each picture is kept on the server among the agent's files, and the
+answer names its path. A model that does not read images gets the list
+and the path, with a hint to `analyze_file`.
 
 ### Decisions
 

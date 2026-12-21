@@ -3363,6 +3363,7 @@ Machines that run the somora app and are paired with this server
 | `name` | The resource's name, or `null` when `config.yaml` has no entry for it. |
 | `connected`, `paused` | Is its line open now, and did the person pause access there. |
 | `allows` | `nothing`, `files` or `files and commands`, or `null` when it never connected. |
+| `screen` | `true` when agents may also use its screen, `false` when the app can but the person did not allow it, `null` when the app is too old or not connected now. |
 | `model`, `os`, `app` | What it is, as it said. Each may be `null`. |
 | `pairedAt`, `lastSeen` | ISO times. `lastSeen` is `null` when it never connected. |
 | `sameMachineAs` | Names of SSH resources that are the same machine. |

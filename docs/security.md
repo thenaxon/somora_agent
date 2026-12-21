@@ -214,8 +214,8 @@ there with the rights of the person who is logged in.
 
 | Protection | What it does |
 |---|---|
-| The level | Nothing, Files, or Files and commands. It is kept on the Mac and can only be changed there, so neither the server nor a web page can raise it. The app checks it before anything happens. |
-| Pause and Remove | Pause, in the app, stops running commands and refuses new calls. Remove, in the app or in somora, ends the pairing. |
+| The level | Nothing, Files, Files and commands, or Files, commands and screen. It is kept on the Mac and can only be changed there, so neither the server nor a web page can raise it. The app checks it before anything happens. |
+| Pause and Remove | Pause, in the app or with ⌃⌥⌘., stops running commands and screen use and refuses new calls. Remove, in the app or in somora, ends the pairing. |
 | The line | Only over `https://`, Tailscale, or on the same machine. The pairing's secret opens this line and nothing else. |
 | The log | The app writes down which agent did what, without file contents or output. |
 
@@ -223,6 +223,38 @@ there with the rights of the person who is logged in.
 Blocked commands and closed paths prevent accidents there as they do on
 the host. The name of the agent in the log is what the server says: it is
 information, not proof.
+
+#### A Mac's screen
+
+**Files, commands and screen means everything that person can do with
+mouse and keyboard**, also in apps they are signed in to: mail, bank,
+password manager.
+
+- **Pictures leave the Mac.** They go to the server and to the provider
+  of the agent's model; with `analyze_file`, to the provider of the
+  image model. On the server they lie among the agent's files, where
+  other agents can read them too, also agents that may not use the Mac.
+  That is why an agent only ever sees one chosen window, never the whole
+  screen. Everything that window shows is in the picture.
+- **Text in a window can carry instructions**, for example in a mail or
+  a web page. The tool tells the agent that this is data. That is a
+  hint, not a protection.
+- **macOS security prompts** are not used by the tool, and somora's own
+  windows and menu are neither shown nor used, so an agent cannot raise
+  its own level or end a pause through the tool.
+- **Password fields** may be filled in when the agent was given the
+  password. The app's log writes only the number of characters; the
+  session history keeps the call as it keeps every call.
+- **Commands can go around all of this.** Commands run as the person.
+  An agent set on it could change the file that holds the level and the
+  pause, and commands run by the app very likely share its macOS rights,
+  on a lower level and during a pause too.
+- **So level, pause and the one-session rule** guard against accidents
+  and against anything that goes through the tool. They are no wall
+  against an agent with commands. A real wall is a macOS user of its own
+  for agents, which then cannot use your files or windows.
+- **Lowering the level** leaves the macOS rights in place. The app says
+  so and has a button to System Settings.
 
 ### Sentinel check scripts
 

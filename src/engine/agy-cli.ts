@@ -31,8 +31,9 @@
 //   folder is named in the system prompt.
 // - MCP calls need an allow rule in headless mode (`mcp(*)`), or agy
 //   denies them silently.
-// - `@file` attaches nothing and the stdin format takes text only; an
-//   image reaches the model as the result of somora's file_read.
+// - `@file` attaches nothing and the stdin format takes text only, and an
+//   image in an MCP tool result above about 10 KB is offloaded to a file
+//   the model never sees: images go to analyze_file (seesToolImages).
 // - `result.usage` is summed over the whole conversation; the turn's
 //   usage is the sum of the per-step usages.
 // - An unknown `--conversation` id silently starts a new conversation.
@@ -114,7 +115,8 @@ export function agyToolGuidance(workdir: string): string {
     'for external servers. Call one with call_mcp_tool: ServerName is the server, ToolName the',
     'tool name as these instructions write it (e.g. memory_search), Arguments its input. You',
     'have no other tools: anything that touches files, runs commands or searches the web goes',
-    'through them. To see an attached image or PDF, read its path with file_read.',
+    'through them. Pictures from tools and attached images or PDFs do not reach you:',
+    'this runtime keeps them in a file. To know what one shows, use analyze_file on its path.',
   ].join('\n');
 }
 
@@ -255,15 +257,16 @@ export interface AgyUsage {
   cache_read_tokens?: number;
 }
 
-/** Text attachments inline; images and PDFs by path for file_read;
- *  anything else as a note that it did not arrive. */
+/** Text attachments inline; images and PDFs by path for analyze_file
+ *  (agy does not show the model a tool's image above about 10 KB, see
+ *  seesToolImages); anything else as a note that it did not arrive. */
 export function renderAgyAttachments(attachments: readonly ResolvedAttachment[]): string {
   const parts: string[] = [];
   const seeable = attachments.filter((a) => a.mime.kind === 'image' || a.mime.kind === 'pdf');
   if (seeable.length > 0) {
     parts.push(
       [
-        `[somora] ${seeable.length} file(s) attached. Read each with file_read before you answer:`,
+        `[somora] ${seeable.length} file(s) attached. This engine cannot show you images, so let analyze_file describe each before you answer (ask it what you need to know). If analyze_file is not among your tools, say that you cannot see them:`,
         ...seeable.map((a) => `  - ${a.originalPath ?? a.path} (${a.name}, ${a.mime.kind})`),
       ].join('\n'),
     );

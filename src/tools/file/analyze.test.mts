@@ -103,6 +103,8 @@ test('the tool is only offered to models that cannot see', async () => {
     assert.equal(await analyzeFile.available!(ctx({ activeModel: visionModel(['text']) })), true, 'text-only model gets the substitute');
     assert.equal(await analyzeFile.available!(ctx({ activeModel: visionModel(['text', 'image']) })), false, 'a model that can see never sees the tool');
     assert.equal(await analyzeFile.available!(ctx({})), true, 'unknown active model (debug invoke) keeps it');
+    const agy = { ...visionModel(['text', 'image']), provider: { engine: 'agy-cli' } } as unknown as ResolvedModel;
+    assert.equal(await analyzeFile.available!(ctx({ activeModel: agy })), true, 'agy-cli cannot show tool images, so its models get it');
     const noWorker = { ...cfg, vision: { ...cfg.vision, worker: undefined } } as unknown as Config;
     assert.equal(await analyzeFile.available!(ctx({ config: noWorker, activeModel: visionModel(['text']) })), false, 'no worker configured, no tool');
   } finally {

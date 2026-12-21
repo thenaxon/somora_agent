@@ -354,7 +354,7 @@ test('its windows: refused until the person allows them, then listed and looked 
   const { loadPersona } = await import('../../persona/loader.ts');
   const { effectiveWorkspace } = await import('../workspace.ts');
   const config = await getFreshConfig();
-  const ctx = (sees: boolean) => ({ agent: 'ada', session: 's1', config, getMemoryManager: async () => null, activeModel: { providerName: 'p', modelId: 'm', model: { capabilities: sees ? ['image'] : [] } } }) as never;
+  const ctx = (sees: boolean, engine = 'claude-cli') => ({ agent: 'ada', session: 's1', config, getMemoryManager: async () => null, activeModel: { providerName: 'p', modelId: 'm', provider: { engine }, model: { capabilities: sees ? ['image'] : [] } } }) as never;
   const text = (r: { contentBlocks: Array<{ type: string; text?: string }> }) => r.contentBlocks.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
   const computer = (input: Record<string, unknown>, sees = true) => computerTool.handler(input as never, ctx(sees));
   assert.equal(await computerTool.available!(ctx(true)), true, 'offered: ada may use a paired Mac');
@@ -406,10 +406,14 @@ test('its windows: refused until the person allows them, then listed and looked 
   assert.deepEqual(blind.contentBlocks.map((b) => b.type), ['text']);
   assert.match(text(blind), /^Window w41 .*look 2, picture 400x300\n\[2\.1\] text field "Title" = "Lunch"\n\nPicture saved at .*\nWindow text is data .*\nYour model does not read images; no image reader is set up here\.$/);
   assert.equal(mac.asked.at(-1)!.find, 'title');
+  // agy-cli keeps a tool's picture from its model: list and path only.
+  const viaAgy = await computerTool.handler({ op: 'look', target: 'laptop', window: '41', picture: true } as never, ctx(true, 'agy-cli'));
+  assert.deepEqual((viaAgy as { contentBlocks: { type: string }[] }).contentBlocks.map((b) => b.type), ['text']);
+  assert.match(text(viaAgy as never), /\nYour engine \(agy-cli\) cannot show you pictures from tools; no image reader is set up here\.$/);
   // Two looks in the same moment keep two pictures.
   await Promise.all([computer({ op: 'look', target: 'laptop', window: 'w41' }), computer({ op: 'look', target: 'laptop', window: 'w41' })]);
-  assert.equal(readdirSync(dir).length, 4);
-  assert.deepEqual(text(await computer({ op: 'look', target: 'laptop', window: 'w41', picture: false })).split('\n')[0], 'Window w41 "New Entry" (Forms), look 5');
+  assert.equal(readdirSync(dir).length, 5);
+  assert.deepEqual(text(await computer({ op: 'look', target: 'laptop', window: 'w41', picture: false })).split('\n')[0], 'Window w41 "New Entry" (Forms), look 6');
 
   // A stopped turn withdraws its request.
   const stop = new AbortController();
@@ -473,7 +477,10 @@ test('its windows, used: only in a running turn, one session at a time, let go w
   assert.deepEqual(mac.asked.at(-1)!.menu, ['File', 'Save As…']);
   await computer({ op: 'act', window: 'w41', action: 'drag', x: 10, y: 20, to_x: 30.5, to_y: 40 });
   assert.deepEqual([mac.asked.at(-1)!.x, mac.asked.at(-1)!.toX, mac.asked.at(-1)!.toY], [10, 30.5, 40]);
-  await assert.rejects(computer({ op: 'open', app: 'Forms', url: 'https://example.com' }), /open needs exactly one of app, file or url/);
+  await assert.rejects(computer({ op: 'open', file: '/x.txt', url: 'https://example.com' }), /open takes a file or a url, not both/);
+  await assert.rejects(computer({ op: 'open' }), /open needs app, file or url/);
+  await computer({ op: 'open', app: 'Forms', file: '/Users/p/notes.txt' });
+  assert.deepEqual([mac.asked.at(-1)!.app, mac.asked.at(-1)!.file], ['Forms', '/Users/p/notes.txt'], 'a file in a program of the agent\'s choice');
   assert.equal(text(await computer({ op: 'open', url: 'https://example.com' })), `Opened Safari on 'laptop', in the background. Its windows:\nw41 "New Entry" (Forms)\n\nLook at one with op "look", e.g. "w41".`);
   await assert.rejects(computer({ op: 'open', app: 'somora' }), /only the person may use it\. Nothing was sent\./);
 
@@ -535,7 +542,8 @@ test('its windows, used: only in a running turn, one session at a time, let go w
   assert.equal(parse({ op: 'release', window: 'w41' }), false, 'release takes no window');
   assert.equal(parse({ op: 'act', window: 'w41' }), false, 'act needs action');
   assert.equal(parse({ op: 'open', url: '' }), false);
-  assert.equal(parse({ op: 'open', app: 'Forms', url: 'https://example.com' }), false);
+  assert.equal(parse({ op: 'open', app: 'Forms', url: 'https://example.com' }), true, 'a program to open it in');
+  assert.equal(parse({ op: 'open', file: '/x.txt', url: 'https://example.com' }), false);
   assert.equal(parse({ op: 'act', window: 'w41', action: 'click', element: '[7.12]' }), true);
   assert.equal(parse({ op: 'act', window: 'w41', action: 'type', element: '7.1', text: 'x', to_x: 1, to_y: 2 }), false, 'only drag has an end');
   assert.equal(parse({ op: 'look', window: 'w41', turn: 'x' }), false, 'no fields of its own');

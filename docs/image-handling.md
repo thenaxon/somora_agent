@@ -83,6 +83,11 @@ worker describes each one, and its description goes into the message
 with the original path line. The description stays in the history.
 Without a vision worker, sending an image to such a model is refused.
 
+The engine `agy-cli` counts as such a model for images from tools and
+attachments, whatever its capabilities say: agy keeps an image above
+about 10 KB in a file of its own and never shows it to the model. Its
+agents use `analyze_file` instead.
+
 ## Limits
 
 | Setting | Default | Meaning |

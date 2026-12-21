@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
 import { configPath, validateConfigText } from '../../config/loader.ts';
 import type { ContentBlock } from '../../multimodal/blocks.ts';
+import { seesToolImages } from '../../multimodal/model-image.ts';
 import { agentMachine } from '../../machines/index.ts';
 import type { MultimodalToolResult, ToolContext, ToolDefinition } from '../types.ts';
 import { localList, localPatch, localRead, localSearch, localWrite } from './local.ts';
@@ -41,11 +42,11 @@ async function readImageAsContentBlock(
   /** What the model asked for — a remote file is read via a local temp copy. */
   shown: { label: string; remote: boolean } = { label: absolutePath, remote: false },
 ): Promise<MultimodalToolResult> {
-  if (!ctx.activeModel || !ctx.activeModel.model.capabilities.includes('image')) {
+  if (!seesToolImages(ctx.activeModel)) {
     throw new Error(
       `file_read: '${shown.label}' is ${mimeType} but the active model ` +
         `${ctx.activeModel ? `'${ctx.activeModel.providerName}/${ctx.activeModel.modelId}'` : '(unknown)'} ` +
-        `lacks 'image' capability. ` +
+        `${ctx.activeModel?.provider?.engine === 'agy-cli' ? 'cannot be shown images by its engine (agy-cli). ' : "lacks 'image' capability. "}` +
         (shown.remote
           ? 'analyze_file reads files on this machine only: copy the file here first, then analyze_file it, or switch to a vision-capable model.'
           : `Use analyze_file({path:"${absolutePath}"}) to dispatch to the configured vision worker, or switch to a vision-capable model.`),
@@ -83,11 +84,11 @@ async function readPdfAsContentBlocks(
   ctx: ToolContext,
   shown: { label: string; remote: boolean } = { label: absolutePath, remote: false },
 ): Promise<MultimodalToolResult> {
-  if (!ctx.activeModel || !ctx.activeModel.model.capabilities.includes('image')) {
+  if (!seesToolImages(ctx.activeModel)) {
     throw new Error(
       `file_read: '${shown.label}' is a PDF but the active model ` +
         `${ctx.activeModel ? `'${ctx.activeModel.providerName}/${ctx.activeModel.modelId}'` : '(unknown)'} ` +
-        `lacks 'image' capability (PDFs are rendered to page images and ` +
+        `${ctx.activeModel?.provider?.engine === 'agy-cli' ? 'cannot be shown images by its engine, agy-cli (PDFs are rendered to page images and ' : "lacks 'image' capability (PDFs are rendered to page images and "}` +
         `delivered as images). Use analyze_file({path:"${absolutePath}"}) ` +
         `to dispatch to the configured vision worker, or switch to a ` +
         `vision-capable model.`,

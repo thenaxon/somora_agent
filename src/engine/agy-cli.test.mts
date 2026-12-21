@@ -109,7 +109,7 @@ test('tool output loses agy\'s timestamp lines and is parsed when it is JSON', (
   assert.equal(unwrapAgyToolOutput(undefined), null);
 });
 
-test('attachments: images and PDFs by path for file_read, text inline, the rest as a note', () => {
+test('attachments: images and PDFs by path for analyze_file, text inline, the rest as a note', () => {
   const dir = mkdtempSync(join(tmpdir(), 'somora-agy-att-'));
   writeFileSync(join(dir, 'a.txt'), 'hello');
   const att = (name: string, kind: string, extra: Record<string, unknown> = {}) => ({ hash: name, path: join(dir, name), name, size: 5, mime: { kind, mimeType: 'x' }, ...extra });
@@ -118,7 +118,8 @@ test('attachments: images and PDFs by path for file_read, text inline, the rest 
     att('a.txt', 'text'),
     att('song.mp3', 'audio'),
   ] as never);
-  assert.match(out, /Read each with file_read/);
+  assert.match(out, /let analyze_file describe each/);
+  assert.doesNotMatch(out, /file_read/);
   assert.match(out, /orig\.png \(scaled\.png, image\)/, 'the full-resolution original');
   assert.match(out, /\[Attached a\.txt\]\n\nhello/);
   assert.match(out, /could not be delivered[\s\S]*song\.mp3/);

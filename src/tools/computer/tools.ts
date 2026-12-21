@@ -18,7 +18,7 @@ import { effectiveWorkspace } from '../../server/workspace.ts';
 import { clientScreen, HAND_LIMIT_MS, type ScreenActed, type ScreenElement, type ScreenHand, type ScreenLook, type ScreenOpened, type ScreenWindow } from '../../machines/client.ts';
 import { resolveVisibleResourceFresh, visibleResourcesForAgentFresh } from '../resources/visibility.ts';
 import type { ContentBlock } from '../../multimodal/blocks.ts';
-import { DEFAULT_MAX_IMAGE_EDGE } from '../../multimodal/model-image.ts';
+import { DEFAULT_MAX_IMAGE_EDGE, seesToolImages } from '../../multimodal/model-image.ts';
 import { analyzeFile } from '../file/analyze.ts';
 import type { MultimodalToolResult, ToolContext, ToolDefinition } from '../types.ts';
 
@@ -32,7 +32,7 @@ const DIRECTIONS = ['up', 'down', 'left', 'right'] as const;
 const FIELD = {
   op: 'windows | look | open | act | release',
   target: 'The Mac: name of a resource of type client (resource_list). Required, there is no default machine.',
-  app: 'windows: only windows of apps whose name contains this text. open: the program, by name ("TextEdit") or bundle id.',
+  app: 'windows: only windows of apps whose name contains this text. open: the program, by name ("TextEdit") or bundle id; with file or url, the program to open it in.',
   file: 'open: a file on that Mac, opened in its program.',
   url: 'open: a web address (http or https), opened in the default browser.',
   window: 'look, act: the window, as op "windows" names it (e.g. "w4127").',
@@ -95,13 +95,21 @@ const ComputerInput = z.object({
   for (const field of allowed.required) {
     if ((input as Record<string, unknown>)[field] === undefined) ctx.addIssue({ code: 'custom', path: [field], message: `op "${input.op}" needs ${field}` });
   }
-  if (input.op === 'open' && [input.app, input.file, input.url].filter((x) => x !== undefined).length !== 1) ctx.addIssue({ code: 'custom', path: ['app'], message: 'open needs exactly one of app, file or url' });
+  if (input.op === 'open' && openProblem(input)) ctx.addIssue({ code: 'custom', path: ['app'], message: openProblem(input)! });
   if (input.element !== undefined && input.x !== undefined) ctx.addIssue({ code: 'custom', path: ['x'], message: 'give an element or a point, not both' });
   if (input.to !== undefined && input.to_x !== undefined) ctx.addIssue({ code: 'custom', path: ['to_x'], message: 'give an element or a point, not both' });
   if (input.op === 'act' && input.action !== 'drag' && (input.to !== undefined || input.to_x !== undefined || input.to_y !== undefined)) ctx.addIssue({ code: 'custom', path: ['to'], message: 'only drag has an end' });
 });
 
 type ComputerInputT = z.infer<typeof ComputerInput>;
+
+/** open takes a program, a file or a web address, or a program with a
+ *  file or address to open in it; never a file and an address at once. */
+function openProblem(input: { app?: string; file?: string; url?: string }): string | null {
+  if (input.file !== undefined && input.url !== undefined) return 'open takes a file or a url, not both';
+  if (input.app === undefined && input.file === undefined && input.url === undefined) return 'open needs app, file or url';
+  return null;
+}
 
 /** Plain words for the roles macOS names, so that a model need not know
  *  AppKit. Anything else is shown without its `AX`. */
@@ -318,8 +326,8 @@ async function run(input: ComputerInputT, ctx: ToolContext): Promise<MultimodalT
   const maxEdge = ctx.config.attachments?.maxImageEdge ?? DEFAULT_MAX_IMAGE_EDGE;
 
   if (input.op === 'open') {
-    const what = [input.app, input.file, input.url].filter((x) => x !== undefined);
-    if (what.length !== 1) throw new Error('open needs exactly one of app, file or url.');
+    const problem = openProblem(input);
+    if (problem) throw new Error(`${problem}.`);
     const opened = await screen.open({ ...(input.app ? { app: input.app } : {}), ...(input.file ? { file: input.file } : {}), ...(input.url ? { url: input.url } : {}) }, signal);
     return textResult(openedText(opened, input.target));
   }
@@ -365,10 +373,10 @@ async function withPicture(ctx: ToolContext, text: string, bytes: Buffer | undef
   if (maxBytes && bytes.byteLength > maxBytes) {
     return textResult(`${text}\nThe picture (${bytes.byteLength} bytes) is larger than the server hands to models (attachments.maxImageBytes, ${maxBytes}); it is only in the file.`);
   }
-  const sees = ctx.activeModel?.model.capabilities.includes('image') ?? false;
-  if (!sees) {
+  if (!seesToolImages(ctx.activeModel)) {
     const reader = (await analyzeFile.available?.(ctx)) ? 'if analyze_file is among your tools, it reads it for you' : 'no image reader is set up here';
-    return textResult(`${text}\nYour model does not read images; ${reader}.`);
+    const why = ctx.activeModel?.provider?.engine === 'agy-cli' ? 'Your engine (agy-cli) cannot show you pictures from tools' : 'Your model does not read images';
+    return textResult(`${text}\n${why}; ${reader}.`);
   }
   const blocks: ContentBlock[] = [
     { type: 'text', text },
@@ -396,7 +404,7 @@ export const computerTool: ToolDefinition<ComputerInputT, MultimodalToolResult> 
     'op:"windows" {target} lists the open windows with their id (e.g. w4127). ' +
     'op:"look" {target, window} returns the elements of that window, one per line with an address like [3.12] (look 3, element 12), and a picture of the window. ' +
     'Use find to narrow a long list; picture:false when the list is enough. ' +
-    'op:"open" {target, app | file | url} opens a program, a file or a web address in the background. ' +
+    'op:"open" {target, app | file | url} opens a program, a file or a web address in the background; app with file or url opens it in that program. ' +
     'op:"act" {target, window, action, element, ...} does one thing in a window: click, double_click, right_click, type (text), set (value), select (value of a dropdown), press (keys like "cmd+s"), scroll (direction), drag (to), menu ("File > Save"). ' +
     'Aim at an element by its address; a point x,y in the last picture only where no element fits. ' +
     'Hands go to the window in the background, without disturbing the person; should a program take the keyboard focus anyway, the person gets it back at once and the answer says so. select and some others come to the front by themselves. ' +

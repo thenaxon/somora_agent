@@ -20,6 +20,7 @@ import { referenceFromBytes } from '../../imagegen/references.ts';
 import { readFile } from 'node:fs/promises';
 import type { MultimodalToolResult, ToolContext, ToolDefinition } from '../types.ts';
 import { checkImageBudget, recordImagesInTurn } from './budget.ts';
+import { seesToolImages } from '../../multimodal/model-image.ts';
 
 function imageGenEnabled(ctx: ToolContext): boolean {
   return ctx.config.imageGen?.enabled === true && (ctx.config.imageGen?.models.length ?? 0) > 0;
@@ -102,7 +103,7 @@ async function wantsImageBack(input: GenerateArgs, ctx: ToolContext): Promise<bo
 }
 
 function modelCanSeeImages(ctx: ToolContext): boolean {
-  return ctx.activeModel?.model.capabilities.includes('image') === true;
+  return seesToolImages(ctx.activeModel);
 }
 
 // TOutput left unbound (like file_read): the handler returns either a

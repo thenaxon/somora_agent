@@ -21,6 +21,19 @@ import { readDimensions } from './dimensions.ts';
 import { logger } from '../server/logger.ts';
 
 export const DEFAULT_MAX_IMAGE_EDGE = 2048;
+
+/**
+ * Does an image in a tool result reach this model? It needs the `image`
+ * capability, and an engine that passes the image on. agy-cli does not:
+ * agy keeps every image of an MCP tool result above about 10 KB in a file
+ * of its own and shows the model only "[Resource offloaded to …]"
+ * (measured 2026-12-21 with agy 1.6.1: 3 and 8 KB read, 18, 42 and 134
+ * KB not). A window or a photo is far above that, so for agy-cli images
+ * go the way of a model without vision: analyze_file.
+ */
+export function seesToolImages(m: { provider?: { engine: string }; model: { capabilities: readonly string[] } } | undefined): boolean {
+  return !!m && m.model.capabilities.includes('image') && m.provider?.engine !== 'agy-cli';
+}
 /** With scaling on, the largest source image somora reads or accepts as
  *  an upload. `attachments.maxImageBytes` then applies to what is sent. */
 export const IMAGE_SOURCE_BYTES = 50 * 1024 * 1024;
