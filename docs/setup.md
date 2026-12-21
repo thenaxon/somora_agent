@@ -39,7 +39,7 @@ works through these steps. A step that is already in place is skipped.
 | somora | `npm install -g somora`, about 1.6 GB on Linux, 1.4 GB on macOS, with the bundled engines. | No. |
 | Service | Linux: systemd user unit, enabled at boot, lingering on so it survives logout. macOS: LaunchAgent that starts at every login. | Lingering may ask. |
 | Assistant | Starts `somora setup` when a terminal is attached. | No. |
-| Mac app | On a Mac without it, offers to put the [somora Mac app](../apps/macos/README.md) into Applications. Elsewhere it names the download. | No. |
+| Mac app | On a Mac without it, offers to put the [somora Mac app](mac-app.md) into Applications. Elsewhere it names the download. | No. |
 
 Supported systems:
 
@@ -426,7 +426,7 @@ Any one of these stops the request:
 - `updateCheck.enabled: false` in `config.yaml`
 - a `CI` variable in the environment
 
-The [Mac app](../apps/macos/README.md) looks for new versions on its
+The [Mac app](mac-app.md) looks for new versions on its
 own, once a day if you allowed it at its first question: `GET
 https://somora.ai/api/mac/appcast.xml`, with a `User-Agent` such as
 `somora-mac/0.12 (macOS 27.2.1; arm64)` and nothing else. somora.ai
