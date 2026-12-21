@@ -9,6 +9,7 @@ cd "${0:A:h}/.."
 source scripts/signing.zsh
 scripts/fetch-rg.sh
 scripts/fetch-cua.sh
+scripts/fetch-sparkle.sh
 configuration=${1:-Debug}
 : ${DEVELOPER_DIR:=/Applications/Xcode-27.3.app/Contents/Developer}
 export DEVELOPER_DIR
@@ -34,6 +35,10 @@ if (( ${+sign} )); then
   $sign "$app/Contents/Helpers/rg"
   # No entitlements: Cua must not send Apple events (design §5).
   $sign "$app/Contents/Helpers/cua-driver"
+  sparkle="$app/Contents/Frameworks/Sparkle.framework"
+  $sign "$sparkle/Versions/B/Autoupdate"
+  $sign "$sparkle/Versions/B/Updater.app"
+  $sign "$sparkle"
   $sign --entitlements Config/Somora.entitlements "$app"
 fi
 codesign --verify --deep --strict "$app"

@@ -10,6 +10,11 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>somora connects to the somora server on your network.</string>
+	<!-- Updates (Sparkle): the feed, and the key every update must be signed with. -->
+	<key>SUFeedURL</key>
+	<string>https://somora.ai/api/mac/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>q9D51qPE8gb3w2aj8cty/+U+iqBNqvJe/daozqcyOAY=</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>To dictate messages and to talk with your agents.</string>
 </dict>

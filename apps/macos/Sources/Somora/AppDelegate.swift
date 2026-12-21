@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private(set) var windows: WindowCoordinator?
     private(set) var device: Device?
     private let natives = NativeWindows()
+    private let updates = Updates()
     private var noticed: [SessionRef: Task<Void, Never>] = [:]
     /// Clicked in a notice before a server was connected.
     private var wanted: Notifier.Target?
@@ -20,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make()
+        updates.start()
         do { try terminals.start() } catch { log.error("terminals open in the web client: \(error.localizedDescription, privacy: .public)") }
         let menuBar = MenuBarItem(monitor: { [weak self] in self?.monitor }, device: { [weak self] in self?.device })
         menuBar.onAgent = { [weak self] agent in
@@ -159,6 +161,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         natives.show("This Mac", DeviceView(device: device))
     }
 
+    @objc func checkForUpdates(_ sender: Any?) { updates.check() }
+
     @objc func showActivity(_ sender: Any?) {
         if let device { natives.show("Agent Activity on This Mac", resizable: true, ActivityView(device: device)) }
     }
@@ -243,6 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         switch item.action {
         case #selector(newSession(_:)): monitor?.agents.isEmpty == false
         case #selector(useThisMac(_:)), #selector(showActivity(_:)): device != nil
+        case #selector(checkForUpdates(_:)): updates.canCheck
         default: true
         }
     }

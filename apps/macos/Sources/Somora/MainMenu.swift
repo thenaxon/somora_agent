@@ -12,6 +12,7 @@ enum MainMenu {
         let main = NSMenu()
         main.addItem(submenu("somora", [
             item("About somora", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            item("Check for Updates…", #selector(AppDelegate.checkForUpdates(_:))),
             .separator(),
             item("Connect to Server…", #selector(AppDelegate.connectToServer(_:))),
             item("Use This Mac with Agents…", #selector(AppDelegate.useThisMac(_:))),

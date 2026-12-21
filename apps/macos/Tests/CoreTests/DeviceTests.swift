@@ -65,7 +65,7 @@ private func until(_ seconds: Double = 10, _ condition: () async -> Bool) async 
     @Test func names() {
         #expect(ThisMac.suggestedName("Adas MacBook Pro") == "macbook")
         #expect(ThisMac.suggestedName("Büro Rechner (2)") == "buro-rechner-2")
-        #expect(ThisMac.suggestedName("Mac\u{a0}Studio von Ada") == "mac-studio" && ThisMac.suggestedName("MacStudio von Ada") == "mac-studio")
+        #expect(ThisMac.suggestedName("Mac\u{a0}Studio von Ada") == "mac-studio" && ThisMac.suggestedName("MacMini von Ada") == "mac-mini")
         #expect(ThisMac.suggestedName("Mini Mac") == "mini-mac")
         #expect(ThisMac.suggestedName("!!") == "mac")
         #expect(ThisMac.isName("mac-studio_2") && !ThisMac.isName("a b") && !ThisMac.isName(""))

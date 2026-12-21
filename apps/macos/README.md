@@ -1,6 +1,6 @@
 # somora for Mac
 
-A Mac app for a [somora](https://github.com/thenaxon/somora) server. It shows
+A Mac app for a [somora](../../README.md) server. It shows
 the web desktop in a Mac window and adds what a browser cannot do:
 
 - **Chats in windows of their own.** The button in a chat's title bar takes it
@@ -47,9 +47,13 @@ You decide in that window what agents may use, for all of them at once:
 | Nothing | see that the Mac is there |
 | Files | read, search and write what your user can reach |
 | Files and commands | also run commands, as you would in Terminal |
+| Files, commands and screen | also see and use the windows of your apps |
 
-A command can do whatever you can do in Terminal, so the last level gives your
-agents your user account. Pausing in the menu bar stops what is running and
+A command can do whatever you can do in Terminal, so the last two levels give
+your agents your user account. The screen level needs Accessibility and Screen
+Recording in System Settings; ⌃⌥⌘. stops agents at once, whatever app is in
+front. See [Resources](../../docs/resources.md#using-the-screen) and
+[Security](../../docs/security.md#a-macs-screen). Pausing in the menu bar stops what is running and
 refuses everything else until you allow it again. Background commands and tmux
 sessions go on, also after the app has quit. The same window lists them, each
 with a button to stop it.
@@ -90,6 +94,22 @@ microphone) through new builds.
 `scripts/build.sh` uses `/Applications/Xcode-27.3.app` unless `DEVELOPER_DIR`
 names another Xcode.
 
+The first build also downloads Cua's `cua-driver`, a pinned version checked
+against its checksum, which the app uses for the screen level.
+
+### For others
+
+An app other people download has to be signed with a Developer ID and checked
+by Apple (notarized), or macOS will not open it.
+
+```bash
+SIGN=developer-id scripts/build.sh Release   # signs with the Developer ID
+scripts/notarize.sh                          # sends it to Apple, packs build/dist/somora-<version>.zip
+```
+
+Both read where the certificate and the notary key are from
+`scripts/signing.zsh`: a keychain of its own, so a build over SSH can use it.
+
 ## Check
 
 ```bash
@@ -109,5 +129,5 @@ The self check sends messages. Use a test server with the agents `ada` and
 | `Sources/SomoraTerminal` | The helper that runs in Terminal |
 | `Config`, `Resources` | Info.plist, entitlements, icons |
 
-The other side of the bridge between page and app is `web/src/lib/mac-app.ts`
-in the somora repository.
+The other side of the bridge between page and app is `web/src/lib/mac-app.ts`,
+and of the pairing `src/clients/` and `src/machines/client.ts`.

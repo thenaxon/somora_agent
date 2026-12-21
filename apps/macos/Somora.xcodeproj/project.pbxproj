@@ -22,6 +22,12 @@
 		A10000000000000000000024 /* cua-LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000023; };
 		A10000000000000000000025 /* cua-THIRD_PARTY_NOTICES.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "Tools/cua-THIRD_PARTY_NOTICES.md"; sourceTree = "<group>"; };
 		A10000000000000000000026 /* cua-THIRD_PARTY_NOTICES.md in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000025; };
+		A10000000000000000000027 /* Sparkle.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = Tools/Sparkle.framework; sourceTree = "<group>"; };
+		A10000000000000000000028 /* Sparkle.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000027; };
+		A10000000000000000000029 /* Sparkle.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000027; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy); }; };
+		A1000000000000000000002A /* Embed Frameworks */ = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 10; files = (A10000000000000000000029); name = "Embed Frameworks"; runOnlyForDeploymentPostprocessing = 0; };
+		A1000000000000000000002B /* sparkle-LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Tools/sparkle-LICENSE"; sourceTree = "<group>"; };
+		A1000000000000000000002C /* sparkle-LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000002B; };
 		A10000000000000000000015 /* Helpers */ = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = Contents/Helpers; dstSubfolderSpec = 1; files = (A10000000000000000000014, A1000000000000000000001E, A10000000000000000000022); name = Helpers; runOnlyForDeploymentPostprocessing = 0; };
 		A10000000000000000000016 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		A10000000000000000000017 = {isa = PBXContainerItemProxy; containerPortal = A10000000000000000000009; proxyType = 1; remoteGlobalIDString = A10000000000000000000019; remoteInfo = SomoraTerminal; };
@@ -45,15 +51,15 @@
 		A1000000000000000000001C /* Release */ = {isa = XCBuildConfiguration; name = Release; buildSettings = {
 			PRODUCT_NAME = "somora-terminal"; PRODUCT_MODULE_NAME = SomoraTerminal; PRODUCT_BUNDLE_IDENTIFIER = ai.somora.mac.terminal; SKIP_INSTALL = YES; CODE_SIGN_STYLE = Manual; CODE_SIGN_IDENTITY = "-"; ENABLE_HARDENED_RUNTIME = YES;
 		}; };
-		A10000000000000000000003 = {isa = PBXGroup; children = (A10000000000000000000002, A10000000000000000000010, A10000000000000000000011, A10000000000000000000012, A1000000000000000000001D, A10000000000000000000021, A1000000000000000000001F, A10000000000000000000023, A10000000000000000000025, A10000000000000000000004); sourceTree = "<group>"; };
+		A10000000000000000000003 = {isa = PBXGroup; children = (A10000000000000000000002, A10000000000000000000010, A10000000000000000000011, A10000000000000000000012, A1000000000000000000001D, A10000000000000000000021, A1000000000000000000001F, A10000000000000000000023, A10000000000000000000025, A10000000000000000000027, A1000000000000000000002B, A10000000000000000000004); sourceTree = "<group>"; };
 		A10000000000000000000004 /* Products */ = {isa = PBXGroup; children = (A10000000000000000000001, A10000000000000000000013); name = Products; sourceTree = "<group>"; };
 		A10000000000000000000005 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		A10000000000000000000006 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		A10000000000000000000007 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000020, A10000000000000000000024, A10000000000000000000026); runOnlyForDeploymentPostprocessing = 0; };
+		A10000000000000000000006 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000028); runOnlyForDeploymentPostprocessing = 0; };
+		A10000000000000000000007 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000020, A10000000000000000000024, A10000000000000000000026, A1000000000000000000002C); runOnlyForDeploymentPostprocessing = 0; };
 		A10000000000000000000008 /* Somora */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = A1000000000000000000000B;
-			buildPhases = (A10000000000000000000005, A10000000000000000000006, A10000000000000000000007, A10000000000000000000015);
+			buildPhases = (A10000000000000000000005, A10000000000000000000006, A10000000000000000000007, A10000000000000000000015, A1000000000000000000002A);
 			buildRules = ();
 			dependencies = (A10000000000000000000018);
 			fileSystemSynchronizedGroups = (A10000000000000000000002, A10000000000000000000010, A10000000000000000000012);
@@ -86,13 +92,15 @@
 			SWIFT_COMPILATION_MODE = wholemodule; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 		}; };
 		A1000000000000000000000E /* Debug */ = {isa = XCBuildConfiguration; name = Debug; buildSettings = {
-			PRODUCT_NAME = somora; PRODUCT_MODULE_NAME = Somora; PRODUCT_BUNDLE_IDENTIFIER = ai.somora.mac.debug; MARKETING_VERSION = 0.11; CURRENT_PROJECT_VERSION = 1;
+			PRODUCT_NAME = somora; PRODUCT_MODULE_NAME = Somora; PRODUCT_BUNDLE_IDENTIFIER = ai.somora.mac.debug; MARKETING_VERSION = 0.11; CURRENT_PROJECT_VERSION = "$(MARKETING_VERSION)";
+			FRAMEWORK_SEARCH_PATHS = "$(PROJECT_DIR)/Tools"; LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
 			GENERATE_INFOPLIST_FILE = YES; INFOPLIST_FILE = Config/Info.plist; INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 			ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_ENTITLEMENTS = Config/Somora.entitlements;
 			CODE_SIGN_STYLE = Manual; CODE_SIGN_IDENTITY = "-"; ENABLE_HARDENED_RUNTIME = YES;
 		}; };
 		A1000000000000000000000F /* Release */ = {isa = XCBuildConfiguration; name = Release; buildSettings = {
-			PRODUCT_NAME = somora; PRODUCT_MODULE_NAME = Somora; PRODUCT_BUNDLE_IDENTIFIER = ai.somora.mac; MARKETING_VERSION = 0.11; CURRENT_PROJECT_VERSION = 1;
+			PRODUCT_NAME = somora; PRODUCT_MODULE_NAME = Somora; PRODUCT_BUNDLE_IDENTIFIER = ai.somora.mac; MARKETING_VERSION = 0.11; CURRENT_PROJECT_VERSION = "$(MARKETING_VERSION)";
+			FRAMEWORK_SEARCH_PATHS = "$(PROJECT_DIR)/Tools"; LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
 			GENERATE_INFOPLIST_FILE = YES; INFOPLIST_FILE = Config/Info.plist; INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 			ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_ENTITLEMENTS = Config/Somora.entitlements;
 			CODE_SIGN_STYLE = Manual; CODE_SIGN_IDENTITY = "-"; ENABLE_HARDENED_RUNTIME = YES;
