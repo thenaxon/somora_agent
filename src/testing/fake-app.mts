@@ -16,6 +16,8 @@ export interface FakeApp {
   asked: Array<Record<string, unknown>>;
   /** The numbers of those the server withdrew. */
   cancelled: number[];
+  /** Who uses the screen now, as the app keeps it. */
+  control(): { agent: string; session: string; turn: string } | null;
   set(allows: Allows, paused: boolean, screen?: boolean): void;
   /** It is of the time before background commands. */
   old?: boolean;
@@ -31,6 +33,7 @@ export function fakeApp(url: string, device: string, home: string, hello: Partia
   let paused = hello.paused ?? false;
   let screen = hello.screen;
   let looks = 0;
+  let control: { agent: string; session: string; turn: string } | null = null;
   const asked: FakeApp['asked'] = [];
   const cancelled: number[] = [];
   const inputs = new Map<number, Buffer[]>();
@@ -107,10 +110,48 @@ export function fakeApp(url: string, device: string, home: string, hello: Partia
       }
       case 'screen':
         if (screen === undefined) throw Object.assign(new Error(`unknown operation ${m.op}`), { code: 'unknown-operation' });
+        if (m.action === 'open' || m.action === 'act' || m.action === 'release') return hand(m);
         return look(m);
       default:
         throw Object.assign(new Error(`unknown operation ${m.op}`), { code: 'unknown-operation' });
     }
+  }
+
+  /** One session's turn at a time, as the app keeps it. */
+  function hand(m: Record<string, any> & { id: number }): unknown {
+    const fail = (code: string, message = code) => {
+      throw Object.assign(new Error(message), { code });
+    };
+    const session = String(m.session ?? '');
+    if (m.action === 'release') {
+      const mine = !!control && control.agent === m.agent && control.session === session && !!m.turn && m.turn === control.turn;
+      if (mine) control = null;
+      return { released: mine };
+    }
+    if (!m.turn) fail('no-turn');
+    if (control && (control.agent !== m.agent || control.session !== session)) fail('busy', control.agent);
+    control = { agent: m.agent, session, turn: m.turn };
+    if (m.action === 'open') {
+      if (m.app === 'somora') fail('protected');
+      return { outcome: 'done', app: m.app ?? 'Safari', windows: [{ id: 41, app: 'Forms', title: 'New Entry', front: false, onScreen: true }] };
+    }
+    if (m.window !== 41) fail('no-window', `Window w${m.window} is closed.`);
+    if (m.element === '9.9') fail('stale', '[9.9]');
+    // A hand that takes its time.
+    if (m.verb === 'scroll') return new Promise((r) => setTimeout(() => r({ outcome: 'sent', front: false, app: 'Forms' }), 1500));
+    if (m.verb === 'select') return { outcome: 'refused', why: 'needs-front', front: false, app: 'Forms' };
+    if (m.verb === 'type') return { outcome: 'sent', arrived: 3, of: String(m.text).length, front: false, app: 'Forms', look: ++looks, changed: [{ i: 1, role: 'AXTextField', label: 'Title', value: 'Lun' }], removed: 0 };
+    const picture = m.picture ? Buffer.from(`jpeg after a hand, at most ${m.maxEdge}`) : null;
+    if (picture) data(m.id, CHANNEL.output, picture);
+    return {
+      outcome: 'done',
+      front: !!m.front,
+      app: 'Forms',
+      look: ++looks,
+      changed: [{ i: 5, role: 'AXStaticText', label: 'Saved', depth: 1, shown: true }],
+      removed: 1,
+      ...(picture ? { picture: { width: 400, height: 300, mime: 'image/jpeg' } } : {}),
+    };
   }
 
   /** Two windows: a form (w41) and one only somora shows (w99). */
@@ -242,6 +283,7 @@ export function fakeApp(url: string, device: string, home: string, hello: Partia
     ready,
     asked,
     cancelled,
+    control: () => control,
     closed: new Promise((resolve) => ws.on('close', (code, reason) => resolve({ code, reason: reason.toString() }))),
     set(a, p, sc) {
       allows = a;

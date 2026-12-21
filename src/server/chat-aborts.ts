@@ -14,9 +14,45 @@ interface ActiveTurn {
   controller: AbortController;
   startedAt: number;
   turnId?: string;
+  /** Its end was told already (on abort, before the turn unwinds). */
+  told?: boolean;
 }
 
 const active = new Map<string, ActiveTurn>();
+
+/** Told when a turn is over, however it ended. */
+export type TurnEnded = (agent: string, session: string, turnId: string) => void;
+const enders = new Set<TurnEnded>();
+
+/** Hears of every turn that ends; gives the way to stop hearing. */
+export function onTurnEnd(listener: TurnEnded): () => void {
+  enders.add(listener);
+  return () => enders.delete(listener);
+}
+
+/** The turn that runs in this session now, if one does. One that was
+ *  stopped no longer counts, though it may not have unwound yet. */
+export function runningTurn(agent: string, session: string): string | undefined {
+  const entry = active.get(key(agent, session));
+  return entry && !entry.controller.signal.aborted ? entry.turnId : undefined;
+}
+
+/** Tells of the end once, whichever comes first: the stop or the unwinding. */
+function endOf(agent: string, session: string, entry: ActiveTurn): void {
+  if (!entry.turnId || entry.told) return;
+  entry.told = true;
+  tellEnded(agent, session, entry.turnId);
+}
+
+function tellEnded(agent: string, session: string, turnId: string): void {
+  for (const ended of enders) {
+    try {
+      ended(agent, session, turnId);
+    } catch (err) {
+      logger.warn({ msg: 'chat.turn_end_listener_failed', agent, session, err: (err as Error).message });
+    }
+  }
+}
 
 function key(agent: string, session: string): string {
   return `${agent}/${session}`;
@@ -38,6 +74,8 @@ export function registerChatAbort(
   const existing = active.get(k);
   if (existing) {
     existing.controller.abort();
+    // Its own release finds the new one and stays quiet: it ends here.
+    endOf(agent, session, existing);
     logger.warn({
       msg: 'chat.abort.replaced_prior',
       agent,
@@ -46,13 +84,15 @@ export function registerChatAbort(
     });
   }
   const controller = new AbortController();
-  active.set(k, { controller, startedAt: Date.now(), ...(turnId ? { turnId } : {}) });
+  const entry: ActiveTurn = { controller, startedAt: Date.now(), ...(turnId ? { turnId } : {}) };
+  active.set(k, entry);
   return {
     signal: controller.signal,
     release: () => {
       const cur = active.get(k);
       if (cur && cur.controller === controller) {
         active.delete(k);
+        endOf(agent, session, entry);
       }
     },
   };
@@ -77,6 +117,8 @@ export function triggerChatAbort(agent: string, session: string, turnId?: string
     return { aborted: false };
   }
   entry.controller.abort();
+  // What the turn used is let go now, not only once it has unwound.
+  endOf(agent, session, entry);
   const ms_running = Date.now() - entry.startedAt;
   // Leave the entry in place — the runChatTurn finally-block calls
   // release() to remove it. Removing here would race with the

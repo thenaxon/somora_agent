@@ -41,7 +41,7 @@ export function clock(iso: string, now = new Date()): string {
 /** The refusal in words. `during`: what was going on when it ended. */
 async function explain(err: LinkError, name: string, caller: Caller, request: Request): Promise<Error> {
   if (request.op === 'screen') {
-    const screen = explainScreen(err, name);
+    const screen = explainScreen(err, name, request);
     if (screen) return screen;
   }
   const command = request.op === 'run' || request.op === 'job-start';
@@ -91,8 +91,13 @@ async function explain(err: LinkError, name: string, caller: Caller, request: Re
 }
 
 /** Refusals only the screen has; null for the ones every operation shares. */
-function explainScreen(err: LinkError, name: string): Error | null {
+function explainScreen(err: LinkError, name: string, request: Request): Error | null {
   const say = (text: string) => new Error(text);
+  const hand = request.action === 'act' || request.action === 'open';
+  if (hand) {
+    const text = explainHand(err, name);
+    if (text) return say(text);
+  }
   switch (err.code) {
     case 'no-screen':
     case 'files-only':
@@ -108,7 +113,7 @@ function explainScreen(err: LinkError, name: string): Error | null {
     case 'protected':
       return say(`macOS or somora is showing that window on '${name}', and only the person may use it. Nothing was done.`);
     case 'unknown-operation':
-      return say(`The somora app on '${name}' is too old to use its screen; it needs version ${SCREEN_APP_VERSION}.`);
+      return say(`The somora app on '${name}' is too old to use its screen; it needs version ${hand ? SCREEN_HANDS_APP_VERSION : SCREEN_APP_VERSION}.`);
     case 'stopped':
       return say(`The person paused or narrowed agent access to '${name}' while you looked. Nothing was done.`);
     case 'lost':
@@ -120,8 +125,51 @@ function explainScreen(err: LinkError, name: string): Error | null {
   }
 }
 
+/** Refusals of a hand (`open`, `act`), in words. Null: as for a look. */
+function explainHand(err: LinkError, name: string): string | null {
+  switch (err.code) {
+    case 'busy':
+      return `'${name}' is being used by ${err.message}; nothing was sent. Try again when that turn is over.`;
+    case 'no-turn':
+      return `Using the screen of '${name}' belongs to a turn, and none runs in this session; nothing was sent.`;
+    case 'person-busy':
+      return `The person is using '${name}' right now; nothing was sent. Do it in the background, or try again later.`;
+    case 'person-stepped-in':
+      return `The person took over '${name}' while it ran, and it stopped there. Look before you go on.`;
+    case 'cut-short':
+      return `The person stepped in on '${name}' while it typed, and it stopped: ${err.message} Look before you go on.`;
+    case 'stale':
+      return `${err.message} is from an earlier look, or something has changed on '${name}' since. Look again.`;
+    case 'no-look':
+      return `${err.message} The addresses come from op "look".`;
+    case 'no-element':
+      return err.message.startsWith('[') ? `${err.message} is not in that look. Use an address it lists.` : err.message;
+    case 'outside':
+    case 'not-here':
+    case 'bad-request':
+      return err.message;
+    case 'covered':
+      return `Another window is on top of that point on '${name}'; nothing was sent. Use an element instead of a point, or look again.`;
+    case 'no-app':
+      return `No program on '${name}' opens that. Nothing was opened.`;
+    case 'ENOENT':
+      return `${err.message} on '${name}'. Nothing was opened.`;
+    case 'protected':
+      return `That is somora's own window or one macOS shows for the person on '${name}'; only the person may use it. Nothing was sent.`;
+    case 'stopped':
+      return `The person stopped agents on '${name}' while it ran. It may have arrived partly; look before you repeat it, and do not go on with this Mac unless the person asks.`;
+    case 'lost':
+    case 'no-answer':
+      return `The connection to '${name}' was lost while it ran; whether it arrived is unknown. Look before you repeat it.`;
+    default:
+      return null;
+  }
+}
+
 /** The first version of the app that shows its windows to agents. */
 export const SCREEN_APP_VERSION = '0.8';
+/** The first that lets agents use them. */
+export const SCREEN_HANDS_APP_VERSION = '0.9';
 
 /** The same machine under another name, when this agent may use it. */
 async function otherWay(name: string, caller: Caller): Promise<string> {
@@ -172,7 +220,8 @@ function ask<T>(to: Opener, name: string, caller: Caller, request: Request, opts
     const withdraw = () => {
       if (!settle()) return;
       op?.cancel();
-      reject(new Error(`The turn was stopped; the request to '${name}' was withdrawn.`));
+      const hand = request.op === 'screen' && (request.action === 'act' || request.action === 'open');
+      reject(new Error(hand ? `The turn was stopped while it ran on '${name}'; it may have arrived partly.` : `The turn was stopped; the request to '${name}' was withdrawn.`));
     };
     const timer = setTimeout(() => {
       op?.cancel();
@@ -327,13 +376,73 @@ export interface ScreenLook {
   noPicture?: string;
 }
 
+/** A hand in a window, as the agent gave it. The app's side is `ScreenAct`. */
+export interface ScreenHand {
+  verb: 'click' | 'double_click' | 'right_click' | 'type' | 'set' | 'select' | 'press' | 'scroll' | 'drag' | 'menu';
+  window: number;
+  /** An address of a look: "7.12". */
+  element?: string;
+  /** A point in the last picture. */
+  x?: number;
+  y?: number;
+  to?: string;
+  toX?: number;
+  toY?: number;
+  text?: string;
+  value?: string;
+  keys?: string;
+  direction?: 'up' | 'down' | 'left' | 'right';
+  amount?: number;
+  menu?: string[];
+  front?: boolean;
+  picture?: boolean;
+}
+
+/** What became of a hand. The app's side is `ScreenActed`. */
+export interface ScreenActed {
+  /** done: the app shows it. sent: on its way, not known to have
+   *  arrived. refused: nothing was sent. */
+  outcome: 'done' | 'sent' | 'refused';
+  why?: string;
+  /** For text: how many characters arrived, of how many. */
+  arrived?: number;
+  of?: number;
+  front: boolean;
+  app: string;
+  /** The look taken after it; `changed` carries its numbers. */
+  look?: number;
+  changed?: ScreenElement[];
+  removed?: number;
+  closed?: boolean;
+  opened?: ScreenWindow[];
+  /** What a dropdown shows afterwards. */
+  shows?: string;
+  /** Typed text the field has not taken as its value yet. */
+  unfinished?: boolean;
+  picture?: { width: number; height: number; mime: string };
+  incomplete?: string;
+}
+
+export interface ScreenOpened {
+  outcome: 'done' | 'sent';
+  app: string;
+  windows: ScreenWindow[];
+}
+
 export interface MachineScreen {
   windows(filter?: { app?: string; signal?: AbortSignal }): Promise<ScreenWindow[]>;
   look(window: number, opts: { find?: string; picture: boolean; maxEdge: number; signal?: AbortSignal }): Promise<ScreenLook & { pictureBytes?: Buffer }>;
+  open(what: { app?: string; file?: string; url?: string }, opts?: { signal?: AbortSignal }): Promise<ScreenOpened>;
+  act(hand: ScreenHand, opts: { maxEdge: number; signal?: AbortSignal }): Promise<ScreenActed & { pictureBytes?: Buffer }>;
+  /** True when this session's turn had the screen and let go of it. */
+  release(opts?: { signal?: AbortSignal }): Promise<boolean>;
 }
 
 /** How long a look may take; Cua bounds its own walk well below this. */
 const LOOK_LIMIT_MS = 30_000;
+/** A hand may wait up to 30 s for the person to stop, then type in
+ *  pieces and look again. */
+const HAND_LIMIT_MS = 180_000;
 
 /** The screen of a paired Mac. The Mac decides what is allowed there. */
 export function clientScreen(name: string, resource: ClientResource, caller: Caller, to: Opener = openerFor(resource.id)): MachineScreen {
@@ -349,6 +458,15 @@ export function clientScreen(name: string, resource: ClientResource, caller: Cal
       });
       return { ...result, ...(result.picture && output.byteLength > 0 ? { pictureBytes: output } : {}) };
     },
+    open: async (what, opts = {}) =>
+      (await ask<ScreenOpened>(to, name, caller, request('open', what), { limitMs: HAND_LIMIT_MS, signal: opts.signal })).result,
+    act: async (hand, opts) => {
+      const { verb, ...rest } = hand;
+      const { result, output } = await ask<ScreenActed>(to, name, caller, request('act', { ...rest, verb, maxEdge: opts.maxEdge }), { limitMs: HAND_LIMIT_MS, signal: opts.signal });
+      return { ...result, ...(result.picture && output.byteLength > 0 ? { pictureBytes: output } : {}) };
+    },
+    release: async (opts = {}) =>
+      (await ask<{ released?: boolean }>(to, name, caller, request('release', {}), { limitMs: LOOK_LIMIT_MS, signal: opts.signal })).result.released === true,
   };
 }
 

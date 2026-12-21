@@ -4,6 +4,7 @@
 import type { WebSocket } from 'ws';
 import { getFreshConfig } from '../config/loader.ts';
 import { logger } from '../server/logger.ts';
+import { onTurnEnd, runningTurn } from '../server/chat-aborts.ts';
 import { fingerprint, knownFingerprint } from '../ssh/known-hosts.ts';
 import { Link, failed, type Operation, type OperationHandlers, type Opener } from './link.ts';
 import { ALLOWS, DEAD_MS, LinkError, PING_MS, PROTOCOL, type Allows, type FromPeer, type Hello, type Request } from './protocol.ts';
@@ -56,9 +57,21 @@ function helloOf(m: unknown): Hello | null {
   return texts && screen && h.home!.startsWith('/') && ALLOWS.includes(h.allows!) && typeof h.paused === 'boolean' && isStringList(h.programs) && isStringList(h.hostKeys) ? (h as Hello) : null;
 }
 
+/** An operation answered here, without the machine. */
+function answered(handlers: OperationHandlers, result: unknown): Operation {
+  let cancelled = false;
+  queueMicrotask(() => {
+    if (!cancelled) handlers.onDone(result);
+  });
+  return { input: () => undefined, end: () => undefined, resize: () => undefined, cancel: () => void (cancelled = true) };
+}
+
 export class ClientHub {
   readonly store: ClientStore;
   private readonly devices = new Map<string, Device>();
+  /** The machines whose screen a turn used: told when it ends. Key:
+   *  agent, session and turn. */
+  private readonly screenTurns = new Map<string, Set<string>>();
 
   constructor(store = new ClientStore()) {
     this.store = store;
@@ -211,9 +224,46 @@ export class ClientHub {
     return {
       open: (request: Request, handlers: OperationHandlers): Operation => {
         const d = this.devices.get(id);
-        return d ? d.link.open(request, handlers) : failed(handlers, new LinkError('not-connected', 'not connected', this.store.get(id)?.lastSeen));
+        if (!d) return failed(handlers, new LinkError('not-connected', 'not connected', this.store.get(id)?.lastSeen));
+        const stamped = this.stamp(id, request);
+        if (stamped) return d.link.open(stamped, handlers);
+        // Letting go without a turn: there is nothing this session holds.
+        if (request.action === 'release') return answered(handlers, { released: false });
+        return failed(handlers, new LinkError('no-turn', 'no turn runs'));
       },
     };
+  }
+
+  /** Using a screen belongs to the turn that runs in the session now,
+   *  whichever way the tool came in; without one nothing is sent. Null
+   *  then. Whatever the request said of a turn itself does not count. */
+  private stamp(id: string, request: Request): Request | null {
+    if (request.op !== 'screen' || !['open', 'act', 'release'].includes(String(request.action))) return request;
+    // The turn and whether it ended are the server's to say.
+    const { turn: _ignored, ended: _alsoIgnored, ...rest } = request;
+    const turn = runningTurn(request.agent, request.session ?? '');
+    if (!turn) return null;
+    if (request.action === 'release') return { ...rest, turn };
+    const key = `${request.agent}\n${request.session ?? ''}\n${turn}`;
+    const used = this.screenTurns.get(key) ?? new Set<string>();
+    used.add(id);
+    this.screenTurns.set(key, used);
+    return { ...rest, turn };
+  }
+
+  /** A turn ended: the machines whose screen it used hear so, and the
+   *  screen is free for others. A machine not connected has let go of
+   *  it already. */
+  turnEnded(agent: string, session: string, turn: string): void {
+    const key = `${agent}\n${session}\n${turn}`;
+    const used = this.screenTurns.get(key);
+    if (!used) return;
+    this.screenTurns.delete(key);
+    for (const id of used) {
+      const d = this.devices.get(id);
+      if (!d) continue;
+      d.link.open({ op: 'screen', action: 'release', agent, session, turn, ended: true }, { onData: () => undefined, onDone: () => undefined, onFail: () => undefined });
+    }
   }
 
   async list(): Promise<ClientInfo[]> {
@@ -256,9 +306,14 @@ let hub: ClientHub | null = null;
 
 /** The server process calls this once; tool processes never do. */
 export function startClientHub(store?: ClientStore): ClientHub {
-  hub = new ClientHub(store);
-  return hub;
+  const made = new ClientHub(store);
+  hub = made;
+  stopHearing?.();
+  stopHearing = onTurnEnd((agent, session, turn) => made.turnEnded(agent, session, turn));
+  return made;
 }
+
+let stopHearing: (() => void) | undefined;
 
 export function clientHub(): ClientHub | null {
   return hub;
