@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>somora for Mac</title>
+    <item>
+      <title>somora 0.12</title>
+      <pubDate>Mon, 21 Dec 2026 16:48:29 +0000</pubDate>
+      <sparkle:version>0.12</sparkle:version>
+      <sparkle:shortVersionString>0.12</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/thenaxon/somora_agent/releases/download/mac-v0.12/somora-0.12.zip" sparkle:edSignature="bmYl6ZVk004bTwwBzcQT+MDsk4XLLELxz6DthExgmXSw+XVY0bLU4igYe7T6hbCd5V0bdUm7LaPQghvJbeYKAA==" length="30687574" type="application/octet-stream"></enclosure>
+    </item>
+  </channel>
+</rss><!-- sparkle-signatures:
+edSignature: doyl/GuCaj6gCi7XXg1PIKGmWymwAAQg1DTq5/OYnGE+wiMi+c+RUEqeeZn6paZ2vTHBFRrF1YwboHeq1zZNCg==
+length: 1025
+-->
