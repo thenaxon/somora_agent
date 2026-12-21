@@ -14,3 +14,6 @@ DEVID_NAME=$( [[ -f $DEVID_KEYCHAIN ]] && security find-identity -p codesigning 
 # and issuer id on two lines.
 NOTARY_KEY=$(print -l "$HOME/Library/Application Support/somora-signing/"notary-AuthKey_*.p8(N) | head -1)
 NOTARY_IDS="$HOME/Library/Application Support/somora-signing/notary-ids"
+# Sparkle's EdDSA key: every update and the feed are signed with it. Its
+# public half is SUPublicEDKey in Config/Info.plist.
+SPARKLE_KEY="$HOME/Library/Application Support/somora-signing/sparkle/private-key"
