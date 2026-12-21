@@ -14,8 +14,12 @@ configuration=${1:-Debug}
 : ${DEVELOPER_DIR:=/Applications/Xcode-27.3.app/Contents/Developer}
 export DEVELOPER_DIR
 xcodebuild -project Somora.xcodeproj -scheme Somora -configuration "$configuration" \
-  -destination 'platform=macOS,arch=arm64' -derivedDataPath ./build build -quiet
+  -destination 'platform=macOS,arch=arm64' -derivedDataPath ./build build -quiet ARCHS=arm64 ONLY_ACTIVE_ARCH=NO
 app="$PWD/build/Build/Products/$configuration/somora.app"
+# Apple silicon only: Sparkle and cua-driver come as universal binaries.
+for f in "$app"/Contents/Helpers/*(N) "$app"/Contents/Frameworks/Sparkle.framework/Versions/B/{Autoupdate,Sparkle,Updater.app/Contents/MacOS/Updater}; do
+  if [[ $(lipo -archs "$f" 2>/dev/null) == *x86_64* ]]; then lipo -thin arm64 "$f" -output "$f.thin" && mv "$f.thin" "$f"; fi
+done
 if [[ ${SIGN:-} == developer-id ]]; then
   [[ -f $DEVID_KEYCHAIN ]] || { echo "no Developer ID keychain: $DEVID_KEYCHAIN" >&2; exit 1; }
   security unlock-keychain -p "$(<"$DEVID_PASSWORD")" "$DEVID_KEYCHAIN"

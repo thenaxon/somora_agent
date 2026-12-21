@@ -92,14 +92,14 @@
 			SWIFT_COMPILATION_MODE = wholemodule; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 		}; };
 		A1000000000000000000000E /* Debug */ = {isa = XCBuildConfiguration; name = Debug; buildSettings = {
-			PRODUCT_NAME = somora; PRODUCT_MODULE_NAME = Somora; PRODUCT_BUNDLE_IDENTIFIER = ai.somora.mac.debug; MARKETING_VERSION = 0.12; CURRENT_PROJECT_VERSION = "$(MARKETING_VERSION)";
+			PRODUCT_NAME = somora; PRODUCT_MODULE_NAME = Somora; PRODUCT_BUNDLE_IDENTIFIER = ai.somora.mac.debug; MARKETING_VERSION = 0.13; CURRENT_PROJECT_VERSION = "$(MARKETING_VERSION)";
 			FRAMEWORK_SEARCH_PATHS = "$(PROJECT_DIR)/Tools"; LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
 			GENERATE_INFOPLIST_FILE = YES; INFOPLIST_FILE = Config/Info.plist; INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 			ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_ENTITLEMENTS = Config/Somora.entitlements;
 			CODE_SIGN_STYLE = Manual; CODE_SIGN_IDENTITY = "-"; ENABLE_HARDENED_RUNTIME = YES;
 		}; };
 		A1000000000000000000000F /* Release */ = {isa = XCBuildConfiguration; name = Release; buildSettings = {
-			PRODUCT_NAME = somora; PRODUCT_MODULE_NAME = Somora; PRODUCT_BUNDLE_IDENTIFIER = ai.somora.mac; MARKETING_VERSION = 0.12; CURRENT_PROJECT_VERSION = "$(MARKETING_VERSION)";
+			PRODUCT_NAME = somora; PRODUCT_MODULE_NAME = Somora; PRODUCT_BUNDLE_IDENTIFIER = ai.somora.mac; MARKETING_VERSION = 0.13; CURRENT_PROJECT_VERSION = "$(MARKETING_VERSION)";
 			FRAMEWORK_SEARCH_PATHS = "$(PROJECT_DIR)/Tools"; LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
 			GENERATE_INFOPLIST_FILE = YES; INFOPLIST_FILE = Config/Info.plist; INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 			ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_ENTITLEMENTS = Config/Somora.entitlements;

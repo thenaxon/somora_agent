@@ -17,6 +17,8 @@
 	<string>q9D51qPE8gb3w2aj8cty/+U+iqBNqvJe/daozqcyOAY=</string>
 	<key>SURequireSignedFeed</key>
 	<true/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>To dictate messages and to talk with your agents.</string>
 </dict>
