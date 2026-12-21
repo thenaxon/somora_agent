@@ -4,6 +4,10 @@ The somora app shows the web desktop of a somora server in a Mac window
 and adds what a browser cannot do. The server can run on this Mac or on
 another machine.
 
+The app is optional. Everything works without it, in the web client, the
+phone app and the terminal client, as before; nothing changes for
+installations that do not use it.
+
 - **Chats in windows of their own.** The button in a chat's title bar
   takes it out of the desktop; the one in the Mac window puts it back. A
   chat is open once: clicking the agent brings its window forward.

@@ -491,13 +491,14 @@ MAC_APP_URL="https://somora.ai/download/mac"
 # machine for agents). Elsewhere: say that Macs can join through it.
 mac_app() {
   if [ "$OS" != "darwin" ]; then
-    info "A Mac can join as a machine for your agents through the somora Mac app: $MAC_APP_URL"
+    info "Optional: a Mac can join as a machine for your agents through the somora Mac app: $MAC_APP_URL"
     return
   fi
   if [ -d /Applications/somora.app ] || [ -d "$HOME/Applications/somora.app" ]; then return; fi
   step "Mac app"
-  info "The somora app shows your agents in Mac windows, with notifications, and can let them use this Mac."
-  if [ -z "$HAVE_TTY" ] || ! confirm "Download it into Applications now?" y; then
+  info "Optional: the somora app shows your agents in Mac windows, with notifications, and can let them use this Mac."
+  info "You do not need it; the web client works without it."
+  if [ -z "$HAVE_TTY" ] || ! confirm "Download it into Applications now?" n; then
     info "Later: $MAC_APP_URL"
     return
   fi
