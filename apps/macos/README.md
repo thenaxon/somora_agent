@@ -19,9 +19,16 @@ the web desktop in a Mac window and adds what a browser cannot do:
 
 Links to other sites open in your browser.
 
+**Updates.** The app asks once whether it may look for new versions by itself,
+once a day. **somora > Check for Updates Automatically** changes that, **Check
+for Updates…** looks now. The request names only the app's version and macOS
+([what somora.ai sees](../../docs/setup.md#the-daily-update-check)).
+
 ## Sign in
 
 The app asks for the server's address and its key (`somora key` on the server).
+Without a server, **Install somora on this Mac…** in the same window runs the
+official installer in Terminal and connects as soon as somora runs.
 The link from `somora key link` can be pasted as the address; it carries the
 key. The key is kept in a file only you can read:
 `~/Library/Application Support/ai.somora.mac/keys.json`.

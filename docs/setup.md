@@ -39,6 +39,7 @@ works through these steps. A step that is already in place is skipped.
 | somora | `npm install -g somora`, about 1.6 GB on Linux, 1.4 GB on macOS, with the bundled engines. | No. |
 | Service | Linux: systemd user unit, enabled at boot, lingering on so it survives logout. macOS: LaunchAgent that starts at every login. | Lingering may ask. |
 | Assistant | Starts `somora setup` when a terminal is attached. | No. |
+| Mac app | On a Mac without it, offers to put the [somora Mac app](../apps/macos/README.md) into Applications. Elsewhere it names the download. | No. |
 
 Supported systems:
 

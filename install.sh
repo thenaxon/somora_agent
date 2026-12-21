@@ -10,6 +10,7 @@
 #   4. the somora package from npm
 #   5. the background service (systemd user unit, survives logout)
 #   6. `somora setup` — the guided first-run assistant
+#   7. on a Mac, the offer to fetch the somora Mac app
 #
 # Options (after `bash -s --`, or as environment variables):
 #   --version <v>    install this somora version     SOMORA_VERSION=<v>
@@ -475,10 +476,41 @@ finish() {
     info "Next:  ${B}somora setup${RST}   — the guided assistant (models, first agent, memory, HTTPS)"
     info "Then:  ${B}somora key link${RST}  — signs the browser and the phone in (the server asks for its key)"
   fi
+  mac_app
   if [ -n "${PATH_CHANGED:-}" ]; then
     printf '\n    %sOpen a new terminal (or run: source ~/.profile) so the `somora` command is found.%s\n' "$YLW" "$RST"
   fi
   printf '\n    Docs: https://github.com/thenaxon/somora_agent#readme   Update later: somora update\n\n'
+}
+
+# ─── 7. the Mac app ───────────────────────────────────────────────────
+
+MAC_APP_URL="https://somora.ai/download/mac"
+
+# On a Mac: offer the app (chats in windows, notifications, the Mac as a
+# machine for agents). Elsewhere: say that Macs can join through it.
+mac_app() {
+  if [ "$OS" != "darwin" ]; then
+    info "A Mac can join as a machine for your agents through the somora Mac app: $MAC_APP_URL"
+    return
+  fi
+  if [ -d /Applications/somora.app ] || [ -d "$HOME/Applications/somora.app" ]; then return; fi
+  step "Mac app"
+  info "The somora app shows your agents in Mac windows, with notifications, and can let them use this Mac."
+  if [ -z "$HAVE_TTY" ] || ! confirm "Download it into Applications now?" y; then
+    info "Later: $MAC_APP_URL"
+    return
+  fi
+  local tmp dest="/Applications"
+  [ -w "$dest" ] || { dest="$HOME/Applications"; mkdir -p "$dest"; }
+  tmp="$(mktemp -d)"
+  if fetch "$MAC_APP_URL" "$tmp/somora.zip" && /usr/bin/ditto -x -k "$tmp/somora.zip" "$dest" && [ -d "$dest/somora.app" ]; then
+    ok "somora.app is in $dest"
+    open "$dest/somora.app" 2>/dev/null || true
+  else
+    warn "the download did not work — get it from $MAC_APP_URL"
+  fi
+  rm -rf "$tmp"
 }
 
 # The somora lettering — only on a UTF-8 terminal; the compact one below
