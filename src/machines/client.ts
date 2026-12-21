@@ -420,6 +420,12 @@ export interface ScreenActed {
   shows?: string;
   /** Typed text the field has not taken as its value yet. */
   unfinished?: boolean;
+  /** set: the element does not show the value afterwards; `shows` says
+   *  what it shows. */
+  notShown?: boolean;
+  /** A hand in the background after which the program had the keyboard
+   *  focus: back (the person's window got it again) or kept. */
+  tookFocus?: 'back' | 'kept';
   picture?: { width: number; height: number; mime: string };
   incomplete?: string;
 }
@@ -428,6 +434,8 @@ export interface ScreenOpened {
   outcome: 'done' | 'sent';
   app: string;
   windows: ScreenWindow[];
+  /** As for a hand: the program took the keyboard focus. */
+  tookFocus?: 'back' | 'kept';
 }
 
 export interface MachineScreen {

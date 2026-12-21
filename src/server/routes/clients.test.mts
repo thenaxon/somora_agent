@@ -33,7 +33,7 @@ const { resourceList, resourceTest } = await import('../../tools/resources/tools
 const { execTools } = await import('../../tools/exec/tools.ts');
 const { tmux } = await import('../../tools/tmux/tools.ts');
 const { remoteFetch, remoteList, remotePatch, remoteSearch, remoteWrite } = await import('../../tools/file/remote.ts');
-const { computerTool } = await import('../../tools/computer/tools.ts');
+const { computerTool, actedText, openedText } = await import('../../tools/computer/tools.ts');
 
 setConfig(await getFreshConfig());
 const keyStore = new KeyStore();
@@ -691,4 +691,16 @@ test('which addresses are private', () => {
   for (const ip of ['100.64.0.1', '100.127.255.1', 'fd7a:115c:a1e0::1']) assert.ok(isTailscaleAddress(ip), ip);
   for (const ip of ['100.63.0.1', '100.128.0.1', '192.0.2.7', 'fd00::1', '']) assert.ok(!isTailscaleAddress(ip), ip);
   assert.ok(new ClientHub(hub.store));
+});
+
+test('a set the element does not show, and a program that took the focus, are said', () => {
+  const said = actedText({ outcome: 'sent', front: false, app: 'BBEdit', notShown: true, shows: '', tookFocus: 'back' }, 'laptop', null);
+  assert.equal(
+    said,
+    "Sent to BBEdit, not confirmed. Look before you repeat it.\nThe element does not show that value; it shows nothing. Some programs take set without using it: use type there (what is selected is replaced).\nBBEdit took the keyboard focus from the person's window; it was given back at once. Keys the person typed meanwhile may have gone to BBEdit: look before you type there.",
+  );
+  assert.match(actedText({ outcome: 'sent', front: false, app: 'Forms', notShown: true, shows: 'Hal' }, 'laptop', null), /it shows "Hal"\./);
+  assert.match(actedText({ outcome: 'done', front: false, app: 'Chrome', tookFocus: 'kept' }, 'laptop', null), /giving it back failed: the person's keys now go to Chrome\.$/);
+  assert.match(actedText({ outcome: 'sent', front: true, app: 'Forms', shows: 'Red' }, 'laptop', null), /The dropdown shows "Red"\./);
+  assert.match(openedText({ outcome: 'sent', app: 'Chrome', windows: [{ id: 4, app: 'Chrome', title: 'x' }], tookFocus: 'back' } as never, 'laptop'), /in the background\. Not confirmed .* Chrome took the keyboard focus from the person's window; it was given back at once\..* Its windows:/);
 });
