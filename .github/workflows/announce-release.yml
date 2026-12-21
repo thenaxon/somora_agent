@@ -27,6 +27,10 @@ jobs:
           SUMMARY="${NAME#*— }"
           [ "$SUMMARY" = "$NAME" ] && SUMMARY=""
           SUMMARY="${SUMMARY^}"
-          CONTENT=$(printf '## 🚀 somora %s\n%s\n\nUpdate with `somora update`\n📄 Full release notes: <%s>' "$TAG" "$SUMMARY" "$URL")
+          case "$TAG" in
+            # The Mac app (tags mac-v<version>) updates itself.
+            mac-v*) CONTENT=$(printf '## 🍎 somora for Mac %s\n%s\n\nDownload: <https://somora.ai/download/mac> · installed apps update themselves\n📄 Full release notes: <%s>' "${TAG#mac-v}" "$SUMMARY" "$URL") ;;
+            *) CONTENT=$(printf '## 🚀 somora %s\n%s\n\nUpdate with `somora update`\n📄 Full release notes: <%s>' "$TAG" "$SUMMARY" "$URL") ;;
+          esac
           jq -n --arg c "$CONTENT" '{content: $c, username: "somora releases"}' \
             | curl -fsS -H 'Content-Type: application/json' -d @- "$WEBHOOK"
