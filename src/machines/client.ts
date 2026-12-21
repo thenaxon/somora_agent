@@ -161,7 +161,7 @@ function explainHand(err: LinkError, name: string): string | null {
     case 'lost':
       return `The connection to '${name}' was lost while it ran; whether it arrived is unknown. Look before you repeat it.`;
     case 'no-answer':
-      return `It did not finish in time on '${name}' and was stopped there; part of it may have arrived. Look before you repeat it, and type long text in smaller parts.`;
+      return `'${name}' did not answer in time; it was asked to stop. Some or all of it may have arrived. Look before you repeat it, and type long text in smaller parts.`;
     default:
       return null;
   }
