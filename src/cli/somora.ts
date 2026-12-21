@@ -35,6 +35,7 @@ import {
 // Plain-ESM helper shared with bin/somora.mjs (must run on the Node we reject).
 import { glibcUpgradeHint, glibcVersion, nodeUpgradeHint, satisfiesGlibc, satisfiesNode } from '../../bin/node-version.mjs';
 import { helpAction } from './help-args.ts';
+import { ClientStore } from '../clients/store.ts';
 
 // CLI commands talk to the person on this terminal; the logger's pretty
 // stdout lines belong to the foreground server only (it gets the
@@ -665,7 +666,9 @@ function updateStatus(): UpdateCheckStatus {
   } catch {
     /* no config yet — defaults */
   }
-  return statusFrom({ version: SOMORA_VERSION, configEnabled: enabled, endpoint, surface: 'cli', state: readState(join(SOMORA_HOME, 'update-check.json')) });
+  // The server sends the request: show its line, with the paired Macs.
+  const clients = () => { try { return new ClientStore(join(SOMORA_HOME, 'clients.json')).ids().length; } catch { return 0; } };
+  return statusFrom({ version: SOMORA_VERSION, configEnabled: enabled, endpoint, surface: 'server', clients, state: readState(join(SOMORA_HOME, 'update-check.json')) });
 }
 
 /** `somora telemetry show [--json]` — the whole truth about the one

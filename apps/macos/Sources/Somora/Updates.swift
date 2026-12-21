@@ -26,6 +26,15 @@ final class Updates: NSObject {
 
     func check() { controller?.checkForUpdates(nil) }
 
+    /// Looks by itself once a day; the person's answer to Sparkle's first
+    /// question, changed later in the app menu.
+    var automatic: Bool {
+        get { controller?.updater.automaticallyChecksForUpdates ?? false }
+        set { controller?.updater.automaticallyChecksForUpdates = newValue }
+    }
+
+    var running: Bool { controller != nil }
+
     /// `somora-mac/0.12 (macOS 27.2.1; arm64)`
     static var userAgent: String {
         let app = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"

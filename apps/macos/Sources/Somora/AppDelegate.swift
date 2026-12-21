@@ -163,6 +163,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc func checkForUpdates(_ sender: Any?) { updates.check() }
 
+    @objc func toggleAutomaticUpdates(_ sender: Any?) { updates.automatic.toggle() }
+
+    private func showAutomatic(_ item: NSMenuItem) -> Bool {
+        item.state = updates.automatic ? .on : .off
+        return updates.running
+    }
+
     @objc func showActivity(_ sender: Any?) {
         if let device { natives.show("Agent Activity on This Mac", resizable: true, ActivityView(device: device)) }
     }
@@ -248,6 +255,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case #selector(newSession(_:)): monitor?.agents.isEmpty == false
         case #selector(useThisMac(_:)), #selector(showActivity(_:)): device != nil
         case #selector(checkForUpdates(_:)): updates.canCheck
+        case #selector(toggleAutomaticUpdates(_:)): showAutomatic(item)
         default: true
         }
     }

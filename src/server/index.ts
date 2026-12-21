@@ -681,12 +681,17 @@ export const TERMINAL_WS_DEAD_MS = 80_000;
 // the lifetime of the process. JSON keeps room for future fields
 // (build-time, git SHA, env name) without breaking the client.
 // The daily update check (docs/setup.md → "The daily update check").
+/** Macs paired through the app: how many there are, for the update check. */
+function pairedMacs(): number {
+  return clientHub()?.store.ids().length ?? 0;
+}
 export const updateChecker = new UpdateChecker({
   version: SOMORA_VERSION,
   endpoint: config.updateCheck.endpoint,
   statePath: joinPath(SOMORA_HOME_DIR, 'update-check.json'),
   configEnabled: config.updateCheck.enabled,
   surface: 'server',
+  clients: pairedMacs,
   log: logger,
 });
 updateChecker.start();

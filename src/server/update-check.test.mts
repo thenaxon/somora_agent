@@ -21,6 +21,10 @@ test('env wins: DO_NOT_TRACK and CI switch the check off, config after them', ()
 
 test('the User-Agent is the whole request', () => {
   assert.equal(buildUserAgent('2026.1001.2', 'server', { platform: 'linux', node: '22.23.2', arch: 'x64' }), 'somora/2026.1001.2 (linux; node/22.23.2; x64; server)');
+  const p = { platform: 'linux', node: '22.23.2', arch: 'x64' };
+  assert.equal(buildUserAgent('2026.1001.2', 'server', p, 2), 'somora/2026.1001.2 (linux; node/22.23.2; x64; server; clients=2)', 'paired Macs, last');
+  assert.equal(buildUserAgent('2026.1001.2', 'server', p, 0), 'somora/2026.1001.2 (linux; node/22.23.2; x64; server; clients=0)');
+  assert.equal(buildUserAgent('2026.1001.2', 'cli', p, 3), 'somora/2026.1001.2 (linux; node/22.23.2; x64; cli)', 'only the server says it');
 });
 
 test('answers are validated', () => {
@@ -64,12 +68,12 @@ test('one request: header only, answer kept in the state file, a failure keeps t
   const statePath = join(dir, 'update-check.json');
   const logs: string[] = [];
   const checker = new UpdateChecker({
-    version: '2026.1001.2', endpoint: `http://127.0.0.1:${port}/api/latest-version`, statePath, configEnabled: true, surface: 'server',
+    version: '2026.1001.2', endpoint: `http://127.0.0.1:${port}/api/latest-version`, statePath, configEnabled: true, surface: 'server', clients: () => 1,
     log: { info: (o) => logs.push(String(o.msg)), warn: (o) => logs.push(String(o.msg)) }, env: {},
   });
   try {
     const s = await checker.check(1_000_000);
-    assert.deepEqual(seen, [{ method: 'GET', ua: buildUserAgent('2026.1001.2', 'server'), len: undefined }], 'no body, no identifier');
+    assert.deepEqual(seen, [{ method: 'GET', ua: buildUserAgent('2026.1001.2', 'server', undefined, 1), len: undefined }], 'no body, no identifier');
     assert.equal(s.updateAvailable, true);
     assert.equal(s.latestVersion, '2026.1001.9');
     assert.equal(s.note, 'update before Friday');

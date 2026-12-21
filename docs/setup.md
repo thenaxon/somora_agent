@@ -405,7 +405,9 @@ log as `update.available`. `somora update` itself asks npm.
 
 The request is a plain `GET https://somora.ai/api/latest-version`. It
 has no body and no identifier. Its `User-Agent` names the somora
-version, the operating system, the Node.js version and the CPU type.
+version, the operating system, the Node.js version, the CPU type and
+how many Macs are paired through the somora app, for example
+`somora/2026.1221.4 (linux; node/22.23.5; x64; server; clients=1)`.
 The answer is `{"version": "…", "note": "…"}`. The note is an optional
 sentence to all installs, 500 characters at most. It appears in the
 inbox as a message from somora.ai, as plain text, and never reaches an
@@ -421,6 +423,14 @@ Any one of these stops the request:
 - `DO_NOT_TRACK=1` in the service's environment
 - `updateCheck.enabled: false` in `config.yaml`
 - a `CI` variable in the environment
+
+The [Mac app](../apps/macos/README.md) looks for new versions on its
+own, once a day if you allowed it at its first question: `GET
+https://somora.ai/api/mac/appcast.xml`, with a `User-Agent` such as
+`somora-mac/0.12 (macOS 27.2.1; arm64)` and nothing else. somora.ai
+counts app installations from it the same way. The app asks once
+whether to look by itself; **somora > Check for Updates Automatically**
+turns it on or off later. **Check for Updates…** looks once, now.
 
 `somora telemetry show` prints the request as it would be sent, why the
 check is on or off, and when it last ran. `updateCheck.endpoint` points

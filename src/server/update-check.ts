@@ -3,7 +3,8 @@
 // Once a day the server asks `GET https://somora.ai/api/latest-version`
 // whether a newer version exists and shows the answer in the clients.
 // The request carries no body and no identifier, only the program's
-// User-Agent line (version, OS, Node version, CPU, server|cli). Like
+// User-Agent line (version, OS, Node version, CPU, server|cli, and for
+// the server the number of Macs paired through the app). Like
 // any web server, somora.ai logs the request with its IP address and
 // counts installations from those logs — documented in docs/setup.md,
 // never published. Off with DO_NOT_TRACK=1, in CI, or
@@ -60,8 +61,12 @@ export function resolveUpdateCheckReason(configEnabled: boolean, env: NodeJS.Pro
   return 'enabled';
 }
 
-export function buildUserAgent(version: string, surface: UpdateSurface, p: { platform: string; node: string; arch: string } = { platform: process.platform, node: process.versions.node, arch: process.arch }): string {
-  return `somora/${version} (${p.platform}; node/${p.node}; ${p.arch}; ${surface})`;
+/** `somora/2026.1221.4 (linux; node/22.23.5; x64; server; clients=2)`.
+ *  `clients` (Macs paired through the app) only for the server, always
+ *  last: somora.ai parses this exact shape. */
+export function buildUserAgent(version: string, surface: UpdateSurface, p: { platform: string; node: string; arch: string } = { platform: process.platform, node: process.versions.node, arch: process.arch }, clients?: number): string {
+  const paired = surface === 'server' && clients !== undefined ? `; clients=${Math.max(0, Math.trunc(clients))}` : '';
+  return `somora/${version} (${p.platform}; node/${p.node}; ${p.arch}; ${surface}${paired})`;
 }
 
 /** The server's answer, validated; null when it is not usable. */
@@ -98,14 +103,14 @@ export function isDue(state: UpdateCheckState, now: number = Date.now()): boolea
   return true;
 }
 
-export function statusFrom(args: { version: string; configEnabled: boolean; endpoint: string; surface: UpdateSurface; state: UpdateCheckState; env?: NodeJS.ProcessEnv }): UpdateCheckStatus {
+export function statusFrom(args: { version: string; configEnabled: boolean; endpoint: string; surface: UpdateSurface; state: UpdateCheckState; env?: NodeJS.ProcessEnv; clients?: () => number }): UpdateCheckStatus {
   const reason = resolveUpdateCheckReason(args.configEnabled, args.env);
   const latest = args.state.latestVersion ?? null;
   return {
     enabled: reason === 'enabled',
     reason,
     endpoint: args.endpoint,
-    userAgent: buildUserAgent(args.version, args.surface),
+    userAgent: buildUserAgent(args.version, args.surface, undefined, args.clients?.()),
     lastCheckedAt: args.state.lastSuccessAt ?? null,
     latestVersion: latest,
     note: args.state.note ?? null,
@@ -119,6 +124,8 @@ export interface UpdateCheckerOpts {
   statePath: string;
   configEnabled: boolean;
   surface: UpdateSurface;
+  /** Macs paired through the app, sent as `clients=` (server only). */
+  clients?: () => number;
   log: { info(o: Record<string, unknown>): void; warn(o: Record<string, unknown>): void };
   fetchImpl?: typeof fetch;
   env?: NodeJS.ProcessEnv;
@@ -174,7 +181,7 @@ export class UpdateChecker {
     try {
       const res = await this.fetchImpl(endpoint, {
         method: 'GET',
-        headers: { 'User-Agent': buildUserAgent(this.opts.version, this.opts.surface), Accept: 'application/json' },
+        headers: { 'User-Agent': buildUserAgent(this.opts.version, this.opts.surface, undefined, this.opts.clients?.()), Accept: 'application/json' },
         redirect: 'manual',
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
