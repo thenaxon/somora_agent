@@ -137,6 +137,9 @@ export function fakeApp(url: string, device: string, home: string, hello: Partia
     }
     if (m.window !== 41) fail('no-window', `Window w${m.window} is closed.`);
     if (m.element === '9.9') fail('stale', '[9.9]');
+    // The person does not pause: in the program the hand goes to, or anywhere.
+    if (m.element === '9.8') fail('person-busy', 'Forms');
+    if (m.element === '9.7') fail('person-busy');
     // A hand that takes its time.
     if (m.verb === 'scroll') return new Promise((r) => setTimeout(() => r({ outcome: 'sent', front: false, app: 'Forms' }), 1500));
     if (m.verb === 'select') return { outcome: 'refused', why: 'needs-front', front: false, app: 'Forms' };

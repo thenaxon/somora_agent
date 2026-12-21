@@ -466,6 +466,8 @@ test('its windows, used: only in a running turn, one session at a time, let go w
   assert.match(text(await computer({ op: 'act', window: 'w41', action: 'select', element: '1.2', value: 'Green' })), /^Refused in Forms: it cannot be done with the window in the background\. Repeat it with front: true\. Nothing was sent\.$/);
   assert.equal(mac.asked.at(-1)!.value, 'Green');
   await assert.rejects(computer({ op: 'act', window: 'w41', action: 'click', element: '9.9' }), /^Error: \[9\.9\] is from an earlier look, or something has changed on 'laptop' since\. Look again\.$/);
+  await assert.rejects(computer({ op: 'act', window: 'w41', action: 'click', element: '9.8' }), /^Error: The person is working in Forms on 'laptop' right now, and a hand there could take their keyboard focus; nothing was sent\. Try again in a moment, or do something in another program meanwhile\.$/);
+  await assert.rejects(computer({ op: 'act', window: 'w41', action: 'click', element: '9.7' }), /^Error: The person is using 'laptop' right now; nothing was sent\. Do it in the background, or try again later\.$/);
   await assert.rejects(computer({ op: 'act', window: 'w41', action: 'menu', menu: 'File' }), /menu needs a path like "File > Save"/);
   await computer({ op: 'act', window: 'w41', action: 'menu', menu: 'File >  Save As…' });
   assert.deepEqual(mac.asked.at(-1)!.menu, ['File', 'Save As…']);

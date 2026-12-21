@@ -133,6 +133,8 @@ function explainHand(err: LinkError, name: string): string | null {
     case 'no-turn':
       return `Using the screen of '${name}' belongs to a turn, and none runs in this session; nothing was sent.`;
     case 'person-busy':
+      // With the program: the person works in the very program the hand goes to.
+      if (err.message && err.message !== err.code) return `The person is working in ${err.message} on '${name}' right now, and a hand there could take their keyboard focus; nothing was sent. Try again in a moment, or do something in another program meanwhile.`;
       return `The person is using '${name}' right now; nothing was sent. Do it in the background, or try again later.`;
     case 'person-stepped-in':
       return `The person took over '${name}' while it ran, and it stopped there. Look before you go on.`;
