@@ -1,6 +1,7 @@
-// The card of an open question is part of the conversation and scrolls
-// with it, so that what it is about can be read again (2026-12-20
-// report). While it is out of sight a hint leads back to it. Shared by
+// The card of an open question is the last thing in the conversation,
+// right above the input, and scrolls with it: nothing is covered and what
+// is written meanwhile stands above it (2026-12-20 and 2026-12-21
+// reports). While it is out of sight a hint leads back to it. Shared by
 // the desktop and the phone client; no React in here.
 
 /** Where the card is when it is out of sight. */
@@ -22,9 +23,9 @@ export function watchCard(scroller: Element, card: Element, onChange: (away: Car
   return () => observer.disconnect();
 }
 
-/** The message whose place the card takes: the latest call that asked
- *  exactly this. None for a question that is no call in the history (an
- *  external agent, Codex): its card stands at the end. */
+/** The call that asked exactly this, the latest one: its row waits
+ *  while the card is open. None for a question that is no call in the
+ *  history (an external agent, Codex). */
 export function askingMessage<M extends { id: string }>(messages: readonly M[], question: string | null, askedBy: (m: M) => string | undefined): string | null {
   if (!question) return null;
   for (let i = messages.length - 1; i >= 0; i -= 1) if (askedBy(messages[i]!) === question) return messages[i]!.id;

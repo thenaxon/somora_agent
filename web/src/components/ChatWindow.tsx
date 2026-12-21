@@ -568,14 +568,14 @@ export function ChatWindow({
         m.role === 'engine_meta' && (m.meta.engine === 'somora' || m.meta.itemType === 'context_compacted');
       // A question the agent asked (ask_user) is part of the conversation,
       // not an engine internal: it stays once its card is answered. While
-      // the card is still open it stands in this very place, or in the
-      // builder's panel (2026-11-14 report).
-      if (m.role === 'tool_call' && isAskUserTool(m.toolCall.tool)) return m.id !== askingId || showQuestionCard;
+      // the card is still open the question is on the card at the end of
+      // the conversation, or in the builder's panel (2026-11-14 report).
+      if (m.role === 'tool_call' && isAskUserTool(m.toolCall.tool)) return m.id !== askingId;
       if (!showTools && !isVoiceRow && !isSomoraRow && (m.role === 'tool_call' || m.role === 'tool_result' || m.role === 'engine_meta')) return false;
       if (!showMemory && m.role === 'memory_inject') return false;
       return true;
     });
-  }, [chat.messages, showTools, showMemory, askingId, showQuestionCard]);
+  }, [chat.messages, showTools, showMemory, askingId]);
 
   // Run a slash command resolved by the popup. Returns nothing — the
   // result is communicated via systemNotice (transient banner above
@@ -1552,10 +1552,7 @@ export function ChatWindow({
             no messages yet — say hi
           </div>
         ) : (
-          // One list: the card keeps what was typed when its place changes.
-          [
-            ...visibleMessages.map((m) => {
-              if (m.id === askingId && questionCard) return questionCard;
+          visibleMessages.map((m) => {
               const isPinned = pinnedMsgIds?.has(m.id) ?? false;
               const onPinClick = onPin
                 ? () => {
@@ -1591,9 +1588,7 @@ export function ChatWindow({
                   {...(onPinClick ? { onPinClick } : {})}
                 />
               );
-            }),
-            questionCard && !visibleMessages.some((m) => m.id === askingId) ? questionCard : null,
-          ]
+            })
         )}
         {chat.thinking && !chat.streaming && (
           <div className="chat-msg agent">
@@ -1612,6 +1607,10 @@ export function ChatWindow({
             </div>
           </div>
         )}
+        {/* The open question comes last, right above the input: what is
+            written meanwhile stands above it, and it scrolls with the
+            conversation (2026-12-21 report). */}
+        {questionCard}
         <div ref={bottomSentinelRef} aria-hidden="true" />
       </div>
 

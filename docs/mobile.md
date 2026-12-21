@@ -164,8 +164,9 @@ running any more, a steered message queues as usual.
 
 ### Questions from the agent
 
-A question with options appears as a card in the chat, where the agent
-asked it, and scrolls with the messages. While it is out of sight,
+A question with options appears as a card at the end of the chat, right
+above the text field. What the agent writes meanwhile appears above the
+card, and the card scrolls with the messages. While it is out of sight,
 **Open question** above the text field leads back to it. What you have
 already chosen or typed on the card stays.
 
@@ -259,7 +260,7 @@ the koala in the top-left corner to find it. It is off by default and remembered
 | `memory · N notes` line | The notes recalled for the turn, see "Recalled notes" below. Only with the memory switch on. |
 | `⇄ fallback · <model>` | A backup model answered. The tooltip names the models that failed and why. |
 | **⚠** block | The turn ended in an error. |
-| Question row | A question the agent asked you, with its options. While it is open, its card stands here instead. |
+| Question row | A question the agent asked you, with its options. It appears here once it is answered; while it is open, it is on the card at the end of the chat. |
 | `◌ history compacted …` divider | The history was compacted: before a turn, by hand, or by the engine itself. When somora compacted, the line says by how much. |
 | Link to a file | A link in a reply to a file on the server. Tap it to read the file, see "Files in chat" below. |
 | Media line | The reply produced a picture or video. The phone shows a line naming it. Open the web client to see it. |

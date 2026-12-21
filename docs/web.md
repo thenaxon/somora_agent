@@ -479,7 +479,7 @@ session too.
 | Pictures and videos under a reply | Media the turn generated. |
 | `Image from <host>` with **Show** and **Always show** | A picture from another website, held back until you allow it. See [Security](security.md#pictures-from-other-websites). |
 | Thumbnails on your message | Your attachments. |
-| Question block | A question the agent asked you, with its options. While it is open, its card stands here instead. |
+| Question block | A question the agent asked you, with its options. It appears here once it is answered; while it is open, it is on the card at the end of the conversation. |
 | Folded call record, `call · <length> · N lines · <reason>` | One voice call: open it for what you and the voice said, with interruptions, questions to the agent and notices, each with its time into the call. See [Realtime voice](realtime-voice.md#what-the-session-records). |
 
 A notice appears once when a backup model takes over and once when the
@@ -551,9 +551,10 @@ guide has the details.
 
 ### Questions from the agent
 
-When an agent asks you something with options, a card appears in the
-conversation, where the agent asked, and scrolls with the messages, so
-you can read again what it is about. While the card is out of sight,
+When an agent asks you something with options, a card appears at the
+end of the conversation, right above the input. What the agent writes
+meanwhile appears above the card, and the card scrolls with the
+messages, so nothing is covered. While the card is out of sight,
 **Open question** above the input leads back to it. What you have
 already chosen or typed on the card stays.
 

@@ -131,8 +131,8 @@ export function ChatArea({
     });
   }, [messages, questionId]);
 
-  // The card of an open question takes the place of the call that asked
-  // it, else the end of the conversation, and scrolls with it.
+  // The card of an open question stands at the end of the conversation
+  // and scrolls with it; the call that asked waits until it is answered.
   const askingId = useMemo(() => askingMessage(messages, openQuestionText, (m) => m.asked?.question), [messages, openQuestionText]);
   const questionRef = useRef<HTMLDivElement>(null);
   const [questionAway, setQuestionAway] = useState<CardAway>(null);
@@ -196,8 +196,7 @@ export function ChatArea({
             Say something to <strong>{agent}</strong>.
           </div>
         )}
-        {/* One list: the card keeps what was typed when its place changes. */}
-        {[...messages.map((m) => m.id === askingId && card ? card : m.role === 'memory' ? (
+        {messages.map((m) => m.id === askingId && card ? null : m.role === 'memory' ? (
           showMemory && m.memory ? <MemoryLine key={m.id} memory={m.memory} /> : null
         ) : m.role === 'asked' ? (
           m.asked ? <AskedQuestionRow key={m.id} asked={m.asked} /> : null
@@ -223,7 +222,7 @@ export function ChatArea({
             onAbort={onAbort}
             {...(onRecall ? { onRecall } : {})}
           />
-        )), askingId ? null : card]}
+        ))}
         {/* Typing-indicator: shown when the server is working but the
             agent hasn't started emitting text yet (model thinking,
             ToolSearch, tool_call still running). Disappears as soon
@@ -248,6 +247,9 @@ export function ChatArea({
             </div>
           </div>
         )}
+        {/* The open question comes last, right above the input: what is
+            written meanwhile stands above it (2026-12-21 report). */}
+        {card}
       </div>
       {card && questionAway && (
         <div className="open-question-hint">
