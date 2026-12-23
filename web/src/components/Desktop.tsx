@@ -45,6 +45,7 @@ import { FileViewProvider } from './FileViewContext';
 import { useStreamingKeys } from './ChatProvider';
 import { useAgents } from '../hooks/useAgents';
 import { useDreamStates } from '../hooks/useDreamStates';
+import { usePageFocused } from '../hooks/usePageFocused';
 import { useLoopState } from '../hooks/useLoopState';
 import { useWindowManager, type OpenChatArgs } from '../hooks/useWindowManager';
 import type { WindowState } from '../types/window';
@@ -64,6 +65,11 @@ export function Desktop() {
   const loopState = useLoopState();
   const dreamStates = useDreamStates();
   const wm = useWindowManager();
+  // A chat counts as looked at only while this page has the keyboard —
+  // in the Mac app the desktop may sit behind another window, and a chat
+  // already in front on it got no "seen" when the person came back
+  // (2026-12-21 report).
+  const pageFocused = usePageFocused();
   // An agent was renamed (RenameAgent): close its windows, then reload so
   // the agent list, tiles and saved layout use the new name.
   useEffect(() => {
@@ -432,7 +438,7 @@ export function Desktop() {
                 <ChatWindow
                   agent={agent}
                   sessionId={win.sessionId ?? 'main'}
-                  windowFocused={wm.focusedId === win.id}
+                  windowFocused={wm.focusedId === win.id && pageFocused}
                   onSwitchSession={(sessionId) => switchSession(win, sessionId)}
                   pinnedMsgIds={wm.pinnedMsgIds}
                   onPin={wm.openPinNote}

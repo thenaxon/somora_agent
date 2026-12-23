@@ -14,24 +14,10 @@ import { useActivityStream } from '../hooks/useActivityStream';
 import { useAgents } from '../hooks/useAgents';
 import { ActivityProvider } from './ActivityProvider';
 import { ChatWindow } from './ChatWindow';
+import { usePageFocused } from '../hooks/usePageFocused';
 import { FileViewProvider } from './FileViewContext';
 import { FileViewWindow } from './FileViewWindow';
 
-/** Whether this page has the keyboard: a window in the background must
- *  neither mark its chat as read nor pull the cursor to itself. */
-function usePageFocused(): boolean {
-  const [focused, setFocused] = useState(() => document.hasFocus());
-  useEffect(() => {
-    const update = () => setFocused(document.hasFocus());
-    window.addEventListener('focus', update);
-    window.addEventListener('blur', update);
-    return () => {
-      window.removeEventListener('focus', update);
-      window.removeEventListener('blur', update);
-    };
-  }, []);
-  return focused;
-}
 
 /** A window of its own in the app, else a tab. */
 function openBeside(view: SingleView, title: string): void {

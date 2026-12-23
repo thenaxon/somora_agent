@@ -479,6 +479,19 @@ export function ChatWindow({
     postSeen?.(agent.name, sessionId);
   }, [windowFocused, agent.name, sessionId, postSeen]);
 
+  // A reply that lands while this chat has the keyboard and is on
+  // screen has been seen — before, only a focus change marked it, so an
+  // answer arriving in the chat in front stayed "unread" (2026-12-21).
+  const windowFocusedRef = useRef(windowFocused);
+  windowFocusedRef.current = windowFocused;
+  useEffect(
+    () =>
+      subscribeTurnEvents(agent.name, sessionId, (event) => {
+        if (event === 'turn_end' && windowFocusedRef.current && document.visibilityState === 'visible') postSeen?.(agent.name, sessionId);
+      }),
+    [subscribeTurnEvents, agent.name, sessionId, postSeen],
+  );
+
   // First-time open: also mark seen even if focus jitter never fires
   // the windowFocused effect (e.g. the click that opened the window
   // landed on a child of the chat, not the titlebar).
