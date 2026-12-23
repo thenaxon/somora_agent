@@ -508,13 +508,16 @@ export class MemoryManager {
     return REPORT_ARCHIVE_DIRS.some((d) => path.startsWith(join(this.wiki!.absPath, 'logs', d) + '/'));
   }
 
-  /** Walk a directory and yield .md file paths. */
-  private async *walkMarkdown(root: string): AsyncGenerator<string> {
+  /** Walk a directory and yield .md file paths. A missing directory
+   *  yields nothing, unless it is `required`: a configured vault root
+   *  that is gone is a share that is down, not an empty vault — walking
+   *  it as empty made the sweep drop every vault/wiki row as stale. */
+  private async *walkMarkdown(root: string, required = false): AsyncGenerator<string> {
     let entries;
     try {
       entries = await readdir(root, { withFileTypes: true });
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT' && !required) return;
       throw err;
     }
     for (const e of entries) {
@@ -540,9 +543,11 @@ export class MemoryManager {
     // 'wiki' via classifySource — not via a separate walk root, since
     // the wiki lives inside the vault and would otherwise be visited
     // twice. classifySource checks wiki BEFORE vault.
+    // The vault root must be readable: if it is not, this throws before
+    // the stale-row pass below and the caller retries later.
     const roots = this.walkRoots();
     for (const root of roots) {
-      for await (const path of this.walkMarkdown(root)) {
+      for await (const path of this.walkMarkdown(root, root === this.obsidian?.vaultPath)) {
         seen.add(path);
         const source = this.classifySource(path);
         if (!source) continue;

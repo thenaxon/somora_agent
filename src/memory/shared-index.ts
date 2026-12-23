@@ -40,6 +40,7 @@ import { join } from 'node:path';
 import type { MemoryConfig } from '../config/types.ts';
 import { logger } from '../server/logger.ts';
 import { MemoryManager, type ObsidianSource, type WikiSource } from './manager.ts';
+import { retryWhileTransient } from './rescan.ts';
 import { getMeta, openMemoryDb, setMeta, type MemoryDb } from './storage.ts';
 
 const SOMORA_HOME = process.env.SOMORA_HOME ?? join(homedir(), '.somora');
@@ -85,6 +86,7 @@ export class SharedIndex {
   private error: string | undefined;
   private builtBy: string | undefined;
   private initPromise: Promise<void> | null = null;
+  private cancelBuild: (() => void) | null = null;
 
   constructor(opts: SharedIndexOptions) {
     this.opts = opts;
@@ -184,10 +186,20 @@ export class SharedIndex {
         this.state = 'building';
         setMeta(db.db, META_BUILD_STATE, 'building');
       }
-      void this.build().catch((err) => {
-        this.state = 'failed';
-        this.error = (err as Error).message;
-        logger.error({ msg: 'memory.shared_index_build_failed', err: this.error });
+      // The vault is often a network share. If it is down at boot, keep
+      // trying: a persisted-ready index stays readable meanwhile (only the
+      // catch-up is late), a first build stays `building` so agents keep
+      // reading their own rows. Only a non-transient error means `failed`.
+      this.cancelBuild = retryWhileTransient(() => this.build(), {
+        onRetry: (err, attempt, delayMs) => {
+          this.error = (err as Error).message;
+          logger.warn({ msg: 'memory.shared_index_build_retry', err: this.error, attempt, delayMs, state: this.state });
+        },
+        onGiveUp: (err) => {
+          this.state = 'failed';
+          this.error = (err as Error).message;
+          logger.error({ msg: 'memory.shared_index_build_failed', err: this.error });
+        },
       });
     } catch (err) {
       this.state = 'failed';
@@ -202,7 +214,9 @@ export class SharedIndex {
     const db = mgr.rawDb()!;
     const t0 = Date.now();
     const fileCount = (db.db.prepare(`SELECT COUNT(*) AS n FROM files`).get() as { n: number }).n;
-    if (fileCount === 0) {
+    // Seed only a first build: an index that was ready and is empty had
+    // its vault emptied by a sweep, and must not get old rows back.
+    if (fileCount === 0 && this.state !== 'ready') {
       const seeded = await this.seedFromAgentDb(db);
       if (seeded) {
         this.builtBy = `seed:${seeded.agent}`;
@@ -231,6 +245,7 @@ export class SharedIndex {
     setMeta(db.db, META_BUILD_STATE, 'ready');
     const first = this.state !== 'ready';
     this.state = 'ready';
+    this.error = undefined;
     mgr.startWatcher();
     mgr.startRescan();
     logger.info({
@@ -264,6 +279,8 @@ export class SharedIndex {
   }
 
   async close(): Promise<void> {
+    this.cancelBuild?.();
+    this.cancelBuild = null;
     if (this.manager) {
       await this.manager.close();
       this.manager = null;

@@ -99,3 +99,48 @@ export function watcherRetryDelayMs(attempt: number): number {
   const n = Math.max(1, Math.floor(attempt));
   return Math.min(30_000 * 2 ** (n - 1), 10 * 60_000);
 }
+
+export interface TransientRetryOptions {
+  /** Delay before retry number `attempt` (1-based). Default: the watcher's policy. */
+  delayMs?: (attempt: number) => number;
+  /** A transient error; the next try is scheduled `delayMs` from now. */
+  onRetry: (err: unknown, attempt: number, delayMs: number) => void;
+  /** A non-transient error; nothing more is tried. */
+  onGiveUp: (err: unknown) => void;
+}
+
+/**
+ * Runs `run` now; when it fails with a transient error (the vault share
+ * was down at boot, 2026-12-23: the shared index stayed `failed` until
+ * the next restart), tries again after a growing delay, for as long as
+ * the errors stay transient. Returns a cancel function. Timers are
+ * unref'd so a pending retry never keeps the process alive.
+ */
+export function retryWhileTransient(run: () => Promise<void>, opts: TransientRetryOptions): () => void {
+  let timer: NodeJS.Timeout | null = null;
+  let cancelled = false;
+  let attempt = 0;
+  const go = async (): Promise<void> => {
+    timer = null;
+    if (cancelled) return;
+    try {
+      await run();
+    } catch (err) {
+      if (cancelled) return;
+      if (!isTransientWatcherError(err)) {
+        opts.onGiveUp(err);
+        return;
+      }
+      attempt++;
+      const delay = (opts.delayMs ?? watcherRetryDelayMs)(attempt);
+      opts.onRetry(err, attempt, delay);
+      timer = setTimeout(() => void go(), delay);
+      timer.unref?.();
+    }
+  };
+  void go();
+  return () => {
+    cancelled = true;
+    if (timer) clearTimeout(timer);
+  };
+}
