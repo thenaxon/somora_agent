@@ -58,9 +58,39 @@ nonisolated struct Activity: Equatable, Sendable {
 
     /// The session to open for an agent: one that asks, then one with
     /// something unread, then one at work, else its main conversation.
+    /// Within each, the one with the newest reply — the id's order said
+    /// nothing about that (2026-12-21 report).
     func sessionToOpen(for agent: String) -> String {
-        func first(_ set: Set<SessionRef>) -> String? { set.filter { $0.agent == agent }.map(\.session).sorted().last }
-        return first(asking) ?? first(unread) ?? first(working) ?? "main"
+        func newest(_ set: Set<SessionRef>) -> String? {
+            set.filter { $0.agent == agent }
+                .max { (marks[$0]?.unreadAt ?? "", $0.session) < (marks[$1]?.unreadAt ?? "", $1.session) }?
+                .session
+        }
+        return newest(asking) ?? newest(unread) ?? newest(working) ?? "main"
+    }
+
+    /// Everything that holds for a session or, with `session` nil, for
+    /// any session of the agent: "asks a question", "working", "unread".
+    /// All of them, so a list does not hide unread behind working.
+    func states(of agent: String, session: String? = nil) -> [String] {
+        func has(_ set: Set<SessionRef>) -> Bool { set.contains { $0.agent == agent && (session == nil || $0.session == session) } }
+        return [(asking, "asks a question"), (working, "working"), (unread, "unread")].filter { has($0.0) }.map(\.1)
+    }
+}
+
+/// A session as the menu lists it.
+nonisolated struct RecentSession: Equatable, Sendable {
+    var id: String
+    var slug: String?
+    var isMain: Bool
+    var lastActivity: String?
+
+    var title: String { isMain ? "main" : (slug?.isEmpty == false ? slug! : id) }
+
+    /// The ones the desktop tile's menu shows for an agent: not main,
+    /// newest activity first, three of them.
+    static func pick(_ sessions: [RecentSession], limit: Int = 3) -> [RecentSession] {
+        Array(sessions.filter { !$0.isMain }.sorted { ($0.lastActivity ?? "") > ($1.lastActivity ?? "") }.prefix(limit))
     }
 }
 
@@ -127,5 +157,25 @@ nonisolated struct InboxAnnouncer {
         defer { known = Dictionary(entries.map { ($0.key, $0.firstSeen) }, uniquingKeysWith: { $1 }) }
         guard let known else { return [] }
         return entries.filter { $0.wantsAttention && known[$0.key] != $0.firstSeen }
+    }
+}
+
+/// somora's version numbers: parts compared as numbers, so 2026.1221.4 is
+/// newer than 2026.930.9 and 2026.09.29.12.
+nonisolated enum ServerVersion {
+    static func parts(_ version: String) -> [Int] {
+        version.split(separator: ".").map { Int($0.prefix { $0.isNumber }) ?? 0 }
+    }
+
+    /// Whether `have` is at least `minimum`. A server that does not say
+    /// its version (older than May 2026) is not.
+    static func satisfies(_ have: String?, minimum: String) -> Bool {
+        guard let have else { return false }
+        let a = parts(have), b = parts(minimum)
+        for i in 0..<max(a.count, b.count) {
+            let x = i < a.count ? a[i] : 0, y = i < b.count ? b[i] : 0
+            if x != y { return x > y }
+        }
+        return true
     }
 }

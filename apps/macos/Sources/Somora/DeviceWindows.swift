@@ -50,6 +50,7 @@ struct DeviceView: View {
     @State private var description = ""
     @State private var level = AgentLevel.nothing
     @State private var rights = ScreenRights.now
+    @State private var allFiles = FileRights.fullDiskAccess
     @State private var problem: String?
     @State private var isBusy = false
     @State private var isLeaving = false
@@ -66,6 +67,7 @@ struct DeviceView: View {
             while !Task.isCancelled {
                 await device.lookForLeft()
                 rights = ScreenRights.now
+                allFiles = FileRights.fullDiskAccess
                 try? await Task.sleep(for: .seconds(3))
             }
         }
@@ -116,6 +118,7 @@ struct DeviceView: View {
         }
         levels($level)
         if level == .screen { screenRights(level) }
+        if level != .nothing { fileRights }
         HStack {
             Spacer()
             if isBusy { ProgressView().controlSize(.small) }
@@ -133,6 +136,7 @@ struct DeviceView: View {
             .fixedSize(horizontal: false, vertical: true)
         levels(Binding(get: { AgentLevel(pairing) }, set: { device.set(allows: $0.allows, screen: $0 == .screen) }))
         screenRights(AgentLevel(pairing))
+        if AgentLevel(pairing) != .nothing { fileRights }
         HStack {
             Button(pairing.isPaused ? "Allow Agent Access Again" : "Pause Agent Access") { device.set(isPaused: !pairing.isPaused) }
             Spacer()
@@ -181,6 +185,25 @@ struct DeviceView: View {
                 Text("macOS keeps somora's rights to see and use the screen, and commands that agents run here can still use them.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Button("Open Settings") { NSWorkspace.shared.open(rights.accessibility ? ScreenRights.accessibilitySettings : ScreenRights.screenRecordingSettings) }.controlSize(.small)
+            }
+        }
+    }
+
+    /// Full Disk Access: optional, so not a warning when it is missing.
+    private var fileRights: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label(allFiles ? "Full Disk Access: allowed" : "Full Disk Access: not given (optional)", systemImage: allFiles ? "checkmark.circle.fill" : "folder.badge.questionmark")
+                    .foregroundStyle(allFiles ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+                Spacer()
+                if !allFiles { Button("Open Settings") { NSWorkspace.shared.open(FileRights.settings) }.controlSize(.small) }
+            }
+            if !allFiles {
+                Text("Without it, macOS asks once for each protected place an agent opens, such as Desktop, Documents, Downloads or another drive, and some places, such as Mail and Safari's data, stay closed. In Settings, turn on somora under Full Disk Access.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Files and commands of agents reach every place on this Mac that your user account can open.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }

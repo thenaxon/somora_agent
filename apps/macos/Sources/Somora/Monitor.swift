@@ -7,12 +7,21 @@ final class Monitor {
         case connecting
         case online
         case offline(String)
+        /// The server runs an older somora than this app needs (`have`
+        /// is nil when it is too old to say).
+        case serverTooOld(have: String?, need: String)
     }
+
+    /// The oldest server this app works with, from Info.plist. Raised only
+    /// when the app starts to use something a server must have.
+    static let minimumServer = Bundle.main.object(forInfoDictionaryKey: "SomoraMinimumServer") as? String ?? "0"
 
     private(set) var state = State.connecting { didSet { if state != oldValue { changed() } } }
     private(set) var activity = Activity() { didSet { if activity != oldValue { changed() } } }
     private(set) var agents: [AgentInfo] = [] { didSet { if agents != oldValue { changed() } } }
     private(set) var inbox: [InboxEntry] = [] { didSet { if inbox != oldValue { changed() } } }
+    /// Each agent's recent sessions, for the menu.
+    private(set) var recent: [String: [RecentSession]] = [:] { didSet { if recent != oldValue { changed() } } }
 
     var onChange: () -> Void = {}
     /// Signed in: the cookie for the web pages (nil when none is needed).
@@ -47,6 +56,14 @@ final class Monitor {
             do {
                 let cookie = try await client.signIn()
                 if Task.isCancelled { return }
+                // Checked on every connect: after an update, a restart, or
+                // another server, an earlier answer says nothing.
+                let have = try await client.version()
+                if !ServerVersion.satisfies(have, minimum: Self.minimumServer) {
+                    state = .serverTooOld(have: have, need: Self.minimumServer)
+                    try? await Task.sleep(for: .seconds(60))
+                    continue
+                }
                 await onSignedIn(cookie)
                 try await client.events { [self] event in
                     if event == .connected {
@@ -81,7 +98,10 @@ final class Monitor {
             while !Task.isCancelled {
                 guard let self else { return }
                 activity.listIsAskedFor()
-                if let marks = try? await client.marks(), !Task.isCancelled { activity.merge(marks) }
+                if let sessions = try? await client.sessions(), !Task.isCancelled {
+                    activity.merge(sessions.marks)
+                    recent = sessions.recent
+                }
                 if let agents = try? await client.agents(), !Task.isCancelled { self.agents = agents }
                 if let entries = try? await client.inbox(), !Task.isCancelled {
                     inbox = entries

@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             guard let self else { return }
             windows?.openChat(SessionRef(agent: agent, session: monitor?.activity.sessionToOpen(for: agent) ?? "main"))
         }
+        menuBar.onSession = { [weak self] ref in self?.windows?.openChat(ref) }
         menuBar.onDesktop = { [weak self] in self?.showDesktop(nil) }
         menuBar.onConnect = { [weak self] in self?.connectToServer(nil) }
         menuBar.onDevice = { [weak self] in self?.useThisMac(nil) }
@@ -69,6 +70,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         device?.quit()
     }
 
+    /// Told once for each server and version, not on every check.
+    private var toldTooOld: String?
+
+    static func tooOld(_ server: URL, have: String?, need: String) -> String {
+        let host = server.host() ?? "your server"
+        let running = have.map { "runs somora \($0)" } ?? "runs a somora too old to say its version"
+        return "\(host) \(running). This app needs \(need) or newer. On the computer where your somora server runs, open a terminal and run: somora update. The server restarts, and the app connects again by itself. If someone else runs the server, ask them to update it."
+    }
+
+    private func tellTooOld(_ server: URL, have: String?, need: String) {
+        let key = "\(server.absoluteString) \(have ?? "-") \(need)"
+        guard toldTooOld != key else { return }
+        toldTooOld = key
+        let alert = NSAlert()
+        alert.messageText = "Your somora server needs an update"
+        alert.informativeText = Self.tooOld(server, have: have, need: need)
+        alert.addButton(withTitle: "Copy Command")
+        alert.addButton(withTitle: "Check Again")
+        alert.addButton(withTitle: "Close")
+        NSApp.activate()
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString("somora update", forType: .string)
+        case .alertSecondButtonReturn:
+            toldTooOld = nil
+            monitor?.connect()
+        default: break
+        }
+    }
+
     @objc private func didWake() {
         monitor?.connect()
         device?.wake()
@@ -103,6 +135,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         monitor.onChange = { [weak self, weak monitor, weak windows] in
             self?.menuBar?.update()
             if case .offline(let problem) = monitor?.state { windows?.isOffline(problem) }
+            if case .serverTooOld(let have, let need) = monitor?.state {
+                windows?.isOffline(Self.tooOld(server, have: have, need: need))
+                // Not inside the state change: the alert runs its own loop.
+                DispatchQueue.main.async { self?.tellTooOld(server, have: have, need: need) }
+            }
         }
         monitor.onSignedIn = { [weak windows] cookie in await windows?.signedIn(cookie) }
         monitor.onWrongKey = { [weak self] error in self?.showConnect(server: server, problem: error.localizedDescription) }

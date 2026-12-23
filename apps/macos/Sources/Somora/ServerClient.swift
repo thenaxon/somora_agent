@@ -87,11 +87,25 @@ final class ServerClient {
 
     func agents() async throws -> [AgentInfo] { try await get("agents") }
 
-    func marks() async throws -> [SessionRef: Activity.Marks] {
-        struct Row: Decodable { var agent: String, sessionId: String, unreadAt: String?, seenAt: String? }
+    /// The sessions: what is unread, and each agent's recent ones.
+    func sessions() async throws -> (marks: [SessionRef: Activity.Marks], recent: [String: [RecentSession]]) {
+        struct Row: Decodable { var agent: String, sessionId: String, unreadAt: String?, seenAt: String?, slug: String?, isMain: Bool?, lastActivity: String? }
         struct List: Decodable { var sessions: [Row] }
         let list: List = try await get("sessions")
-        return Dictionary(list.sessions.map { (SessionRef(agent: $0.agent, session: $0.sessionId), .init(unreadAt: $0.unreadAt, seenAt: $0.seenAt)) }, uniquingKeysWith: { $1 })
+        let marks = Dictionary(list.sessions.map { (SessionRef(agent: $0.agent, session: $0.sessionId), Activity.Marks(unreadAt: $0.unreadAt, seenAt: $0.seenAt)) }, uniquingKeysWith: { $1 })
+        let recent = Dictionary(grouping: list.sessions, by: \.agent).mapValues { rows in
+            RecentSession.pick(rows.map { RecentSession(id: $0.sessionId, slug: $0.slug, isMain: $0.isMain ?? ($0.sessionId == "main"), lastActivity: $0.lastActivity) })
+        }
+        return (marks, recent)
+    }
+
+    /// The server's version, e.g. "2026.1221.4"; nil when it is too old to say.
+    func version() async throws -> String? {
+        struct Version: Decodable { var version: String }
+        let (data, response) = try await session.data(for: request("version"))
+        if (response as? HTTPURLResponse)?.statusCode == 404 { return nil }
+        try check(response, data)
+        return try JSONDecoder().decode(Version.self, from: data).version
     }
 
     func inbox() async throws -> [InboxEntry] {

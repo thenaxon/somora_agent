@@ -115,6 +115,44 @@ import Testing
         #expect(a.sessionToOpen(for: "bob") == "main")
     }
 
+    @Test func whichSessionAndWhatState() {
+        let old = SessionRef(agent: "ada", session: "20261201-090000_zeta"), new = SessionRef(agent: "ada", session: "20261220-090000_alpha")
+        var a = Activity()
+        a.apply(.turn(old, unreadAt: "2026-12-21T10:00:00Z"))
+        a.apply(.turn(new, unreadAt: "2026-12-21T09:00:00Z"))
+        // The newest reply, not the id that sorts last.
+        #expect(a.sessionToOpen(for: "ada") == old.session)
+        a.apply(.streaming(new, isStart: true))
+        // Working does not hide unread.
+        #expect(a.states(of: "ada") == ["working", "unread"])
+        #expect(a.states(of: "ada", session: new.session) == ["working", "unread"])
+        #expect(a.states(of: "bob").isEmpty)
+    }
+
+    @Test func recentSessions() {
+        let rows = [
+            RecentSession(id: "main", slug: "main", isMain: true, lastActivity: "2026-12-23"),
+            RecentSession(id: "a", slug: "alpha", isMain: false, lastActivity: "2026-12-20"),
+            RecentSession(id: "b", slug: nil, isMain: false, lastActivity: "2026-12-22"),
+            RecentSession(id: "c", slug: "gamma", isMain: false, lastActivity: nil),
+            RecentSession(id: "d", slug: "delta", isMain: false, lastActivity: "2026-12-21"),
+        ]
+        let picked = RecentSession.pick(rows)
+        #expect(picked.map(\.id) == ["b", "d", "a"])
+        #expect(picked[0].title == "b")
+        #expect(picked[1].title == "delta")
+    }
+
+    @Test func serverVersions() {
+        #expect(ServerVersion.satisfies("2026.1221.4", minimum: "2026.1221.4"))
+        #expect(ServerVersion.satisfies("2026.1221.10", minimum: "2026.1221.4"))
+        #expect(ServerVersion.satisfies("2027.105.1", minimum: "2026.1221.4"))
+        #expect(!ServerVersion.satisfies("2026.1217.1", minimum: "2026.1221.4"))
+        #expect(!ServerVersion.satisfies("2026.930.9", minimum: "2026.1221.4"))
+        #expect(!ServerVersion.satisfies(nil, minimum: "2026.1221.4"))
+        #expect(ServerVersion.satisfies("2026.1221.4", minimum: "0"))
+    }
+
     @Test func replies() {
         func e(_ kind: String, _ text: String, from: String? = nil) -> HistoryEvent { .init(kind: kind, text: text, from_agent: from) }
         #expect(ReplyNotice.text(in: [e("user_message", "hi"), e("tool_call", ""), e("assistant_message", "## Done\n\n- see [plan](/x) **now**"), e("turn_end", "")]) == "Done see plan now")

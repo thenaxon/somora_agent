@@ -7,6 +7,7 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
     private let monitor: () -> Monitor?
     private let device: () -> Device?
     var onAgent: (String) -> Void = { _ in }
+    var onSession: (SessionRef) -> Void = { _ in }
     var onDesktop: () -> Void = {}
     var onConnect: () -> Void = {}
     var onDevice: () -> Void = {}
@@ -49,7 +50,10 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
         let screen = device()?.controlling
         item.button?.image = screen == nil ? icon : Self.screenIcon
         item.button?.title = (here.isEmpty ? "" : " \(here.joined(separator: ", "))") + (online && waiting > 0 ? " \(waiting)" : "")
-        item.button?.setAccessibilityLabel((online ? "somora, \(waiting) agents with something unread" : "somora, not connected") + (here.isEmpty ? "" : ", \(here.joined(separator: " and ")) at work on this Mac") + (screen.map { ", \($0) uses the screen; Control-Option-Command-Period stops it" } ?? ""))
+        // The number counts agents with something unread or a question;
+        // say so where the pointer finds it (2026-12-21 report).
+        item.button?.toolTip = online && waiting > 0 ? "\(waiting) \(waiting == 1 ? "agent has" : "agents have") something unread or a question" : nil
+        item.button?.setAccessibilityLabel((online ? "somora, \(waiting) agents with something unread or a question" : "somora, not connected") + (here.isEmpty ? "" : ", \(here.joined(separator: " and ")) at work on this Mac") + (screen.map { ", \($0) uses the screen; Control-Option-Command-Period stops it" } ?? ""))
     }
 
     /// The agents doing something on this Mac right now.
@@ -67,17 +71,21 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
         case .connecting: "Connecting to \(host)…"
         case .online: "Connected to \(host)"
         case .offline: "\(host) does not answer"
+        case .serverTooOld(let have, let need): "\(host) needs an update (has \(have ?? "an old somora"), needs \(need))"
         }
         menu.addItem(withTitle: status, action: nil, keyEquivalent: "").isEnabled = false
         if let monitor, monitor.state == .online, !monitor.agents.isEmpty {
             menu.addItem(.separator())
+            let waiting = Set(monitor.activity.unread.union(monitor.activity.asking).map(\.agent)).count
+            if waiting > 0 {
+                menu.addItem(withTitle: "\(waiting) with something unread or a question", action: nil, keyEquivalent: "").isEnabled = false
+            }
             for agent in monitor.agents {
-                let mine = { (set: Set<SessionRef>) in set.contains { $0.agent == agent.name } }
-                let state = mine(monitor.activity.asking) ? "asks a question" : mine(monitor.activity.working) ? "working" : mine(monitor.activity.unread) ? "unread" : ""
-                let entry = NSMenuItem(title: [agent.icon, agent.name].compactMap(\.self).joined(separator: " "), action: #selector(openAgent(_:)), keyEquivalent: "")
-                if !state.isEmpty { entry.badge = NSMenuItemBadge(string: state) }
-                entry.target = self
-                entry.representedObject = agent.name
+                // Every state, not the first: working hid unread before.
+                let states = monitor.activity.states(of: agent.name)
+                let entry = NSMenuItem(title: [agent.icon, agent.name].compactMap(\.self).joined(separator: " "), action: nil, keyEquivalent: "")
+                if !states.isEmpty { entry.badge = NSMenuItemBadge(string: states.joined(separator: " · ")) }
+                entry.submenu = sessions(of: agent.name, monitor)
                 menu.addItem(entry)
             }
         }
@@ -110,9 +118,44 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
         menu.addItem(withTitle: "Quit somora", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
     }
 
+    /// An agent's submenu: open what needs the person (as a click on the
+    /// agent did before), then its recent sessions as on the desktop tile.
+    private func sessions(of agent: String, _ monitor: Monitor) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let target = monitor.activity.sessionToOpen(for: agent)
+        let recent = monitor.recent[agent] ?? []
+        let targetTitle = target == "main" ? "main" : recent.first { $0.id == target }?.title ?? target
+        let open = NSMenuItem(title: "Open \(targetTitle)", action: #selector(openAgent(_:)), keyEquivalent: "")
+        open.target = self
+        open.representedObject = agent
+        menu.addItem(open)
+        if target != "main" {
+            let main = NSMenuItem(title: "Open main", action: #selector(openSession(_:)), keyEquivalent: "")
+            main.target = self
+            main.representedObject = SessionRef(agent: agent, session: "main")
+            menu.addItem(main)
+        }
+        let others = recent.filter { $0.id != target }
+        if !others.isEmpty {
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "Recent sessions", action: nil, keyEquivalent: "").isEnabled = false
+            for session in others {
+                let entry = NSMenuItem(title: session.title, action: #selector(openSession(_:)), keyEquivalent: "")
+                let states = monitor.activity.states(of: agent, session: session.id)
+                if !states.isEmpty { entry.badge = NSMenuItemBadge(string: states.joined(separator: " · ")) }
+                entry.target = self
+                entry.representedObject = SessionRef(agent: agent, session: session.id)
+                menu.addItem(entry)
+            }
+        }
+        return menu
+    }
+
     private func add(to menu: NSMenu, _ title: String, _ action: Selector) { menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self }
 
     @objc private func openAgent(_ sender: NSMenuItem) { (sender.representedObject as? String).map(onAgent) }
+    @objc private func openSession(_ sender: NSMenuItem) { (sender.representedObject as? SessionRef).map(onSession) }
     @objc private func showDesktop() { onDesktop() }
     @objc private func connect() { onConnect() }
     @objc private func showDevice() { onDevice() }

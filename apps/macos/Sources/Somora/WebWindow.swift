@@ -196,8 +196,10 @@ final class WebWindow: NSWindowController, NSWindowDelegate, NSMenuItemValidatio
         switch content {
         case .single(.chat(let agent, let session)): return agent == ref.agent && Session.isSame(session, ref.session)
         case .desktop:
-            // The desktop stores its open windows as it goes.
-            let script = "return JSON.parse(localStorage.getItem('somora-web-layout') || '{}').windows?.filter((w) => w.kind === 'chat' && !w.minimized && w.agentName === agent).map((w) => w.sessionId ?? 'main') ?? []"
+            // The desktop stores its open windows as it goes. Only the
+            // chat in front on it counts: one behind another window is
+            // not seen, and marking it read lost a reply (2026-12-21).
+            let script = "const l = JSON.parse(localStorage.getItem('somora-web-layout') || '{}'); const w = (l.windows ?? []).find((w) => w.id === l.focusedId); return w && w.kind === 'chat' && !w.minimized && w.agentName === agent ? [w.sessionId ?? 'main'] : []"
             let open = try? await webView.callAsyncJavaScript(script, arguments: ["agent": ref.agent], in: nil, contentWorld: .page) as? [String]
             return (open ?? []).contains { Session.isSame($0, ref.session) }
         default: return false

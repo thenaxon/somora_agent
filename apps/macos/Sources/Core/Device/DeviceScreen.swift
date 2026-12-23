@@ -321,6 +321,24 @@ nonisolated struct ScreenRights: Equatable, Sendable {
     static let screenRecordingSettings = settings("ScreenCapture")
 }
 
+/// Full Disk Access. Optional: without it macOS asks once for each
+/// protected place (Desktop, Documents, Downloads, other volumes) when an
+/// agent's command first goes there, and keeps some (Mail, Safari's data)
+/// closed without asking. An app cannot ask for it; only System Settings
+/// gives it, and there is no call that tells — reading a file that only
+/// Full Disk Access opens is the test.
+nonisolated enum FileRights {
+    static var fullDiskAccess: Bool {
+        let probe = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/com.apple.TCC/TCC.db").path
+        let fd = open(probe, O_RDONLY)
+        guard fd >= 0 else { return false }
+        close(fd)
+        return true
+    }
+
+    static let settings = ScreenRights.settings("AllFiles")
+}
+
 /// A look, kept for the hands that follow it.
 nonisolated struct ScreenSeen {
     var look: Int
