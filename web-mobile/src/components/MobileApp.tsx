@@ -33,6 +33,7 @@ import { fetchVoiceStatus, useVoiceCall, type VoiceStatus } from '../../../web/s
 import { sessionKey } from '../hooks/useActivityStream';
 import { MAIN_SESSION, labelForRef, modelLabel, readLastSession, writeLastSession, type OpenSession } from '../hooks/session-pick';
 import type { SessionSummary } from '../../../web/src/lib/api';
+import type { AttachmentRef } from './AttachmentPicker';
 
 function storage(): Storage | null {
   try {
@@ -92,7 +93,7 @@ export function MobileApp() {
   // A recalled queued message travels ChatArea → recall() → here → the
   // composer. MessageInput owns its draft state, so the hand-over is a
   // nonce'd prop rather than lifting the whole draft up.
-  const [draftInject, setDraftInject] = useState<{ text: string; nonce: number } | null>(null);
+  const [draftInject, setDraftInject] = useState<{ text: string; nonce: number; append?: boolean; attachments?: AttachmentRef[] } | null>(null);
   // Work queue (header badge + bottom sheet): the /work snapshot of the
   // open session, refetched on queue-moving SSE events
   // and every 3 s while the sheet is open.
@@ -180,7 +181,10 @@ export function MobileApp() {
   // An own message whose turn failed before it began comes back to the
   // composer (it was never stored).
   const subscribeUnsent = chat.subscribeUnsent;
-  useEffect(() => subscribeUnsent((text) => setDraftInject({ text, nonce: Date.now() })), [subscribeUnsent]);
+  useEffect(
+    () => subscribeUnsent((text, attachments) => setDraftInject({ text, attachments, append: true, nonce: Date.now() })),
+    [subscribeUnsent],
+  );
 
   // An answer that lands while the session is on screen has been seen.
   const subscribeTurnEvents = chat.subscribeTurnEvents;

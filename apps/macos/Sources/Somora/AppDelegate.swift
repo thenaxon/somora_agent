@@ -25,10 +25,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         updates.start()
         do { try terminals.start() } catch { log.error("terminals open in the web client: \(error.localizedDescription, privacy: .public)") }
         let menuBar = MenuBarItem(monitor: { [weak self] in self?.monitor }, device: { [weak self] in self?.device })
-        menuBar.onAgent = { [weak self] agent in
-            guard let self else { return }
-            windows?.openChat(SessionRef(agent: agent, session: monitor?.activity.sessionToOpen(for: agent) ?? "main"))
-        }
         menuBar.onSession = { [weak self] ref in self?.windows?.openChat(ref) }
         menuBar.onDesktop = { [weak self] in self?.showDesktop(nil) }
         menuBar.onConnect = { [weak self] in self?.connectToServer(nil) }

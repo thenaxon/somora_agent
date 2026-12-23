@@ -66,6 +66,9 @@ export function visibleSessions<T extends { id: string }>(ordered: readonly T[],
 }
 
 export function isActiveModel(info: SessionModelInfo | null, m: Pick<ModelOption, 'provider' | 'id'>): boolean {
+  // A session whose own model left config.yaml has no active model: the
+  // fields then describe the agent's default, which must stay pickable.
+  if (info?.overrideMissing) return false;
   return Boolean(info && info.provider === m.provider && info.modelId === m.id);
 }
 

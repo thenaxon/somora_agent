@@ -304,6 +304,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // be announced before the HTTP response names its turnId — same race
   // as turn_queued. turnId → error text, applied once the bubble has it.
   const pendingNotStartedRef = useRef<Map<string, Map<string, string>>>(new Map());
+  // Own sends by turnId, set the moment the POST answers — the bubble's
+  // turnId tag reaches messagesRef only after a render, and an error in
+  // between must still find its message (Codex review 2026-12-23).
+  const ownSendsRef = useRef<
+    Map<string, Map<string, { id: string; text: string; attachments: Array<{ hash: string; name: string; mime: string; size: number }> }>>
+  >(new Map());
   // Texts of messages that never started, waiting for the composer.
   const unsentRef = useRef<
     Map<string, Array<{ text: string; attachments: Array<{ hash: string; name: string; mime: string; size: number }> }>>
@@ -1085,8 +1091,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         if (!d || typeof d.message !== 'string') return;
         if (d.notStarted && d.turnId) {
           // Our own message's turn failed before it began. If the HTTP
-          // response has not tagged the bubble yet, keep it for then.
-          if (!applyNotStarted(key, d.turnId, d.message)) {
+          // response has not named its turnId yet, keep it for then.
+          const own = ownSendsRef.current.get(key)?.get(d.turnId);
+          if (own) ownSendsRef.current.get(key)?.delete(d.turnId);
+          if (!applyNotStarted(key, d.turnId, d.message, own)) {
             let perSession = pendingNotStartedRef.current.get(key);
             if (!perSession) {
               perSession = new Map();
@@ -1640,16 +1648,25 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             });
             return { ...prev, [key]: next };
           });
+          const own = {
+            id: localId,
+            text,
+            attachments: (attachments ?? []).map((a) => ({ hash: a.hash, name: a.name, mime: a.mime, size: a.size })),
+          };
           const failedEarly = pendingNotStartedRef.current.get(key);
           const failedMessage = failedEarly?.get(turnId);
           if (failedEarly && failedMessage !== undefined) {
             failedEarly.delete(turnId);
             if (failedEarly.size === 0) pendingNotStartedRef.current.delete(key);
-            applyNotStarted(key, turnId, failedMessage, {
-              id: localId,
-              text,
-              attachments: (attachments ?? []).map((a) => ({ hash: a.hash, name: a.name, mime: a.mime, size: a.size })),
-            });
+            applyNotStarted(key, turnId, failedMessage, own);
+          } else {
+            let perSession = ownSendsRef.current.get(key);
+            if (!perSession) {
+              perSession = new Map();
+              ownSendsRef.current.set(key, perSession);
+            }
+            perSession.set(turnId, own);
+            if (perSession.size > 50) perSession.delete(perSession.keys().next().value!);
           }
         }
       } catch (err) {

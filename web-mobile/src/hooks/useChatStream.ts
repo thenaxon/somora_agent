@@ -127,7 +127,7 @@ export interface ChatStream {
    *  began (turn_error with notStarted — e.g. the session's model is
    *  gone from config.yaml). It was never stored; the composer offers it
    *  again. Stable across renders (ref-backed). */
-  subscribeUnsent: (handler: (text: string) => void) => () => void;
+  subscribeUnsent: (handler: (text: string, attachments: AttachmentRef[]) => void) => () => void;
   /** Remove any waiting entry from the queue by its ledger id
    *  (DELETE /chat/queue/:id, no body = the person may remove
    *  anything). A human turn hands its text back for the composer;
@@ -182,15 +182,19 @@ export function useChatStream(agent: string | null, session: string = 'main'): C
   // A turn_error with notStarted can race the POST response the same
   // way: turnId → error text, applied once send() knows its turnId.
   const pendingNotStartedRef = useRef<Map<string, string>>(new Map());
-  // turnId → text of own messages, for handing a never-started one back.
-  const sentTextsRef = useRef<Map<string, string>>(new Map());
-  const unsentListenersRef = useRef<Set<(text: string) => void>>(new Set());
+  // turnId → own message, for handing a never-started one back.
+  const sentTextsRef = useRef<Map<string, { text: string; attachments: AttachmentRef[] }>>(new Map());
+  const unsentListenersRef = useRef<Set<(text: string, attachments: AttachmentRef[]) => void>>(new Set());
+  // The session on screen; a send that comes back after a switch must
+  // not touch the new one.
+  const activeKeyRef = useRef('');
+  activeKeyRef.current = `${agent ?? ''}::${session}`;
   // Own message whose turn failed before it began: the bubble gives way
   // to the error row (a bubble left `pending` anchors every later reply
   // above it — 2026-12-21 report), the text goes back to the composer.
   // A bubble no longer pending (stored after all) keeps its place and
   // gets the error right under it.
-  const applyNotStarted = (turnId: string, message: string, text: string | undefined) => {
+  const applyNotStarted = (turnId: string, message: string, sent: { text: string; attachments: AttachmentRef[] }) => {
     const row: ChatMessage = { id: newId('e'), role: 'error', ts: Date.now(), text: message, turnId };
     setMessages((prev) => {
       const idx = prev.findIndex((m) => m.role === 'user' && m.turnId === turnId);
@@ -205,8 +209,8 @@ export function useChatStream(agent: string | null, session: string = 'main'): C
     setStreaming(false);
     sentTextsRef.current.delete(turnId);
     // The server sends notStarted only for a turn that failed before its
-    // user_message was stored, so the text always goes back.
-    if (text) unsentListenersRef.current.forEach((fn) => fn(text));
+    // user_message was stored, so the message always goes back.
+    if (sent.text || sent.attachments.length > 0) unsentListenersRef.current.forEach((fn) => fn(sent.text, sent.attachments));
   };
   // The engine's id for the turn in flight (from `turn_started`).
   // Agent bubbles and error blocks are stamped with it so a late
@@ -242,6 +246,8 @@ export function useChatStream(agent: string | null, session: string = 'main'): C
     // Buffered ahead-counts belong to the previous session —
     // a stale entry must not be applied to a bubble on the new one.
     pendingQueuedRef.current.clear();
+    pendingNotStartedRef.current.clear();
+    sentTextsRef.current.clear();
 
     // 1. Hydrate from /chat/history (most-recent N events). The
     //    turnId-aware conversion lives in history.ts (unit-tested).
@@ -908,6 +914,7 @@ export function useChatStream(agent: string | null, session: string = 'main'): C
 
   const send: ChatStream['send'] = async (text, attachments, voice, steer) => {
     if (!agent) return;
+    const sentKey = `${agent}::${session}`;
     setStatusNotice(null);
     // Optimistically add the user's message so the bubble appears
     // instantly — the server doesn't broadcast user_message back to
@@ -975,12 +982,17 @@ export function useChatStream(agent: string | null, session: string = 'main'): C
             };
           }),
         );
-        sentTextsRef.current.set(turnId, text);
-        if (sentTextsRef.current.size > 50) sentTextsRef.current.delete(sentTextsRef.current.keys().next().value!);
-        const failedEarly = pendingNotStartedRef.current.get(turnId);
-        if (failedEarly !== undefined) {
-          pendingNotStartedRef.current.delete(turnId);
-          applyNotStarted(turnId, failedEarly, text);
+        // Switched to another session meanwhile: its refs were reset and
+        // this message's fate belongs to the session it was sent in.
+        if (activeKeyRef.current === sentKey) {
+          const sent = { text, attachments: attachments ?? [] };
+          sentTextsRef.current.set(turnId, sent);
+          if (sentTextsRef.current.size > 50) sentTextsRef.current.delete(sentTextsRef.current.keys().next().value!);
+          const failedEarly = pendingNotStartedRef.current.get(turnId);
+          if (failedEarly !== undefined) {
+            pendingNotStartedRef.current.delete(turnId);
+            applyNotStarted(turnId, failedEarly, sent);
+          }
         }
       }
     } catch (err) {

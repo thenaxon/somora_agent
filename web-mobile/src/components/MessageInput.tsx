@@ -30,7 +30,10 @@ interface Props {
    *  changes per recall so the same text can be injected twice; the
    *  draft is REPLACED, not appended — the user is editing that
    *  message, not adding to another. */
-  draftInject?: { text: string; nonce: number } | null;
+  /** Text (and attachments) to put back into the composer. `append`
+   *  keeps what is typed already — a message that failed later must not
+   *  wipe a new draft. */
+  draftInject?: { text: string; nonce: number; append?: boolean; attachments?: AttachmentRef[] } | null;
 }
 
 export function MessageInput({
@@ -51,7 +54,13 @@ export function MessageInput({
   }, [agent, steeringDefault]);
   useEffect(() => {
     if (!draftInject) return;
-    setText(draftInject.text);
+    if (draftInject.append) {
+      setText((cur) => (cur.trim() ? (draftInject.text ? `${cur.replace(/\s+$/, '')}\n${draftInject.text}` : cur) : draftInject.text));
+    } else {
+      setText(draftInject.text);
+    }
+    const back = draftInject.attachments ?? [];
+    if (back.length > 0) setStaged((prev) => [...prev, ...back.filter((a) => !prev.some((p) => p.hash === a.hash))]);
     setTimeout(() => {
       const el = ref.current;
       if (!el) return;

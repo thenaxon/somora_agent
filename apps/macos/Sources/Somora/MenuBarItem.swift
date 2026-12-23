@@ -6,7 +6,6 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let monitor: () -> Monitor?
     private let device: () -> Device?
-    var onAgent: (String) -> Void = { _ in }
     var onSession: (SessionRef) -> Void = { _ in }
     var onDesktop: () -> Void = {}
     var onConnect: () -> Void = {}
@@ -126,9 +125,11 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
         let target = monitor.activity.sessionToOpen(for: agent)
         let recent = monitor.recent[agent] ?? []
         let targetTitle = target == "main" ? "main" : recent.first { $0.id == target }?.title ?? target
-        let open = NSMenuItem(title: "Open \(targetTitle)", action: #selector(openAgent(_:)), keyEquivalent: "")
+        // The session named here, not one worked out again at the click:
+        // a reply arriving while the menu is open must not change it.
+        let open = NSMenuItem(title: "Open \(targetTitle)", action: #selector(openSession(_:)), keyEquivalent: "")
         open.target = self
-        open.representedObject = agent
+        open.representedObject = SessionRef(agent: agent, session: target)
         menu.addItem(open)
         if target != "main" {
             let main = NSMenuItem(title: "Open main", action: #selector(openSession(_:)), keyEquivalent: "")
@@ -154,7 +155,6 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
 
     private func add(to menu: NSMenu, _ title: String, _ action: Selector) { menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self }
 
-    @objc private func openAgent(_ sender: NSMenuItem) { (sender.representedObject as? String).map(onAgent) }
     @objc private func openSession(_ sender: NSMenuItem) { (sender.representedObject as? SessionRef).map(onSession) }
     @objc private func showDesktop() { onDesktop() }
     @objc private func connect() { onConnect() }
