@@ -18,6 +18,7 @@
 
 import OpenAI, { type ClientOptions } from 'openai';
 import { Agent, fetch as undiciFetch } from 'undici';
+import { logger } from './logger.ts';
 
 let dispatcher: Agent | undefined;
 
@@ -41,7 +42,61 @@ function getDispatcher(): Agent {
   return dispatcher;
 }
 
+/** A JSON escape of a surrogate half. JSON.stringify writes a valid
+ *  pair as the characters themselves, so in the SDK's request body such
+ *  an escape is a lone half (or text that spells one, which survives the
+ *  round trip unchanged). */
+const SURROGATE_ESCAPE = /\\u[dD][89a-fA-F][0-9a-fA-F]{2}/;
+/** A high half not followed by a low one, or a low half without a high
+ *  one before it (String.prototype.toWellFormed is ES2024; lib is 2022). */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/**
+ * Replace lone surrogate halves in a JSON request body with U+FFFD.
+ *
+ * Strict decoders (vLLM, LiteLLM behind Python) reject a body with a
+ * lone half outright — "no low surrogate in string" — and the same body
+ * fails on every retry and every backup model. Prompt builders cut text
+ * with `cutText` (engine/text-cut.ts); this is the net for any cut that
+ * still slips through, so one broken emoji costs a character, not the
+ * request. Returns the body unchanged when there is nothing to fix.
+ */
+export function wellFormedJsonBody(body: string): { body: string; fixed: number } {
+  if (!SURROGATE_ESCAPE.test(body)) return { body, fixed: 0 };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return { body, fixed: 0 };
+  }
+  let fixed = 0;
+  const walk = (v: unknown): unknown => {
+    if (typeof v === 'string') {
+      LONE_SURROGATE.lastIndex = 0;
+      if (!LONE_SURROGATE.test(v)) return v;
+      fixed++;
+      return v.replace(LONE_SURROGATE, '\uFFFD');
+    }
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [k, x] of Object.entries(v)) out[walk(k) as string] = walk(x);
+      return out;
+    }
+    return v;
+  };
+  const clean = walk(parsed);
+  return fixed === 0 ? { body, fixed: 0 } : { body: JSON.stringify(clean), fixed };
+}
+
 const patientFetch: ClientOptions['fetch'] = async (input, init) => {
+  if (typeof init?.body === 'string') {
+    const { body, fixed } = wellFormedJsonBody(init.body);
+    if (fixed > 0) {
+      logger.warn({ msg: 'llm.request.lone_surrogates_fixed', strings: fixed, url: String(input).replace(/\?.*$/, '') });
+      init = { ...init, body };
+    }
+  }
   const withDispatcher = { ...(init ?? {}), dispatcher: getDispatcher() } as Parameters<
     typeof undiciFetch
   >[1];

@@ -53,6 +53,7 @@ import {
   saveCache,
   type Cache,
 } from './deep-skip-cache.ts';
+import { cutText } from '../engine/text-cut.ts';
 import type {
   CandidateOutcome,
   PromotionCandidate,
@@ -630,7 +631,7 @@ async function subPageInstead(args: {
   const kb = Math.round(args.targetText.length / 1024);
   const existingSubs = wiki.map.folders.find((f) => f.path === target);
   logger.info({ msg: 'dream.deep.sub_page_instead', agent: candidate.agent, memorySlug: candidate.slug, target, kb, limitKb: Math.round((ctx.maxPageChars ?? 0) / 1024), subPages: existingSubs?.pages ?? 0 });
-  const head = args.targetText.slice(0, 6000);
+  const head = cutText(args.targetText, 6000);
   const decision = await dispatcher.decideMemoryFate({
     candidate,
     wikiMap: `${wiki.map.text}

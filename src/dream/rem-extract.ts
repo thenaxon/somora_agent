@@ -32,6 +32,7 @@ import { isAvailabilityError } from '../engine/availability.ts';
 import { markModelAvailable, markModelUnavailable, modelRef, modelUnavailable } from '../engine/model-availability.ts';
 import { callOneShotOn, hasOneShotPath } from './deep-llm.ts';
 import { normalizeSlug } from '../memory/slug.ts';
+import { cutText } from '../engine/text-cut.ts';
 
 export interface ExtractContext {
   agent: string;
@@ -112,6 +113,9 @@ export interface ExtractResult {
    *  empty result — that would silently lose the session range (bug
    *  report 2026-07-24: 19 runs masked as "no findings" in 3 days). */
   failedChunks: number;
+  /** The error of the last failed chunk — for the dream file and the
+   *  inbox notice, so a deterministic reject is not read as an outage. */
+  lastChunkError?: string;
   /** Set when the backup worker took over mid-run. */
   workerSwitch?: WorkerSwitch;
 }
@@ -318,7 +322,7 @@ function formatTranscript(events: NormalizedEvent[]): string {
     } else if (ev.kind === 'assistant_message') {
       lines.push(`[${ts}] AGENT: ${ev.text}`);
     } else if (ev.kind === 'tool_call') {
-      const args = JSON.stringify(ev.input).slice(0, 200);
+      const args = cutText(JSON.stringify(ev.input) ?? '', 200);
       lines.push(`[${ts}] AGENT-tool-call: ${ev.tool}(${args})`);
     }
     // Skip deltas, turn boundaries, errors — not informative for extraction.
@@ -342,7 +346,7 @@ function formatVault(notes: Array<{ slug: string; markdown: string }>): string {
   return notes
     .map((n) => {
       const parsed = matter(n.markdown);
-      return `### ${n.slug}\n${parsed.content.trim().slice(0, 1500)}`; // cap per-vault-note length
+      return `### ${n.slug}\n${cutText(parsed.content.trim(), 1500)}`; // cap per-vault-note length
     })
     .join('\n\n');
 }
@@ -354,7 +358,7 @@ function formatWikiPages(notes: Array<{ slug: string; markdown: string }>): stri
   return notes
     .map((n) => {
       const parsed = matter(n.markdown);
-      return `### wiki/${n.slug}\n${parsed.content.trim().slice(0, 2000)}`;
+      return `### wiki/${n.slug}\n${cutText(parsed.content.trim(), 2000)}`;
     })
     .join('\n\n');
 }
@@ -548,6 +552,7 @@ export async function extractFromSession(ctx: ExtractContext): Promise<ExtractRe
   const accumulated: Omit<Finding, 'id' | 'status' | 'resolved_at'>[] = [];
   const startAt = ctx.startChunk ?? 0;
   let failedChunks = 0;
+  let lastChunkError: string | undefined;
   // Chunks already re-asked after an unreadable answer (one retry each).
   const unreadableRetried = new Set<number>();
 
@@ -788,6 +793,7 @@ export async function extractFromSession(ctx: ExtractContext): Promise<ExtractRe
         continue;
       }
       failedChunks++;
+      lastChunkError = (err as Error).message;
       logger.warn({
         msg: 'dream.chunk_failed',
         agent: ctx.agent,
@@ -807,6 +813,7 @@ export async function extractFromSession(ctx: ExtractContext): Promise<ExtractRe
     totalChunks,
     completed: true,
     failedChunks,
+    ...(lastChunkError ? { lastChunkError } : {}),
     ...(workerSwitch ? { workerSwitch } : {}),
   };
 }

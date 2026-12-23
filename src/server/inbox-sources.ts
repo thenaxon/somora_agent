@@ -51,6 +51,14 @@ function loginHint(engine: string, provider: string): string {
   return `Check \`providers.${provider || '<name>'}.apiKey\` in config.yaml.`;
 }
 
+/** " Last error: …" for a REM notice, from the failing run's log line. */
+function remLastError(line: Record<string, unknown>): string {
+  const err = str(line.lastError) || str(line.err);
+  if (!err) return '';
+  const short = err.length > 300 ? `${err.slice(0, 300)}…` : err;
+  return ` Last error: ${short}`;
+}
+
 /** A structured log line → raise, count or resolve. */
 export function inboxFromLog(inbox: Inbox, line: Record<string, unknown>): void {
   const msg = str(line.msg);
@@ -89,7 +97,7 @@ export function inboxFromLog(inbox: Inbox, line: Record<string, unknown>): void 
           kind: 'dream',
           level: 'warning',
           title: `REM keeps failing for ${agent}`,
-          text: `${o.count} REM runs in a row did not finish. The conversations stay waiting and are tried again, but nothing reaches the agent's memory until a run succeeds. Usually the REM model (or its backups) is unreachable — see rem.model and rem.fallback in ${agent}'s agent.yaml, or the central ones in config.yaml.`,
+          text: `${o.count} REM runs in a row did not finish. The conversations stay waiting and are tried again, but nothing reaches the agent's memory until a run succeeds.${remLastError(line)} Usually the REM model (or its backups) is unreachable — see rem.model and rem.fallback in ${agent}'s agent.yaml, or the central ones in config.yaml.`,
         });
       }
       return;

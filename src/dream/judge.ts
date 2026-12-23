@@ -21,6 +21,7 @@ import { logger } from '../server/logger.ts';
 import { callOneShotLLM } from './deep-llm.ts';
 import { firstCompleteJson } from './json-salvage.ts';
 import { resolveDreamModel } from './rem-extract.ts';
+import { cutWithMarker } from '../engine/text-cut.ts';
 
 export interface JudgeQuestion {
   system: string;
@@ -148,7 +149,7 @@ export interface CoverageText {
   text: string;
 }
 
-const cut = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n)} …` : s);
+const cut = (s: string, n: number): string => cutWithMarker(s, n, ' …');
 
 /**
  * "Is the substance of this note already stated in one of these

@@ -10,6 +10,8 @@
 // small batches as before, a migrated one gets its big folders in
 // parts. Pure functions, no I/O.
 
+import { cutWithMarker } from '../engine/text-cut.ts';
+
 export interface LucidPage {
   wikiPath: string;
   markdown: string;
@@ -74,7 +76,7 @@ export function pageOpening(markdown: string, chars = 160): string {
     .filter((l) => l && !l.startsWith('#'))
     .join(' ')
     .replace(/\s+/g, ' ');
-  return text.length > chars ? `${text.slice(0, chars)}…` : text;
+  return cutWithMarker(text, chars, '…');
 }
 
 /**

@@ -522,7 +522,8 @@ export async function runDream(args: RunDreamArgs): Promise<{ id: string; finalS
       meta.error =
         `${result.failedChunks}/${result.totalChunks} extraction chunk(s) failed — ` +
         'range NOT marked as dreamed; it will be retried on the next REM trigger. ' +
-        'Partial findings (if any) are preserved below for audit.';
+        'Partial findings (if any) are preserved below for audit.' +
+        (result.lastChunkError ? ` Last error: ${result.lastChunkError}` : '');
       await transitionDreamStatus(
         args.agent,
         // Body rendered from a status-patched copy so the human-readable
@@ -543,6 +544,7 @@ export async function runDream(args: RunDreamArgs): Promise<{ id: string; finalS
         failedChunks: result.failedChunks,
         totalChunks: result.totalChunks,
         partialFindings: meta.findings.length,
+        ...(result.lastChunkError ? { lastError: result.lastChunkError } : {}),
       });
       return { id, finalStatus: 'failed' };
     }
