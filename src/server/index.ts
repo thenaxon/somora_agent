@@ -120,6 +120,7 @@ import type { SessionVoiceWork, VoiceCallSnapshot } from '../voice/realtime/call
 import type { RealtimeEvent } from '../voice/realtime/types.ts';
 import { DequeuedError, listSessionWaiters, getSessionLockStatus } from './session-queue.ts';
 import { readPersonaFiles, writePersonaFile } from '../persona/files.ts';
+import { resolveEffectiveModel } from './effective-model.ts';
 import { assembleSystemPrompt } from './prompt-assembly.ts';
 import { getResolvedTeam, loadTeamFile, teamFilePath } from '../team/store.ts';
 import { configureWorkWake, markFetched, onWorkFinished, openWork, getWork, setWaiting, listWork, openChainMembers, wakeAnswersFor, inTreeOf } from './work-ledger.ts';
@@ -354,17 +355,7 @@ export async function defaultAgentFallback(): Promise<string | null> {
   return sorted[0] ?? null;
 }
 
-export function resolveEffectiveModel(
-  config: Config,
-  persona: Persona,
-  sessionMeta: Record<string, unknown>,
-) {
-  const override = sessionMeta.modelOverride;
-  const ref = (typeof override === 'string' && override.length > 0 ? override : persona.model);
-  if (!ref) return null;
-  const resolved = resolveAnyRef(config, ref);
-  return resolved ? modelForKind(resolved, persona.kind) : null;
-}
+export { resolveEffectiveModel };
 
 // Runs the primary engine. If the primary fails before yielding any
 // assistant content (delta or message), AND the persona has a fallback

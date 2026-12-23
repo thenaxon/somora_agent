@@ -671,7 +671,11 @@ export type SseEvent =
       // older clients; this event adds the engine turn id so the
       // failure renders as a block inside the right turn.
       event: 'turn_error';
-      data: { turnId?: string; message: string; engine: string };
+      // `notStarted`: the turn failed before it began (model gone from
+      // config.yaml, agent missing). `turnId` is then the one POST
+      // /chat/send returned, the user's message was not stored, and
+      // clients drop its pending state and offer the text again.
+      data: { turnId?: string; message: string; engine: string; notStarted?: boolean };
     }
   | {
       // Audio artifact ready for an assistant message. Sibling to

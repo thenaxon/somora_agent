@@ -140,6 +140,14 @@ interface ChatContextValue {
     text: string;
     attachments: Array<{ hash: string; name: string; mime: string; size: number }>;
   } | null>;
+  /** Messages that never started (their turn failed before it began —
+   *  e.g. the session's model is gone from config.yaml), for the
+   *  composer to offer again. Emptied by the call; announced with the
+   *  `turn_unsent` turn event. */
+  takeUnsent: (
+    agent: string,
+    session: string,
+  ) => Array<{ text: string; attachments: Array<{ hash: string; name: string; mime: string; size: number }> }>;
   /** Lazy-load older history. Returns true when more is available
    *  after this load (so the caller can keep paging), false when the
    *  beginning of the session has been reached. No-op when there's
@@ -160,7 +168,7 @@ interface ChatContextValue {
   refreshProject: (agent: string, session: string) => Promise<void>;
 }
 
-export type TurnQueueEvent = 'turn_queued' | 'turn_dequeued' | 'turn_started' | 'turn_end' | 'session_model' | 'question';
+export type TurnQueueEvent = 'turn_queued' | 'turn_dequeued' | 'turn_started' | 'turn_end' | 'session_model' | 'question' | 'turn_unsent';
 
 const ChatContext = createContext<ChatContextValue>({
   projectsEnabled: null,
@@ -174,6 +182,7 @@ const ChatContext = createContext<ChatContextValue>({
   subscribeTurnEvents: () => () => {},
   abort: async () => ({ aborted: false }),
   recall: async () => null,
+  takeUnsent: () => [],
   loadOlder: async () => false,
   getHasMore: () => false,
   clearMessages: () => {},
@@ -291,6 +300,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   // channels race). Stored as turnId → localId so a late turn_queued
   // event can be buffered and applied once the HTTP response lands.
   const pendingQueuedEventsRef = useRef<Map<string, Map<string, number>>>(new Map());
+  // A turn that failed before it began (turn_error with notStarted) can
+  // be announced before the HTTP response names its turnId — same race
+  // as turn_queued. turnId → error text, applied once the bubble has it.
+  const pendingNotStartedRef = useRef<Map<string, Map<string, string>>>(new Map());
+  // Texts of messages that never started, waiting for the composer.
+  const unsentRef = useRef<
+    Map<string, Array<{ text: string; attachments: Array<{ hash: string; name: string; mime: string; size: number }> }>>
+  >(new Map());
   // Pagination cursor per session: where the loaded slice begins
   // (oldestTs), whether older messages exist beyond, and a guard
   // against concurrent loadOlder calls.
@@ -412,6 +429,62 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     },
     [compactRows],
   );
+
+  // A turn of our own that failed before it began (turn_error with
+  // notStarted): the message was never stored. Its bubble gives way to
+  // the error row — a bubble left `pending` would anchor every later
+  // reply ABOVE it (2026-12-21 report) — and the text goes back to the
+  // composer. If the server stored it after all (its user_message came),
+  // the bubble stays and the error goes right under it. Returns false
+  // when no bubble carries this turnId yet (the caller buffers).
+  const applyNotStarted = useCallback(
+    (
+      key: string,
+      turnId: string,
+      message: string,
+      known?: { id: string; text: string; attachments: Array<{ hash: string; name: string; mime: string; size: number }> },
+    ): boolean => {
+      const list = messagesRef.current[key] ?? [];
+      const row = known
+        ? list.find((m) => m.id === known.id)
+        : list.find((m) => m.role === 'user' && m.turnId === turnId);
+      if (!row && !known) return false;
+      if (row && row.role !== 'user') return false;
+      const rowId = known?.id ?? row!.id;
+      const errorRow: ChatMessage = { id: newId('err'), role: 'error', ts: Date.now(), text: message, turnId };
+      const stored = row?.role === 'user' && !row.pending;
+      setMessages((prev) => {
+        const cur = prev[key] ?? [];
+        const idx = cur.findIndex((m) => m.id === rowId);
+        if (idx < 0) return { ...prev, [key]: [...cur, errorRow] };
+        const next = cur.slice();
+        if (stored) next.splice(idx + 1, 0, errorRow);
+        else next.splice(idx, 1, errorRow);
+        return { ...prev, [key]: next };
+      });
+      if (stored) return true;
+      const text = known?.text ?? (row?.role === 'user' ? row.text : '');
+      const attachments =
+        known?.attachments ??
+        (row?.role === 'user' ? (row.attachments ?? []).map((a) => ({ hash: a.hash, name: a.name, mime: a.mime, size: a.size })) : []);
+      const selfSends = pendingSelfSendsRef.current.get(key);
+      const at = selfSends?.indexOf(text) ?? -1;
+      if (selfSends && at >= 0) selfSends.splice(at, 1);
+      const queue = unsentRef.current.get(key) ?? [];
+      queue.push({ text, attachments });
+      unsentRef.current.set(key, queue);
+      emitTurnEvent(key, 'turn_unsent');
+      return true;
+    },
+    [emitTurnEvent],
+  );
+
+  const takeUnsent = useCallback<ChatContextValue['takeUnsent']>((agent, session) => {
+    const key = sessionKey(agent, session);
+    const queue = unsentRef.current.get(key) ?? [];
+    unsentRef.current.delete(key);
+    return queue;
+  }, []);
 
   const openStream = useCallback(
     (agent: string, session: string) => {
@@ -1008,8 +1081,21 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
       es.addEventListener('turn_error', (ev) => {
         bump();
-        const d = parse<{ turnId?: string; message: string; engine: string }>(ev as MessageEvent);
+        const d = parse<{ turnId?: string; message: string; engine: string; notStarted?: boolean }>(ev as MessageEvent);
         if (!d || typeof d.message !== 'string') return;
+        if (d.notStarted && d.turnId) {
+          // Our own message's turn failed before it began. If the HTTP
+          // response has not tagged the bubble yet, keep it for then.
+          if (!applyNotStarted(key, d.turnId, d.message)) {
+            let perSession = pendingNotStartedRef.current.get(key);
+            if (!perSession) {
+              perSession = new Map();
+              pendingNotStartedRef.current.set(key, perSession);
+            }
+            perSession.set(d.turnId, d.message);
+          }
+          return;
+        }
         const turnId = d.turnId ?? currentTurnIdRef.current.get(key);
         // The failed turn is over as far as text goes; a streaming
         // bubble (partial output before the failure) stays as-is and
@@ -1324,7 +1410,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         });
       });
     },
-    [patchStream, appendMessage, insertBeforeStreaming, updateAssistantText, scheduleCompact],
+    [patchStream, appendMessage, insertBeforeStreaming, updateAssistantText, scheduleCompact, applyNotStarted],
   );
 
   const closeStream = useCallback((agent: string, session: string) => {
@@ -1554,6 +1640,17 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             });
             return { ...prev, [key]: next };
           });
+          const failedEarly = pendingNotStartedRef.current.get(key);
+          const failedMessage = failedEarly?.get(turnId);
+          if (failedEarly && failedMessage !== undefined) {
+            failedEarly.delete(turnId);
+            if (failedEarly.size === 0) pendingNotStartedRef.current.delete(key);
+            applyNotStarted(key, turnId, failedMessage, {
+              id: localId,
+              text,
+              attachments: (attachments ?? []).map((a) => ({ hash: a.hash, name: a.name, mime: a.mime, size: a.size })),
+            });
+          }
         }
       } catch (err) {
         // Send failed — remove the pending dedupe entry so a future
@@ -1577,7 +1674,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         throw err;
       }
     },
-    [appendMessage],
+    [appendMessage, applyNotStarted],
   );
 
   const abort = useCallback<ChatContextValue['abort']>(async (agent, session) => {
@@ -1818,6 +1915,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       subscribeTurnEvents,
       abort,
       recall,
+      takeUnsent,
       loadOlder,
       getHasMore,
       clearMessages,
@@ -1835,6 +1933,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       subscribeTurnEvents,
       abort,
       recall,
+      takeUnsent,
       loadOlder,
       getHasMore,
       clearMessages,

@@ -874,6 +874,19 @@ export function ChatWindow({
     }));
   }, [agent.name, sessionId, restoreToComposer]);
 
+  // A message whose turn failed before it began (e.g. the session's model
+  // is gone from config.yaml) was never stored: its text comes back here.
+  const { takeUnsent } = useChatContext();
+  useEffect(() => {
+    const restoreUnsent = () => {
+      for (const m of takeUnsent(agent.name, sessionId)) restoreToComposer(m.text, m.attachments);
+    };
+    restoreUnsent();
+    return subscribeTurnEvents(agent.name, sessionId, (event) => {
+      if (event === 'turn_unsent') restoreUnsent();
+    });
+  }, [takeUnsent, subscribeTurnEvents, agent.name, sessionId, restoreToComposer]);
+
   const onRecall = useCallback(
     (messageId: string) => {
       void (async () => {
@@ -1180,9 +1193,36 @@ export function ChatWindow({
               </span>
             )}
             <Sep />
-            <span title={model?.modelId ?? 'no model resolved'} style={{ color: 'var(--text-1)' }}>
-              {modelLabel}
-            </span>
+            {model?.overrideMissing && !agent.external ? (
+              <>
+                <span
+                  style={{ color: 'var(--warn)' }}
+                  title={`This session is set to ${model.override}, which is no longer in config.yaml. Messages are not sent until the session has a model again.`}
+                >
+                  ⚠ {model.override} not configured
+                </span>
+                <button
+                  type="button"
+                  style={{ color: 'var(--accent)', fontFamily: 'inherit', fontSize: 'inherit', padding: 0, background: 'none', border: 'none', cursor: 'pointer' }}
+                  title={`Use the agent's default model (${modelLabel}) for this session`}
+                  onClick={() => {
+                    void api
+                      .clearSessionModel(agent.name, sessionId)
+                      .then(() => {
+                        refreshSessionInfo();
+                        setSystemNotice({ text: `model → ${modelLabel} (agent default)`, tone: 'info' });
+                      })
+                      .catch((err: Error) => setSystemNotice({ text: err.message, tone: 'error' }));
+                  }}
+                >
+                  use {modelLabel}
+                </button>
+              </>
+            ) : (
+              <span title={model?.modelId ?? 'no model resolved'} style={{ color: 'var(--text-1)' }}>
+                {modelLabel}
+              </span>
+            )}
             {runningTurnModel && (
               <span
                 style={{ color: 'var(--text-2)' }}

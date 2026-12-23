@@ -105,18 +105,8 @@ export function configProblemNotice(message: string): string {
 // the runtime sends. Measuring a variant that omits it measures a prompt
 // nobody ever sees.
 export { TOOL_USAGE_REMINDER } from './prompt-assembly.ts';
+import { missingSessionModel, resolveEffectiveModel } from './effective-model.ts';
 
-function resolveEffectiveModel(
-  config: Config,
-  persona: Persona,
-  sessionMeta: Record<string, unknown>,
-) {
-  const override = sessionMeta.modelOverride;
-  const ref = typeof override === 'string' && override.length > 0 ? override : persona.model;
-  if (!ref) return null;
-  const resolved = resolveAnyRef(config, ref);
-  return resolved ? modelForKind(resolved, persona.kind) : null;
-}
 
 // Resolve the idle-event watchdog timeout per engine. Defaults live in
 // EngineWatchdogConfigSchema; this just bridges engine-name → field.
@@ -484,6 +474,13 @@ export async function runChatTurn(args: RunChatTurnArgs): Promise<ChatTurnResult
     : sessionMeta;
   const resolvedModel = resolveEffectiveModel(deps.config, persona, effectiveMetaForResolve);
   if (!resolvedModel) {
+    const missing = missingSessionModel(deps.config, effectiveMetaForResolve);
+    if (missing) {
+      throw new Error(
+        `this session is set to model '${missing}', which is no longer in config.yaml — ` +
+          `pick another model for this session${persona.model ? ` (the agent's default is '${persona.model}')` : ''}.`,
+      );
+    }
     const ref = effectiveMetaForResolve.modelOverride ?? persona.model ?? '(none)';
     throw new Error(
       `model '${String(ref)}' for agent '${agent}' cannot be resolved from config.yaml — ` +

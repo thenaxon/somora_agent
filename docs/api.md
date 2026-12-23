@@ -975,7 +975,7 @@ All events:
 | `tool` | A tool is called, returns or fails | `{phase: "call"\|"result"\|"error", tool, callId, summary?, details?, error?}`. `callId` pairs a result with its call. |
 | `engine_meta` | A side note of the engine or of somora | `{engine, itemType, label, summary?, payload}` |
 | `model_fallback` | A backup model takes over the turn | `{requested, actual, reason, hops?}` |
-| `turn_error` | The turn ended with an error | `{turnId?, message, engine}` |
+| `turn_error` | The turn ended with an error | `{turnId?, message, engine, notStarted?}` |
 | `assistant_audio` | Spoken audio for the reply is ready | `{turnId, url, mime, durationMs?, cacheKey}` |
 | `assistant_media` | Images or videos made during the turn | `{turnId, media: [{type, id, prompt, mime, filename, url, thumbUrl?, durationSec?}]}` |
 | `session_model` | The session's model was set or cleared | `{model, resolved?, source}` |
@@ -1021,6 +1021,14 @@ until the `user_message` with the same `turnId` arrives.
 the one that `assistant_media`, `assistant_audio`, `turn_error` and the
 stored `turn_end` carry. Mark the reply you are about to draw with it,
 so that late audio, media and errors land on the right turn.
+
+**`turn_error` with `notStarted: true`.** The turn failed before it
+started, for example because the session's model is no longer
+configured. Here `turnId` is the one `POST /chat/send` returned, so it
+names your own message. That message was not stored: drop its
+"sending" state, show the error under it, and offer the text again. The
+event can arrive before the `POST` answers; keep it until you know the
+`turnId`. `status` carries the same text for older clients.
 
 **`model_fallback`.** Model names are `provider/modelId`. `requested`
 is the agent's first model, `actual` the one answering now, `reason`
@@ -1421,8 +1429,14 @@ The model the session's next turn will use.
   "personaDefault": "claude-sonnet-4-5" }
 ```
 
-`source` is `session-override` or `persona-default`. `500` when the
-agent's model cannot be resolved.
+`source` is `session-override` or `persona-default`.
+
+When the session's own model is no longer in `config.yaml`, the answer
+describes the agent's default instead and adds `"overrideMissing": true`;
+`override` still names the missing model. Turns fail until the session
+gets a model again: `PUT` another one, or `DELETE` the override to use
+the default. `500` when the agent's own default cannot be resolved
+either.
 
 ### `PUT /agents/:agent/sessions/:session/model`
 

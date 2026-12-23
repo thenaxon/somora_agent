@@ -123,6 +123,11 @@ export interface ChatStream {
    *  (`session_model`), from this client or anywhere else. Stable
    *  across renders (ref-backed). */
   subscribeModelEvents: (handler: () => void) => () => void;
+  /** Fires with the text of an own message whose turn failed before it
+   *  began (turn_error with notStarted — e.g. the session's model is
+   *  gone from config.yaml). It was never stored; the composer offers it
+   *  again. Stable across renders (ref-backed). */
+  subscribeUnsent: (handler: (text: string) => void) => () => void;
   /** Remove any waiting entry from the queue by its ledger id
    *  (DELETE /chat/queue/:id, no body = the person may remove
    *  anything). A human turn hands its text back for the composer;
@@ -174,6 +179,35 @@ export function useChatStream(agent: string | null, session: string = 'main'): C
   // POST /chat/send response landed (HTTP and SSE channels can race).
   // Keyed by turnId; consumed by send() when it gets its turnId back.
   const pendingQueuedRef = useRef<Map<string, number>>(new Map());
+  // A turn_error with notStarted can race the POST response the same
+  // way: turnId → error text, applied once send() knows its turnId.
+  const pendingNotStartedRef = useRef<Map<string, string>>(new Map());
+  // turnId → text of own messages, for handing a never-started one back.
+  const sentTextsRef = useRef<Map<string, string>>(new Map());
+  const unsentListenersRef = useRef<Set<(text: string) => void>>(new Set());
+  // Own message whose turn failed before it began: the bubble gives way
+  // to the error row (a bubble left `pending` anchors every later reply
+  // above it — 2026-12-21 report), the text goes back to the composer.
+  // A bubble no longer pending (stored after all) keeps its place and
+  // gets the error right under it.
+  const applyNotStarted = (turnId: string, message: string, text: string | undefined) => {
+    const row: ChatMessage = { id: newId('e'), role: 'error', ts: Date.now(), text: message, turnId };
+    setMessages((prev) => {
+      const idx = prev.findIndex((m) => m.role === 'user' && m.turnId === turnId);
+      if (idx < 0) return [...prev, row];
+      const target = prev[idx]!;
+      const next = prev.slice();
+      if (target.role === 'user' && target.pending) next.splice(idx, 1, row);
+      else next.splice(idx + 1, 0, row);
+      return next;
+    });
+    setConnectionError(null);
+    setStreaming(false);
+    sentTextsRef.current.delete(turnId);
+    // The server sends notStarted only for a turn that failed before its
+    // user_message was stored, so the text always goes back.
+    if (text) unsentListenersRef.current.forEach((fn) => fn(text));
+  };
   // The engine's id for the turn in flight (from `turn_started`).
   // Agent bubbles and error blocks are stamped with it so a late
   // `assistant_media` pairs to THIS turn — not to whichever agent row
@@ -555,6 +589,12 @@ export function useChatStream(agent: string | null, session: string = 'main'): C
       let d: { turnId?: string; message?: string; engine?: string } | null = null;
       try { d = JSON.parse(e.data); } catch { return; }
       if (!d || typeof d.message !== 'string') return;
+      if ((d as { notStarted?: boolean }).notStarted && typeof d.turnId === 'string') {
+        const sent = sentTextsRef.current.get(d.turnId);
+        if (sent === undefined) pendingNotStartedRef.current.set(d.turnId, d.message);
+        else applyNotStarted(d.turnId, d.message, sent);
+        return;
+      }
       const turnId = typeof d.turnId === 'string' ? d.turnId : currentTurnIdRef.current ?? undefined;
       const row: ChatMessage = {
         id: newId('e'),
@@ -935,6 +975,13 @@ export function useChatStream(agent: string | null, session: string = 'main'): C
             };
           }),
         );
+        sentTextsRef.current.set(turnId, text);
+        if (sentTextsRef.current.size > 50) sentTextsRef.current.delete(sentTextsRef.current.keys().next().value!);
+        const failedEarly = pendingNotStartedRef.current.get(turnId);
+        if (failedEarly !== undefined) {
+          pendingNotStartedRef.current.delete(turnId);
+          applyNotStarted(turnId, failedEarly, text);
+        }
       }
     } catch (err) {
       console.warn('[somora-mobile] /chat/send failed:', err);
@@ -1042,6 +1089,13 @@ export function useChatStream(agent: string | null, session: string = 'main'): C
     };
   }, []);
 
+  const subscribeUnsent = useCallback<ChatStream['subscribeUnsent']>((handler) => {
+    unsentListenersRef.current.add(handler);
+    return () => {
+      unsentListenersRef.current.delete(handler);
+    };
+  }, []);
+
   const subscribeModelEvents = useCallback<ChatStream['subscribeModelEvents']>((handler) => {
     modelListenersRef.current.add(handler);
     return () => {
@@ -1115,6 +1169,7 @@ export function useChatStream(agent: string | null, session: string = 'main'): C
     recall,
     subscribeTurnEvents,
     subscribeModelEvents,
+    subscribeUnsent,
     dequeueWork,
     connectionError,
     statusNotice,

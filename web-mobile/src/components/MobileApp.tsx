@@ -177,6 +177,11 @@ export function MobileApp() {
     postSeen(activeAgent, session.id);
   }, [activeAgent, session.id, postSeen]);
 
+  // An own message whose turn failed before it began comes back to the
+  // composer (it was never stored).
+  const subscribeUnsent = chat.subscribeUnsent;
+  useEffect(() => subscribeUnsent((text) => setDraftInject({ text, nonce: Date.now() })), [subscribeUnsent]);
+
   // An answer that lands while the session is on screen has been seen.
   const subscribeTurnEvents = chat.subscribeTurnEvents;
   useEffect(() => {

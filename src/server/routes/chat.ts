@@ -112,13 +112,29 @@ export function registerChatRoutes(app: Hono, routeDeps: ChatRoutesDeps): void {
     // (claude-cli + codex-cli wrap MCP tools with that prefix). Live SSE
     // already strips it via the per-turn serializer; this endpoint is
     // the parity for the load-from-JSONL path.
+    const loadStart = Date.now();
     const rawAll = await getHistory(agent, id);
+    // Which client got which state: "the reply only showed up hours
+    // later" (2026-12-22) could not be settled from the log — the
+    // request line has no peer and no answer. One line per load does.
+    const logServed = (events: Array<{ ts?: number }>, hasMore: boolean) =>
+      logger.info({
+        msg: 'chat.history.served',
+        agent,
+        session: id,
+        remote: remoteOf(c)?.ip ?? null,
+        events: events.length,
+        newestTs: events.length > 0 ? (events[events.length - 1]!.ts ?? null) : null,
+        hasMore,
+        ms: Date.now() - loadStart,
+      });
     const all = rawAll.map((e) =>
       e.kind === 'tool_call' ? { ...e, tool: shortToolName(e.tool) } : e,
     );
     const limitParam = c.req.query('limit');
     const beforeParam = c.req.query('before');
     if (!limitParam && !beforeParam) {
+      logServed(all, false);
       return c.json({ agent, session: id, events: all, hasMore: false });
     }
     const limit = Math.max(1, Math.min(2000, Number(limitParam) || 200));
@@ -130,6 +146,7 @@ export function registerChatRoutes(app: Hono, routeDeps: ChatRoutesDeps): void {
     // before` cursor otherwise loses the group remainder forever
     // (Juni-Audit 2026-06; see history-page.ts).
     const page = paginateHistory(all, limit, before);
+    logServed(page.events, page.hasMore);
     return c.json({
       agent,
       session: id,
@@ -635,6 +652,15 @@ export function registerChatRoutes(app: Hono, routeDeps: ChatRoutesDeps): void {
         });
         if (agentAskCallId && fromAgent) failAskCall(agentAskCallId, (err as Error).message);
         void publish(agent, session, { event: 'status', data: { msg: `turn failed: ${(err as Error).message}` } });
+        // The same failure as a turn_error naming this send's turnId, so
+        // clients can end the message's "sending" state and put the text
+        // back. Before, only `status` went out: the web client logged it,
+        // the bubble stayed pending forever and anchored every later
+        // reply above it (2026-12-21 report).
+        void publish(agent, session, {
+          event: 'turn_error',
+          data: { turnId, message: `Not sent: ${(err as Error).message}`, engine: '', notStarted: true },
+        });
       }
     })();
 

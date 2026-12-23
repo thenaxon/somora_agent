@@ -411,6 +411,9 @@ export interface SessionModelInfo {
   source: 'session-override' | 'persona-default';
   override: string | null;
   personaDefault: string | null;
+  /** The session's own model (`override`) is no longer in config.yaml;
+   *  the other fields then describe the agent's default. */
+  overrideMissing?: boolean;
 }
 
 export type ThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
@@ -1225,6 +1228,16 @@ export const api = {
     if (!res.ok) {
       const body = await res.text().catch(() => '');
       throw new Error(`set-model ${res.status}: ${body.slice(0, 200)}`);
+    }
+  },
+  clearSessionModel: async (agent: string, session: string): Promise<void> => {
+    const res = await fetch(
+      `/agents/${encodeURIComponent(agent)}/sessions/${encodeURIComponent(session)}/model`,
+      { method: 'DELETE' },
+    );
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      throw new Error(`clear-model ${res.status}: ${body.slice(0, 200)}`);
     }
   },
   createSession: async (agent: string, slug: string): Promise<{ id: string; slug: string }> => {

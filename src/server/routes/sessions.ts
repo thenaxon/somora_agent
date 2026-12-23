@@ -20,6 +20,7 @@ import { listAgents, loadPersona } from '../../persona/loader.ts';
 import { SessionSlugTakenError, appendEvent, archiveSession, createSession, getHistory, listSessions, resetSession, resolveSessionId, sessionMetaStore, unarchiveSession } from '../../storage/sessions.ts';
 import type { NormalizedEvent } from '../../types/events.ts';
 import { logger } from '../logger.ts';
+import { missingSessionModel } from '../effective-model.ts';
 import { config } from '../server-state.ts';
 import { compactSessionByHand, manualCompactionText } from '../session-compact.ts';
 import { readSessionJsonlRaw, renderSessionMarkdown } from '../session-export.ts';
@@ -265,9 +266,33 @@ export function registerSessionRoutes(app: Hono, routeDeps: SessionRoutesDeps): 
     const session = await resolveSessionId(agent, sessionRef);
     if (!session) return c.json({ error: `session '${sessionRef}' not found` }, 404);
     const meta = await sessionMetaStore.get(agent, session);
+    // The session's own model is gone from config.yaml: describe the
+    // agent's default (what one click on "use the default" gives) and
+    // flag the gap, instead of a bare 500 the clients swallowed — the
+    // header then showed no model and sends failed silently (2026-12-21).
+    const missing = missingSessionModel(config, meta);
+    if (missing) {
+      const fallback = resolveEffectiveModel(config, persona, {});
+      if (!fallback) {
+        return c.json({ error: `model '${missing}' (set for this session) is no longer in config.yaml, and agent '${agent}' has no usable default` }, 500);
+      }
+      return c.json({
+        agent,
+        session,
+        provider: fallback.providerName,
+        modelId: fallback.modelId,
+        alias: fallback.model.alias ?? null,
+        engine: fallback.provider.engine,
+        contextWindow: fallback.model.contextWindow,
+        source: 'session-override',
+        override: missing,
+        overrideMissing: true,
+        personaDefault: persona.model ?? null,
+      });
+    }
     const resolved = resolveEffectiveModel(config, persona, meta);
     if (!resolved) {
-      return c.json({ error: `model for agent '${agent}' cannot be resolved` }, 500);
+      return c.json({ error: `model '${String(persona.model ?? '(none)')}' for agent '${agent}' cannot be resolved from config.yaml` }, 500);
     }
     const override = typeof meta.modelOverride === 'string' ? meta.modelOverride : null;
     return c.json({
