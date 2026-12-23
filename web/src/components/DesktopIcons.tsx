@@ -19,6 +19,7 @@
 
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { isClickAfterContextMenu, noteContextMenu } from '../lib/ctrl-click';
 import {
   CELL_H,
   CELL_W,
@@ -186,6 +187,12 @@ export function DesktopIcons({ icons, loading, error }: Props) {
   /** A drag ends with a click on the tile — swallow it so rearranging
    *  never also opens a window. */
   const onClickCapture = useCallback((e: React.MouseEvent) => {
+    // WebKit's click after a ctrl+click menu (lib/ctrl-click.ts).
+    if (isClickAfterContextMenu(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     if (!didDragRef.current) return;
     didDragRef.current = false;
     e.preventDefault();
@@ -197,6 +204,7 @@ export function DesktopIcons({ icons, loading, error }: Props) {
       ref={layerRef}
       className={drag ? 'desktop-icons dragging' : 'desktop-icons'}
       onClickCapture={onClickCapture}
+      onContextMenuCapture={() => noteContextMenu()}
     >
       {/* Status text takes the first free cell in column-major order —
         * i.e. the slot right after the last icon, the way the old dock

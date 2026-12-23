@@ -15,6 +15,7 @@ import { createPortal } from 'react-dom';
 import { ChevronRight, LogOut, Pin, PinOff, Search, Settings } from 'lucide-react';
 import type { AgentInfo } from '../lib/api';
 import { searchEntries } from '../lib/start-menu';
+import { noteContextMenu, swallowClickAfterContextMenu } from '../lib/ctrl-click';
 
 export interface StartAgent {
   agent: AgentInfo;
@@ -134,7 +135,16 @@ export function StartMenu({ agents, apps, hidden, onToggleDesktop, onOpenAgent, 
   }, [selectedId]);
 
   const node = (
-    <div ref={ref} className="start-menu" role="dialog" aria-label="Start menu" data-testid="start-menu" onKeyDown={onKeyDown}>
+    <div
+      ref={ref}
+      className="start-menu"
+      role="dialog"
+      aria-label="Start menu"
+      data-testid="start-menu"
+      onKeyDown={onKeyDown}
+      onContextMenuCapture={() => noteContextMenu()}
+      onClickCapture={swallowClickAfterContextMenu}
+    >
       <label className="start-search">
         <Search size={14} />
         <input

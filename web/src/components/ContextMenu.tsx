@@ -5,6 +5,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { swallowClickAfterContextMenu } from '../lib/ctrl-click';
 
 const MENU_WIDTH = 260;
 
@@ -84,6 +85,9 @@ export function ContextMenu({ x, y, label, testId, onClose, children }: Props) {
         padding: 4,
       }}
       onMouseDown={(e) => e.stopPropagation()}
+      // The menu opens under the pointer; WebKit's click after a
+      // ctrl+click must not pick its first item either (lib/ctrl-click.ts).
+      onClickCapture={swallowClickAfterContextMenu}
     >
       {children}
     </div>,
