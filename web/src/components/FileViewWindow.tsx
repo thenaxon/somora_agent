@@ -108,6 +108,7 @@ export function FileViewWindow({ path }: Props) {
           fontSize: 13,
           lineHeight: 1.5,
           userSelect: 'text',
+          WebkitUserSelect: 'text',
         }}
       >
         {state.status === 'loading' && (

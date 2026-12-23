@@ -1074,6 +1074,7 @@ function PathRow({
           wordBreak: 'break-all',
           lineHeight: 1.4,
           userSelect: 'text',
+          WebkitUserSelect: 'text',
           cursor: 'text',
           flex: 1,
           minWidth: 0,

@@ -74,6 +74,7 @@ export function PinNoteWindow({ note }: Props) {
           fontSize: 13,
           lineHeight: 1.5,
           userSelect: 'text',
+          WebkitUserSelect: 'text',
         }}
       >
         {note.text ? (

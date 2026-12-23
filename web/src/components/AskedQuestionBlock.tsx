@@ -28,14 +28,14 @@ export function AskedQuestionBlock({ asked }: { asked: AskedQuestion }) {
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: 'var(--text-2)', fontWeight: 600, fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.6 }}>
         <MessageCircleQuestion size={13} className="icon-inline" /> {asked.header ?? 'Question'}
       </div>
-      <div style={{ lineHeight: 1.45, wordBreak: 'break-word', userSelect: 'text' }}>{asked.question}</div>
+      <div style={{ lineHeight: 1.45, wordBreak: 'break-word', userSelect: 'text', WebkitUserSelect: 'text' }}>{asked.question}</div>
       {asked.details && (
         <div className="question-card-details">
           <AssistantMarkdown content={asked.details} />
         </div>
       )}
       {asked.options.length > 0 && (
-        <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 2, color: 'var(--text-1)', userSelect: 'text' }}>
+        <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 2, color: 'var(--text-1)', userSelect: 'text', WebkitUserSelect: 'text' }}>
           {asked.options.map((o) => (
             <li key={o.label}>
               <span style={{ color: 'var(--text-2)' }}>{asked.multiple ? '☐' : '○'}</span> <span style={{ fontWeight: 600 }}>{o.label}</span>
