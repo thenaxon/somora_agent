@@ -18,7 +18,9 @@ installations that do not use it.
   them through the somora server, so the Mac needs no SSH access. Hold
   Option to open one in the web desktop instead.
 - **The menu bar** shows whether the server answers, who is working and
-  who has something unread.
+  who has something unread. The number counts agents with something
+  unread or a question. Each agent has a submenu with its recent
+  sessions, as on the desktop tile.
 - **Notifications** for replies, questions and the inbox, but not for
   the chat in front, nor for what agents say to each other.
 - **Your Mac as a machine for agents**, if you want that. See
@@ -38,6 +40,10 @@ On a Mac, the somora installer offers the same download at its end
 ([Setup](setup.md)).
 
 ## Sign in
+
+The app needs a somora server of version 2026.1221.4 or later. With an
+older server it says so and how to update: `somora update` on the
+server's computer. The app connects again by itself afterwards.
 
 The app asks for the server's address and its key. On the server,
 `somora key` shows the key. The link from `somora key link` can be
@@ -81,6 +87,12 @@ and Screen Recording in System Settings. ⌃⌥⌘. stops agents at once,
 whatever app is in front. [Resources](resources.md#using-the-screen)
 explains the screen level, [Security](security.md#a-macs-screen) its
 limits.
+
+**Full Disk Access** is optional. Without it, macOS asks once for each
+protected place an agent's file or command opens, such as Desktop,
+Documents, Downloads or another drive. Some places, such as Mail and
+Safari's data, stay closed. The same window shows whether somora has it
+and opens the right page of System Settings.
 
 - **Pause** in the menu bar stops what is running and refuses everything
   else until you allow it again. Background commands and tmux sessions
