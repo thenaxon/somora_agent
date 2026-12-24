@@ -731,7 +731,7 @@ providers:
 #     wake: true                 # agent-wakeup stage (false = flag/badge only)
 #     pollMs: 3000               # watcher poll interval
 #     cooldownS: 60              # min seconds between wakes per tmux session
-#     dailyCapPerSession: 40     # hard daily wake ceiling per tmux session (UTC)
+#     dailyCapPerSession: 200     # hard daily wake ceiling per tmux session (UTC)
 
 # claude-cli engine tunables. Surfaced from claude-agent-sdk env vars so
 # they're configurable here instead of hidden as undocumented env overrides.

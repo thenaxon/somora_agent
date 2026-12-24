@@ -538,7 +538,7 @@ tmux:
     wake: true
     pollMs: 3000
     cooldownS: 60
-    dailyCapPerSession: 40
+    dailyCapPerSession: 200
 ```
 
 | Setting | Default | Meaning |
@@ -547,7 +547,7 @@ tmux:
 | `tmux.attention.wake` | `true` | Start wake turns. `false` only sets `needs_attention`. |
 | `tmux.attention.pollMs` | `3000` | How often the watcher looks at each pane. Minimum 500. |
 | `tmux.attention.cooldownS` | `60` | Minimum seconds between two wakes for one tmux session. |
-| `tmux.attention.dailyCapPerSession` | `40` | Most wakes per tmux session and UTC day. |
+| `tmux.attention.dailyCapPerSession` | `200` | Most wakes per tmux session and UTC day. |
 
 These live in `config.yaml`. A change in the `tmux` section applies
 after a restart of somora.

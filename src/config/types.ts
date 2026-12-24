@@ -602,14 +602,14 @@ export const TmuxAttentionConfigSchema = z
     cooldownS: z.number().int().min(0).default(60),
     /** Hard daily ceiling per tmux session (UTC day). Past the cap
      *  only the needs_attention flag is set, no more turns. */
-    dailyCapPerSession: z.number().int().min(1).default(40),
+    dailyCapPerSession: z.number().int().min(1).default(200),
   })
   .default({
     enabled: true,
     wake: true,
     pollMs: 3_000,
     cooldownS: 60,
-    dailyCapPerSession: 40,
+    dailyCapPerSession: 200,
   });
 export type TmuxAttentionConfig = z.infer<typeof TmuxAttentionConfigSchema>;
 
@@ -623,7 +623,7 @@ export const TmuxConfigSchema = z
       wake: true,
       pollMs: 3_000,
       cooldownS: 60,
-      dailyCapPerSession: 40,
+      dailyCapPerSession: 200,
     },
   });
 export type TmuxConfig = z.infer<typeof TmuxConfigSchema>;
