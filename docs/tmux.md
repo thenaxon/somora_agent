@@ -391,8 +391,13 @@ The wake turn carries one of these texts:
 
 ` after <time>` appears when the length of the task is known: seconds
 below 90 seconds (`45 s`), minutes above (`6 min`). A session on an SSH
-resource adds ` on <resource>` after its name. The
-turn comes with instructions: read the session first, never send a new
+resource adds ` on <resource>` after its name.
+
+The last wake of the day for a session ends with ` This is the last
+wake for this session today (<cap> a day): from now on check it
+yourself with tmux wait_idle.`
+
+The turn comes with instructions: read the session first, never send a new
 prompt unread, never approve a dialog it does not understand. Web
 client, mobile app and TUI show the turn as a `tmux` divider.
 
@@ -408,11 +413,19 @@ at such a session counts as having seen it, and its wake is dropped.
 
 - **One wake per event.** A wake the agent ignores is not repeated. The
   session is armed again once the agent uses it again.
+- **Every dialog counts.** When the agent answers a dialog with `send`
+  and a dialog still shows five seconds later, that is a new event, even
+  if the coding agent asked its next question before the watcher looked.
+  If the answer of `send` already shows the next dialog, the agent has
+  seen it and no wake follows.
 - **Never in the middle of a turn.** While the agent is busy in that
   chat session, the wake waits.
 - **Cooldown and daily cap.** `cooldownS` sets the pause between two
   wakes for one session, `dailyCapPerSession` the limit per UTC day.
-  Past the cap only the flag is set.
+  The wake that reaches the cap says it is the last one for today and
+  asks the agent to check the session itself with `wait_idle`. Past the
+  cap only the flag is set, and the attention block shows
+  `wake_suppressed: "daily_cap"`.
 - **Only what somora started.** Sessions made by hand with `tmux new`
   and sessions without a coding agent are never watched.
 - **No wake for a dead session.** If the session was killed before the
@@ -445,6 +458,7 @@ For watched sessions `capture`, `read`, `wait_idle` and `list` add:
 | `last_task_ms` | How long the last finished task took. |
 | `rule` | While `blocked`: the detection rule that matched. |
 | `task_ended_at` | When the last task ended, in epoch milliseconds. |
+| `wake_suppressed` | `"daily_cap"` once an event got no wake because the session used up today's wakes; `null` otherwise. Cleared on the next UTC day. |
 
 ## The environment inside a session
 

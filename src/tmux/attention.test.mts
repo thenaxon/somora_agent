@@ -247,6 +247,66 @@ function step(
   check('day rollover resets the cap', r.action.kind === 'wake', r.action.kind);
 }
 
+// ── daily cap is said, not silent (2026-12-04: a session stopped getting
+//    wakes at 04:11 and stood at a dialog for 46 min) ─────────────────
+{
+  let s = initialAttentionState();
+  let now = T0;
+  const obsBase = { agent: 'ada', session: 'main' };
+  const wakes: Array<{ kind: string; lastToday?: boolean }> = [];
+  for (let i = 0; i < 4; i++) {
+    let r = step(s, { tuiState: 'running', now: (now += 61_000), observation: { lastObservedAt: now - 500, ...obsBase } });
+    s = r.state;
+    r = step(s, { tuiState: 'ready', now: (now += 61_000) });
+    s = r.state;
+    wakes.push(r.action as { kind: string; lastToday?: boolean });
+  }
+  check(
+    'only the wake that uses up the day says it is the last',
+    wakes.map((w) => (w.kind === 'wake' ? String(w.lastToday) : w.kind)).join(',') === 'false,false,true,cap_reached',
+    JSON.stringify(wakes),
+  );
+  check('a suppressed event shows wake_suppressed: daily_cap', toDisplay(s).wake_suppressed === 'daily_cap');
+  const r = step(s, { tuiState: 'ready', now: now + 24 * 3600 * 1000 });
+  check('a new day clears wake_suppressed', toDisplay(r.state).wake_suppressed === null);
+}
+
+// ── the next dialog comes up before the watcher looks again ──────────
+// 2026-12-04 04:00: the origin answered a dialog, the CLI asked the next
+// question within one poll, the watcher saw blocked → blocked and never
+// woke; the dialog stood until 04:56.
+{
+  const obsBase = { agent: 'ada', session: 'main' };
+  let r = step(initialAttentionState(), { tuiState: 'running', now: T0 });
+  r = step(r.state, { tuiState: 'blocked', now: T0 + 3000 });
+  check('first dialog wakes', r.action.kind === 'wake');
+  // The origin reads it and answers (send) at +20 s; its look 600 ms
+  // later already shows the CLI working.
+  const answered = { ...obsBase, lastObservedAt: T0 + 20_600, sawState: 'running' as const, answeredAt: T0 + 20_000 };
+  r = step(r.state, { tuiState: 'blocked', now: T0 + 21_000, observation: answered });
+  check('right after the answer: no event yet (the pane may not have redrawn)', r.action.kind === 'none');
+  r = step(r.state, { tuiState: 'blocked', now: T0 + 27_000, observation: answered });
+  check('still at a dialog 5 s after the answer: a new event', r.action.kind === 'event' || r.action.kind === 'wake', r.action.kind);
+  r = step(r.state, { tuiState: 'blocked', now: T0 + 90_000, observation: answered });
+  const woke = r.action.kind === 'wake';
+  check('…which wakes once the cooldown is over', woke, r.action.kind);
+  r = step(r.state, { tuiState: 'blocked', now: T0 + 200_000, observation: answered });
+  check('one answer, one new event: no repeat', r.action.kind === 'none');
+
+  // The send's own look already showed the next dialog: the origin saw it.
+  let q = step(initialAttentionState(), { tuiState: 'running', now: T0 });
+  q = step(q.state, { tuiState: 'blocked', now: T0 + 3000, config: { ...CFG, wake: true } });
+  const sawNext = { ...obsBase, lastObservedAt: T0 + 20_600, sawState: 'blocked' as const, answeredAt: T0 + 20_000 };
+  q = step(q.state, { tuiState: 'blocked', now: T0 + 27_000, observation: sawNext });
+  check('the answer showed the next dialog: counted as seen, no wake', q.action.kind === 'observed', q.action.kind);
+
+  // No answer at all: the same dialog, no second event.
+  let n = step(initialAttentionState(), { tuiState: 'running', now: T0 });
+  n = step(n.state, { tuiState: 'blocked', now: T0 + 3000 });
+  n = step(n.state, { tuiState: 'blocked', now: T0 + 120_000, observation: { ...obsBase, lastObservedAt: T0 + 60_000, sawState: 'blocked' as const } });
+  check('looked but did not answer: no new event', n.action.kind === 'none');
+}
+
 // ── wake:false = events only ──────────────────────────────────────────
 {
   const cfg = { ...CFG, wake: false };

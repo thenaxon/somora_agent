@@ -69,12 +69,18 @@ export function wakePrompt(
   reason: 'ready' | 'blocked',
   target?: string,
   taskMs?: number | null,
+  lastToday?: { cap: number },
 ): { text: string; prefix: string } {
   const where = target && target !== 'local' ? ` on ${target}` : '';
+  // The last wake of the day says so: after it, events for this session
+  // only show in the attention block, and a dialog would wait unseen.
+  const last = lastToday
+    ? ` This is the last wake for this session today (${lastToday.cap} a day): from now on check it yourself with tmux wait_idle.`
+    : '';
   const ref = `name: "${name}"${target && target !== 'local' ? `, target: "${target}"` : ''}`;
   if (reason === 'blocked') {
     return {
-      text: `[tmux attention] Session '${name}'${where} (${agent}) needs an answer: it stopped at a dialog.`,
+      text: `[tmux attention] Session '${name}'${where} (${agent}) needs an answer: it stopped at a dialog.${last}`,
       prefix:
         `The coding agent in the tmux session named below waits at an approval, question or startup ` +
         `dialog. You started it earlier. Handle it now:\n` +
@@ -84,7 +90,7 @@ export function wakePrompt(
     };
   }
   return {
-    text: `[tmux attention] Session '${name}'${where} (${agent}) stopped working and is idle${taskMs ? ` after ${taskLength(taskMs)}` : ''}.`,
+    text: `[tmux attention] Session '${name}'${where} (${agent}) stopped working and is idle${taskMs ? ` after ${taskLength(taskMs)}` : ''}.${last}`,
     prefix:
       `The coding agent in the tmux session named below was working and is idle now. That usually means ` +
       `it finished — but a turn can also stop half-way (an error, a model that wrote a tool call as text). ` +
@@ -258,7 +264,7 @@ export class TmuxAttentionWatcher {
           origin: originRef,
           wakesToday: state.wakesToday,
         });
-        this.dispatchWake(origin, agentState.name, action.reason, state.lastTaskMs);
+        this.dispatchWake(origin, agentState.name, action.reason, state.lastTaskMs, action.lastToday);
       }
     }
 
@@ -276,7 +282,7 @@ export class TmuxAttentionWatcher {
   }
 
   /** Fire-and-forget wake turn on the origin (agent, session). */
-  private dispatchWake(origin: TmuxOrigin, agentName: string, reason: 'ready' | 'blocked', taskMs: number | null): void {
+  private dispatchWake(origin: TmuxOrigin, agentName: string, reason: 'ready' | 'blocked', taskMs: number | null, lastToday = false): void {
     const deps = injectedChatTurnDeps;
     const session = origin.session;
     if (!deps || !session) {
@@ -291,7 +297,7 @@ export class TmuxAttentionWatcher {
     }
     // Lock, abort registration, turn id and the SSE broadcast are
     // startTurn's; the wake only says who, where and what.
-    const wake = wakePrompt(origin.name, agentName, reason, origin.target, reason === 'ready' ? taskMs : null);
+    const wake = wakePrompt(origin.name, agentName, reason, origin.target, reason === 'ready' ? taskMs : null, lastToday ? { cap: this.config.dailyCapPerSession } : undefined);
     void startTurn({
       agent: origin.agent,
       session,

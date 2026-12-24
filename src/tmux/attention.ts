@@ -71,10 +71,15 @@ export interface ObservationRecord {
    *  its /new is not a task. */
   resetFrom?: number;
   resetTo?: number;
+  /** When the origin last typed into the session (send): a dialog that
+   *  shows after it is a new one, even when the watcher never saw the
+   *  pane leave the previous dialog (the CLI asked again within one
+   *  poll — 2026-12-04, a session stood at its next dialog for 56 min). */
+  answeredAt?: number;
 }
 
 /** What a tool call adds to the ledger besides "looked at it". */
-export type ObservationExtra = Pick<ObservationRecord, 'promptedAt' | 'resetFrom' | 'resetTo'>;
+export type ObservationExtra = Pick<ObservationRecord, 'promptedAt' | 'resetFrom' | 'resetTo' | 'answeredAt'>;
 
 type ObservationMap = Record<string, ObservationRecord>;
 
@@ -129,6 +134,7 @@ export function recordTmuxObservation(
       ...(prev?.promptedAt ? { promptedAt: prev.promptedAt } : {}),
       ...(prev?.resetFrom ? { resetFrom: prev.resetFrom } : {}),
       ...(prev?.resetTo ? { resetTo: prev.resetTo } : {}),
+      ...(prev?.answeredAt ? { answeredAt: prev.answeredAt } : {}),
       ...(extra ?? {}),
     };
     writeJsonFile(OBSERVATIONS_PATH, pruneOldest(map));
@@ -164,6 +170,10 @@ export interface AttentionDisplay {
   task_ended_at?: number | null;
   /** How long the last finished task took, start to ready, in ms. */
   last_task_ms?: number | null;
+  /** 'daily_cap' once an event got no wake because the session used up
+   *  today's wakes: the agent has to look itself (wait_idle) until the
+   *  next UTC day. Null otherwise. */
+  wake_suppressed?: 'daily_cap' | null;
 }
 
 type AttentionMap = Record<string, AttentionDisplay>;
@@ -186,6 +196,12 @@ export function readAttentionMirror(): AttentionMap {
  *  without having been seen at work: its task ran between two looks. A
  *  fresh prompt the agent has not started on yet stays usable. */
 const PROMPT_SPENT_MS = 10_000;
+
+/** A dialog still showing this long after the origin typed into the
+ *  session is a new dialog (or the old one, unanswered): either way it
+ *  waits for the origin again. Shorter than this, the pane may simply
+ *  not have redrawn yet. */
+const ANSWER_SETTLE_MS = 5_000;
 
 export interface AttentionSessionState {
   /** Last state seen by the watcher. null until the first look — the
@@ -227,6 +243,8 @@ export interface AttentionSessionState {
   taskEndedAt: number | null;
   /** While blocked: the detection rule that matched. */
   blockedRule: string | null;
+  /** Set when an event found today's wakes used up (display only). */
+  wakeSuppressed: 'daily_cap' | null;
 }
 
 export function initialAttentionState(): AttentionSessionState {
@@ -246,6 +264,7 @@ export function initialAttentionState(): AttentionSessionState {
     lastTaskMs: null,
     taskEndedAt: null,
     blockedRule: null,
+    wakeSuppressed: null,
   };
 }
 
@@ -281,6 +300,7 @@ export function resumeAttentionState(d: AttentionDisplay, createdAt: number, now
     lastTaskMs: d.last_task_ms ?? null,
     taskEndedAt: d.task_ended_at ?? null,
     blockedRule: d.rule ?? null,
+    wakeSuppressed: d.wake_suppressed && d.last_wake_at !== null && utcDay(d.last_wake_at) === utcDay(now) ? d.wake_suppressed : null,
   };
 }
 
@@ -288,7 +308,8 @@ export type AttentionAction =
   | { kind: 'none' }
   | { kind: 'event' } // became_ready detected this tick (pending set)
   | { kind: 'observed' } // origin saw it itself — suppressed, no wake
-  | { kind: 'wake'; reason: 'ready' | 'blocked' }
+  /** lastToday: this wake used up the session's wakes for today. */
+  | { kind: 'wake'; reason: 'ready' | 'blocked'; lastToday: boolean }
   | { kind: 'cap_reached' };
 
 export interface AttentionStepInput {
@@ -335,6 +356,7 @@ export function stepAttention(input: AttentionStepInput): {
   const { tuiState, now, observation, origin, originBusy, config } = input;
   const s: AttentionSessionState = { ...input.state };
   let action: AttentionAction = { kind: 'none' };
+  if (s.wakeSuppressed && s.wakeDay !== utcDay(now)) s.wakeSuppressed = null; // a new day, new wakes
 
   // unknown: the screen says nothing — keep what was there.
   if (tuiState === 'unknown') return { state: s, action };
@@ -380,6 +402,22 @@ export function stepAttention(input: AttentionStepInput): {
   }
 
   if (effective !== 'blocked') s.lastNotBlockedSeenAt = now;
+  const obs = observation && observationMatchesOrigin(observation, origin) ? observation : null;
+  if (obs && s.disarmed && s.lastWakeAt !== null && obs.lastObservedAt > s.lastWakeAt) {
+    s.disarmed = false; // origin came back to the session — re-arm
+  }
+  // The origin typed into a pane that was at a dialog, and a dialog is
+  // still (again) showing: the next dialog came up before this watcher
+  // looked, so it never saw the pane leave the first one.
+  const answeredAt = obs?.answeredAt ?? 0;
+  const askedAgain =
+    effective === 'blocked' &&
+    s.lastState === 'blocked' &&
+    !s.pending &&
+    answeredAt > (s.lastNotBlockedSeenAt ?? 0) &&
+    answeredAt > (s.lastEventAt ?? 0) &&
+    now - answeredAt >= ANSWER_SETTLE_MS;
+  if (askedAgain) s.lastNotBlockedSeenAt = answeredAt;
   if (effective === 'running') {
     s.seenRunning = true;
     s.lastRunningSeenAt = now;
@@ -388,7 +426,7 @@ export function stepAttention(input: AttentionStepInput): {
       // moment has passed; the next edge fires again.
       s.pending = null;
     }
-  } else if (effective === 'blocked' && s.lastState !== 'blocked' && !s.disarmed) {
+  } else if (effective === 'blocked' && (s.lastState !== 'blocked' || askedAgain) && !s.disarmed) {
     // A dialog waits for an answer: wake, the origin has to decide.
     s.pending = { eventAt: now, reason: 'blocked' };
     s.needsAttention = true;
@@ -415,7 +453,6 @@ export function stepAttention(input: AttentionStepInput): {
   // own eventAt would be wrong — the agent's wait_idle typically sees
   // the completion up to one poll interval BEFORE the watcher's
   // transition tick, and that look must still count.
-  const obs = observation && observationMatchesOrigin(observation, origin) ? observation : null;
   // A blocked event counts as seen when the origin saw the dialog after
   // the pane was last not blocked.
   const sawCompletion =
@@ -424,9 +461,6 @@ export function stepAttention(input: AttentionStepInput): {
       ? obs.sawState === 'blocked' && obs.lastObservedAt >= (s.lastNotBlockedSeenAt ?? 0)
       : obs.sawState === 'ready' && obs.lastObservedAt >= (s.lastRunningSeenAt ?? 0));
   if (obs) {
-    if (s.disarmed && s.lastWakeAt !== null && obs.lastObservedAt > s.lastWakeAt) {
-      s.disarmed = false; // origin came back to the session — re-arm
-    }
     if (s.pending && sawCompletion) {
       s.pending = null;
       s.needsAttention = false;
@@ -456,6 +490,7 @@ export function stepAttention(input: AttentionStepInput): {
   }
   if (s.wakesToday >= config.dailyCapPerSession) {
     s.pending = null; // flag stays; no more turns today
+    s.wakeSuppressed = 'daily_cap'; // shown in every tool answer about it
     return { state: s, action: { kind: 'cap_reached' } };
   }
   const reason = s.pending.reason;
@@ -463,8 +498,9 @@ export function stepAttention(input: AttentionStepInput): {
   s.lastWakeAt = now;
   s.wakesToday += 1;
   s.disarmed = true;
+  s.wakeSuppressed = null;
   // needsAttention stays true until the (woken) agent actually looks.
-  return { state: s, action: { kind: 'wake', reason } };
+  return { state: s, action: { kind: 'wake', reason, lastToday: s.wakesToday >= config.dailyCapPerSession } };
 }
 
 /** Project internal state onto the display shape for the mirror file. */
@@ -479,6 +515,7 @@ export function toDisplay(s: AttentionSessionState): AttentionDisplay {
     last_task_ms: s.lastTaskMs,
     rule: s.blockedRule,
     task_ended_at: s.taskEndedAt,
+    wake_suppressed: s.wakeSuppressed,
   };
 }
 
