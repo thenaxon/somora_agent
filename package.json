@@ -74,7 +74,7 @@
     "@huggingface/transformers": "^4.3.1",
     "@modelcontextprotocol/sdk": "^1.32.1",
     "@mozilla/readability": "^0.6.0",
-    "@openai/codex": "0.177.4",
+    "@openai/codex": "0.180.0",
     "adm-zip": "^0.6.0",
     "better-sqlite3": "^13.0.3",
     "chokidar": "^6.0.0",

@@ -58,6 +58,11 @@ export function buildCodexThreadConfig(opts: CodexThreadConfigOptions = {}): Rec
     // before 0.161; first visible in `codex debug prompt-input` with
     // 0.167). somora has time_now; a model must not idle on a timer.
     'features.sleep_tool': false,
+    // Stable and on by default since 0.180: imports another agent's
+    // memory and config into Codex when a client asks for it. somora has
+    // its own memory and never asks; off so a later default cannot pull
+    // the user's other agents into a somora agent.
+    'features.external_agent_memory_import': false,
     'tools.update_plan.enabled': false,
     'tools.experimental_request_user_input.enabled': false,
     web_search: 'disabled',
