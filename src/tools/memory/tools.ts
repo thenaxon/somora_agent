@@ -334,13 +334,31 @@ const EditInput = z
     }
   });
 
+const editQueues = new Map<string, Promise<unknown>>();
+
+/** Runs `fn` after every earlier call with the same key has finished. */
+async function serialized<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = editQueues.get(key) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  const done = run.catch(() => undefined);
+  editQueues.set(key, done);
+  try {
+    return await run;
+  } finally {
+    if (editQueues.get(key) === done) editQueues.delete(key);
+  }
+}
+
 /** The new body of a note for one memory_edit call. Pure. Throws with a
  *  message the agent can act on when old_string is not found exactly once. */
 export function editedBody(body: string, edit: { content?: string; old_string?: string; new_string?: string; append?: string }): string {
   if (edit.content !== undefined) return edit.content;
   if (edit.append !== undefined) {
+    // Blank lines around it go; the first line's indentation stays (an
+    // indented code block must remain one).
+    const tail = edit.append.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
     const head = body.trimEnd();
-    return head ? `${head}\n\n${edit.append.trim()}` : edit.append.trim();
+    return head ? `${head}\n\n${tail}` : tail;
   }
   const old = edit.old_string!;
   const first = body.indexOf(old);
@@ -348,7 +366,8 @@ export function editedBody(body: string, edit: { content?: string; old_string?: 
     throw new Error('`old_string` was not found in the note — read it with memory_get and copy the passage exactly');
   }
   if (body.indexOf(old, first + 1) !== -1) {
-    const n = body.split(old).length - 1;
+    let n = 0;
+    for (let i = body.indexOf(old); i !== -1; i = body.indexOf(old, i + 1)) n++;
     throw new Error(`\`old_string\` occurs ${n} times in the note — include more surrounding text so it is unique`);
   }
   return body.slice(0, first) + edit.new_string! + body.slice(first + old.length);
@@ -404,14 +423,16 @@ export const memoryEdit: ToolDefinition<z.infer<typeof EditInput>> = {
   },
   async handler(input, ctx) {
     const mgr = await ctx.getMemoryManager();
-    let body = input.content;
-    if (body === undefined) {
-      const note = await mgr.getNote(input.slug);
-      if (!note) throw new Error(`note '${input.slug}' does not exist — use memory_write to create`);
-      body = editedBody(matter(note.markdown).content, input);
-    }
-    const result = await mgr.writeNote(input.slug, body, input.frontmatter, {
-      mustExist: true,
+    // Read-change-write in one queue per note: two parallel edits of one
+    // note must not both start from the old text and lose one change.
+    const result = await serialized(`${ctx.agent}/${input.slug}`, async () => {
+      let body = input.content;
+      if (body === undefined) {
+        const note = await mgr.getNote(input.slug);
+        if (!note) throw new Error(`note '${input.slug}' does not exist — use memory_write to create`);
+        body = editedBody(matter(note.markdown).content, input);
+      }
+      return mgr.writeNote(input.slug, body, input.frontmatter, { mustExist: true });
     });
     return {
       slug: input.slug,

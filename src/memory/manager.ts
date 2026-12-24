@@ -914,7 +914,10 @@ export class MemoryManager {
       ...frontmatter,
       updated: now,
     };
-    const fmYaml = matter.stringify(body.trimEnd() + '\n', fm);
+    // The body goes in as an already-parsed file: as a plain string,
+    // gray-matter would parse it again, and a body that starts with a
+    // `---` rule became YAML (one key per character) — 2026-12-24.
+    const fmYaml = matter.stringify({ content: body.trimEnd() + '\n', data: {} } as unknown as string, fm);
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, fmYaml, 'utf8');
     // Watcher will pick up the change and reindex via debounced handler;
