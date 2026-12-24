@@ -297,8 +297,18 @@ function step(
   let q = step(initialAttentionState(), { tuiState: 'running', now: T0 });
   q = step(q.state, { tuiState: 'blocked', now: T0 + 3000, config: { ...CFG, wake: true } });
   const sawNext = { ...obsBase, lastObservedAt: T0 + 20_600, sawState: 'blocked' as const, answeredAt: T0 + 20_000 };
-  q = step(q.state, { tuiState: 'blocked', now: T0 + 27_000, observation: sawNext });
-  check('the answer showed the next dialog: counted as seen, no wake', q.action.kind === 'observed', q.action.kind);
+  q = step(q.state, { tuiState: 'blocked', now: T0 + 27_000, observation: { ...sawNext, answeredSaw: 'blocked' as const } });
+  check('the answer showed the next dialog: the origin knows, no event', q.action.kind === 'none', q.action.kind);
+  // …and a later look without a state does not undo that.
+  q = step(q.state, { tuiState: 'blocked', now: T0 + 30_000, observation: { ...obsBase, lastObservedAt: T0 + 29_000, answeredAt: T0 + 20_000, answeredSaw: 'blocked' as const } });
+  check('a later state-less look keeps it seen', q.action.kind === 'none', q.action.kind);
+
+  // An answer from an earlier session of the same name: the new one
+  // starts at a dialog, the old answer must not count.
+  let o2 = step(initialAttentionState(), { tuiState: 'blocked', now: T0 + 100_000 });
+  const stale = { ...obsBase, lastObservedAt: T0 + 50_600, sawState: 'running' as const, answeredAt: T0 + 50_000 };
+  o2 = step(o2.state, { tuiState: 'blocked', now: T0 + 110_000, observation: stale });
+  check('an answer from before the session was watched is ignored', o2.action.kind === 'none', o2.action.kind);
 
   // No answer at all: the same dialog, no second event.
   let n = step(initialAttentionState(), { tuiState: 'running', now: T0 });

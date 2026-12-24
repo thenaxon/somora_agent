@@ -672,7 +672,7 @@ async function handle(input: z.infer<typeof TmuxInput>, ctx: { agent: string; se
         await new Promise((res) => setTimeout(res, 600));
         const o = await observePane(run, name, { lines: 1 });
         if (!('error' in o)) agent = agentStateOf(o.look, lookupSessionKind(target, name));
-        noteObservation(target, name, ctx, seen(agent), { answeredAt: start });
+        noteObservation(target, name, ctx, seen(agent), { answeredAt: start, answeredSaw: seen(agent) });
       }
       return {
         action: 'send',

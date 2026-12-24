@@ -76,10 +76,14 @@ export interface ObservationRecord {
    *  pane leave the previous dialog (the CLI asked again within one
    *  poll — 2026-12-04, a session stood at its next dialog for 56 min). */
   answeredAt?: number;
+  /** What the look right after that answer saw. 'blocked' means the
+   *  answer itself showed the next dialog: the origin knows. Kept with
+   *  answeredAt, so a later look without a state cannot erase it. */
+  answeredSaw?: SeenState;
 }
 
 /** What a tool call adds to the ledger besides "looked at it". */
-export type ObservationExtra = Pick<ObservationRecord, 'promptedAt' | 'resetFrom' | 'resetTo' | 'answeredAt'>;
+export type ObservationExtra = Pick<ObservationRecord, 'promptedAt' | 'resetFrom' | 'resetTo' | 'answeredAt' | 'answeredSaw'>;
 
 type ObservationMap = Record<string, ObservationRecord>;
 
@@ -134,7 +138,7 @@ export function recordTmuxObservation(
       ...(prev?.promptedAt ? { promptedAt: prev.promptedAt } : {}),
       ...(prev?.resetFrom ? { resetFrom: prev.resetFrom } : {}),
       ...(prev?.resetTo ? { resetTo: prev.resetTo } : {}),
-      ...(prev?.answeredAt ? { answeredAt: prev.answeredAt } : {}),
+      ...(prev?.answeredAt ? { answeredAt: prev.answeredAt, ...(prev.answeredSaw ? { answeredSaw: prev.answeredSaw } : {}) } : {}),
       ...(extra ?? {}),
     };
     writeJsonFile(OBSERVATIONS_PATH, pruneOldest(map));
@@ -245,6 +249,10 @@ export interface AttentionSessionState {
   blockedRule: string | null;
   /** Set when an event found today's wakes used up (display only). */
   wakeSuppressed: 'daily_cap' | null;
+  /** Since when this watcher knows the session (its first look, or the
+   *  session's creation when resumed): an answer from before belongs to
+   *  an earlier session of the same name. */
+  watchedSince: number | null;
 }
 
 export function initialAttentionState(): AttentionSessionState {
@@ -265,6 +273,7 @@ export function initialAttentionState(): AttentionSessionState {
     taskEndedAt: null,
     blockedRule: null,
     wakeSuppressed: null,
+    watchedSince: null,
   };
 }
 
@@ -301,6 +310,7 @@ export function resumeAttentionState(d: AttentionDisplay, createdAt: number, now
     taskEndedAt: d.task_ended_at ?? null,
     blockedRule: d.rule ?? null,
     wakeSuppressed: d.wake_suppressed && d.last_wake_at !== null && utcDay(d.last_wake_at) === utcDay(now) ? d.wake_suppressed : null,
+    watchedSince: createdAt,
   };
 }
 
@@ -366,6 +376,7 @@ export function stepAttention(input: AttentionStepInput): {
   if (s.lastState === null) {
     // Baseline tick — record what we see, fire nothing.
     s.lastState = effective;
+    s.watchedSince = now;
     s.seenRunning = effective === 'running';
     if (effective === 'running') s.lastRunningSeenAt = now;
     if (effective !== 'ready') {
@@ -414,6 +425,8 @@ export function stepAttention(input: AttentionStepInput): {
     effective === 'blocked' &&
     s.lastState === 'blocked' &&
     !s.pending &&
+    obs?.answeredSaw !== 'blocked' &&
+    answeredAt > (s.watchedSince ?? Number.POSITIVE_INFINITY) &&
     answeredAt > (s.lastNotBlockedSeenAt ?? 0) &&
     answeredAt > (s.lastEventAt ?? 0) &&
     now - answeredAt >= ANSWER_SETTLE_MS;
