@@ -361,6 +361,7 @@ export function editedBody(body: string, edit: { content?: string; old_string?: 
     return head ? `${head}\n\n${tail}` : tail;
   }
   const old = edit.old_string!;
+  if (old === '') throw new Error('`old_string` must not be empty — use `append` to add text');
   const first = body.indexOf(old);
   if (first === -1) {
     throw new Error('`old_string` was not found in the note — read it with memory_get and copy the passage exactly');

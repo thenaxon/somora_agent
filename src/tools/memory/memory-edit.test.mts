@@ -19,6 +19,7 @@ test('old_string that is missing or not unique says what to do', () => {
   assert.throws(() => editedBody(NOTE, { old_string: 'nope', new_string: 'x' }), /not found.*memory_get/);
   assert.throws(() => editedBody(NOTE, { old_string: '- Open:', new_string: 'x' }), /occurs 2 times.*unique/);
   assert.throws(() => editedBody('aaa', { old_string: 'aa', new_string: 'x' }), /occurs 2 times/, 'overlapping matches are counted');
+  assert.throws(() => editedBody('abc', { old_string: '', new_string: 'x' }), /must not be empty/);
 });
 
 test('append adds after a blank line; content replaces everything', () => {
