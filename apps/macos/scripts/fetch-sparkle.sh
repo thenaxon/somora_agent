@@ -5,8 +5,8 @@
 # for the feed, goes to Tools/sparkle-bin. Not in the repository.
 set -e
 cd "${0:A:h}/.."
-version=2.11.0
-sum=34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e
+version=2.11.1
+sum=d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98
 [[ -d Tools/Sparkle.framework && "$(<Tools/sparkle-version 2>/dev/null)" == $version ]] && exit 0
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

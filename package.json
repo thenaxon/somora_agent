@@ -104,10 +104,10 @@
     "zod": "^4.6.5"
   },
   "optionalDependencies": {
-    "@xai-official/grok-darwin-arm64": "1.0.112",
-    "@xai-official/grok-darwin-x64": "1.0.112",
-    "@xai-official/grok-linux-arm64": "1.0.112",
-    "@xai-official/grok-linux-x64": "1.0.112"
+    "@xai-official/grok-darwin-arm64": "1.0.119",
+    "@xai-official/grok-darwin-x64": "1.0.119",
+    "@xai-official/grok-linux-arm64": "1.0.119",
+    "@xai-official/grok-linux-x64": "1.0.119"
   },
   "devDependencies": {
     "@types/adm-zip": "^0.5.8",
