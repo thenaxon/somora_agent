@@ -138,8 +138,10 @@ test('Stop while the agent sets up its session: the turn ends as stopped and no 
   assert.ok(Date.now() - t0 < 3000, `the stop is not held up by the setup (${Date.now() - t0} ms)`);
   assert.equal(finalText(evs), '[somora] aborted by user');
   assert.ok(!evs.some((e) => e.kind === 'error'));
-  // The session that was being set up is kept for the next turn.
-  await sleep(5000);
+  // The session that was being set up is kept for the next turn. The
+  // setup takes 5 s plus the agent's start; on a busy machine more, so
+  // look until it is there instead of a fixed wait.
+  for (let waited = 0; !store.data.get('slowsession/s')?.externalSessionId && waited < 20_000; waited += 250) await sleep(250);
   assert.match(String(store.data.get('slowsession/s')?.externalSessionId), /^fake-/);
   assert.equal(finalText(await turn(cfg, 'slowsession', 's', 'recall', { store })), 'you said nothing');
 });
