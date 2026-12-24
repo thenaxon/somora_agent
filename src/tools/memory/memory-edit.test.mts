@@ -23,7 +23,9 @@ test('old_string that is missing or not unique says what to do', () => {
 });
 
 test('append adds after a blank line; content replaces everything', () => {
-  assert.equal(editedBody(NOTE, { append: '- 2026-12-24: keep the old server\n' }), NOTE.trimEnd() + '\n\n- 2026-12-24: keep the old server');
+  assert.equal(editedBody(NOTE, { append: '- 2026-12-24: keep the old server\n' }), NOTE.trimEnd() + '\n- 2026-12-24: keep the old server', 'a list item continues the list');
+  assert.equal(editedBody(NOTE, { append: 'A closing remark.' }), NOTE.trimEnd() + '\n\nA closing remark.', 'prose after a list: new paragraph');
+  assert.equal(editedBody('Some text.', { append: '- item' }), 'Some text.\n\n- item', 'a list after prose: new paragraph');
   assert.equal(editedBody('', { append: 'first' }), 'first');
   assert.equal(editedBody('a', { append: '\n\n    code()\n    more()\n' }), 'a\n\n    code()\n    more()', 'indented code keeps its indent');
   assert.equal(editedBody(NOTE, { content: 'new' }), 'new');

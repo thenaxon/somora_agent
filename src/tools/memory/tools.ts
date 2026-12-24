@@ -349,6 +349,8 @@ async function serialized<T>(key: string, fn: () => Promise<T>): Promise<T> {
   }
 }
 
+const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s/;
+
 /** The new body of a note for one memory_edit call. Pure. Throws with a
  *  message the agent can act on when old_string is not found exactly once. */
 export function editedBody(body: string, edit: { content?: string; old_string?: string; new_string?: string; append?: string }): string {
@@ -358,7 +360,12 @@ export function editedBody(body: string, edit: { content?: string; old_string?: 
     // indented code block must remain one).
     const tail = edit.append.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
     const head = body.trimEnd();
-    return head ? `${head}\n\n${tail}` : tail;
+    if (!head) return tail;
+    // A list item after a list item continues the list; anything else
+    // starts a new paragraph.
+    const lastLine = head.slice(head.lastIndexOf('\n') + 1);
+    const sep = LIST_ITEM.test(lastLine) && LIST_ITEM.test(tail) ? '\n' : '\n\n';
+    return `${head}${sep}${tail}`;
   }
   const old = edit.old_string!;
   if (old === '') throw new Error('`old_string` must not be empty — use `append` to add text');
@@ -381,7 +388,7 @@ export const memoryEdit: ToolDefinition<z.infer<typeof EditInput>> = {
     'Change an EXISTING note in your own memory; fails if it does not exist (use `memory_write` to create). ' +
     'Pass exactly one of: ' +
     '`old_string` + `new_string` — replace one passage, which must occur exactly once; ' +
-    '`append` — add text at the end, after a blank line; ' +
+    '`append` — add text at the end (a list item continues a list, anything else follows a blank line); ' +
     '`content` — replace the whole body. ' +
     'Example: {"slug": "work-notes", "append": "- 2026-12-24: decided to keep the old server"}.',
   inputSchema: EditInput,
@@ -433,12 +440,16 @@ export const memoryEdit: ToolDefinition<z.infer<typeof EditInput>> = {
         if (!note) throw new Error(`note '${input.slug}' does not exist — use memory_write to create`);
         body = editedBody(matter(note.markdown).content, input);
       }
-      return mgr.writeNote(input.slug, body, input.frontmatter, { mustExist: true });
+      const written = await mgr.writeNote(input.slug, body, input.frontmatter, { mustExist: true });
+      return { ...written, chars: body.length };
     });
     return {
       slug: input.slug,
       reference: `memory/${input.slug}`,
       path: result.path,
+      // What happened, so the agent need not read the note back.
+      mode: input.content !== undefined ? 'replaced_body' : input.append !== undefined ? 'appended' : 'replaced_passage',
+      chars: result.chars,
     };
   },
 };
