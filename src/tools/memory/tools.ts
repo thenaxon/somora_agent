@@ -11,6 +11,7 @@
 // See SLUG_RE in src/memory/manager.ts.
 
 import { z } from 'zod';
+import matter from 'gray-matter';
 import type { ToolDefinition } from '../types.ts';
 
 // ── Shared helpers ────────────────────────────────────────────────────
@@ -258,11 +259,8 @@ export const memoryWrite: ToolDefinition<z.infer<typeof WriteInput>> = {
     'Slug must be lowercase and contain only [a-z0-9_-] — no paths, no slashes. ' +
     'Writes to `~/.somora/agents/<your-name>/memory/<slug>.md`. ' +
     'Cannot modify wiki or vault — those are written by Dream-B/C respectively (or by the user). ' +
-    'On overwrite of a normal note, `created` is preserved; `updated` is always set to now. ' +
-    'Stub-aware (Phase 4): if the slug is a stub (already promoted to the wiki, with frontmatter ' +
-    '`promoted_to`), this call appends the new content as a dated bullet under `## Recent ' +
-    'observations` instead of clobbering the stub. Dream-B will integrate those observations ' +
-    'into the wiki page on its next run.',
+    'On overwrite, `created` is preserved; `updated` is always set to now. ' +
+    'To change part of an existing note or add to it, use `memory_edit`.',
   inputSchema: WriteInput,
   jsonSchema: {
     type: 'object',
@@ -274,9 +272,7 @@ export const memoryWrite: ToolDefinition<z.infer<typeof WriteInput>> = {
       },
       content: {
         type: 'string',
-        description:
-          'Markdown body (no YAML frontmatter — the tool manages that). ' +
-          'For stubs: a one-line observation appended to `## Recent observations`.',
+        description: 'Markdown body (no YAML frontmatter — the tool manages that).',
       },
       frontmatter: {
         type: 'object',
@@ -289,7 +285,7 @@ export const memoryWrite: ToolDefinition<z.infer<typeof WriteInput>> = {
           },
         },
         additionalProperties: true,
-        description: 'Optional. Any additional fields are persisted as-is. Ignored for stubs.',
+        description: 'Optional. Any additional fields are persisted as-is.',
       },
     },
     required: ['slug', 'content'],
@@ -309,20 +305,65 @@ export const memoryWrite: ToolDefinition<z.infer<typeof WriteInput>> = {
 };
 
 // ── memory_edit ───────────────────────────────────────────────────────
+// Three ways to change an existing note, exactly one per call. Until
+// 2026-12 the tool only replaced the whole body under a name that
+// promises a partial edit; agents called it with old_string/new_string
+// or tried to append, and had to rewrite long notes by hand to add two
+// lines (report 2026-10-27).
 
-const EditInput = z.object({
-  slug: SlugSchema,
-  content: z.string(),
-  frontmatter: FrontmatterSchema,
-});
+const EditInput = z
+  .object({
+    slug: SlugSchema,
+    content: z.string().optional(),
+    old_string: z.string().optional(),
+    new_string: z.string().optional(),
+    append: z.string().optional(),
+    frontmatter: FrontmatterSchema,
+  })
+  .superRefine((v, ctx) => {
+    const modes = [v.content !== undefined, v.old_string !== undefined || v.new_string !== undefined, v.append !== undefined].filter(Boolean).length;
+    if (modes !== 1) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'pass exactly one of: `content` (whole new body), `old_string` + `new_string` (replace one passage), `append` (add to the end)',
+      });
+    } else if ((v.old_string === undefined) !== (v.new_string === undefined)) {
+      ctx.addIssue({ code: 'custom', message: '`old_string` and `new_string` go together' });
+    } else if (v.old_string === '') {
+      ctx.addIssue({ code: 'custom', message: '`old_string` must not be empty — use `append` to add text' });
+    }
+  });
+
+/** The new body of a note for one memory_edit call. Pure. Throws with a
+ *  message the agent can act on when old_string is not found exactly once. */
+export function editedBody(body: string, edit: { content?: string; old_string?: string; new_string?: string; append?: string }): string {
+  if (edit.content !== undefined) return edit.content;
+  if (edit.append !== undefined) {
+    const head = body.trimEnd();
+    return head ? `${head}\n\n${edit.append.trim()}` : edit.append.trim();
+  }
+  const old = edit.old_string!;
+  const first = body.indexOf(old);
+  if (first === -1) {
+    throw new Error('`old_string` was not found in the note — read it with memory_get and copy the passage exactly');
+  }
+  if (body.indexOf(old, first + 1) !== -1) {
+    const n = body.split(old).length - 1;
+    throw new Error(`\`old_string\` occurs ${n} times in the note — include more surrounding text so it is unique`);
+  }
+  return body.slice(0, first) + edit.new_string! + body.slice(first + old.length);
+}
 
 export const memoryEdit: ToolDefinition<z.infer<typeof EditInput>> = {
   name: 'memory_edit',
   toolset: 'memory',
   description:
-    'Replace the content of an EXISTING memory note. Same shape as `memory_write`, ' +
-    'but fails if the note does not exist (prevents accidental creation from a typo in the slug). ' +
-    'To create a new note, use `memory_write` instead.',
+    'Change an EXISTING note in your own memory; fails if it does not exist (use `memory_write` to create). ' +
+    'Pass exactly one of: ' +
+    '`old_string` + `new_string` — replace one passage, which must occur exactly once; ' +
+    '`append` — add text at the end, after a blank line; ' +
+    '`content` — replace the whole body. ' +
+    'Example: {"slug": "work-notes", "append": "- 2026-12-24: decided to keep the old server"}.',
   inputSchema: EditInput,
   jsonSchema: {
     type: 'object',
@@ -332,9 +373,21 @@ export const memoryEdit: ToolDefinition<z.infer<typeof EditInput>> = {
         pattern: '^[a-z0-9][a-z0-9_-]*$',
         description: 'Slug of the existing note to edit.',
       },
+      old_string: {
+        type: 'string',
+        description: 'The passage to replace, copied exactly from the note; must occur exactly once. Needs `new_string`.',
+      },
+      new_string: {
+        type: 'string',
+        description: 'What replaces `old_string` (may be empty to delete it).',
+      },
+      append: {
+        type: 'string',
+        description: 'Text to add at the end of the body. Use instead of `old_string`/`content`.',
+      },
       content: {
         type: 'string',
-        description: 'New full markdown body. Frontmatter is managed by the tool.',
+        description: 'New full markdown body, replacing everything. Frontmatter is managed by the tool.',
       },
       frontmatter: {
         type: 'object',
@@ -343,15 +396,21 @@ export const memoryEdit: ToolDefinition<z.infer<typeof EditInput>> = {
           tags: { type: 'array', items: { type: 'string' }, description: 'Tags for filtering.' },
         },
         additionalProperties: true,
-        description: 'Optional. Any additional fields are persisted as-is.',
+        description: 'Optional, with any of the three. Merged over the existing fields.',
       },
     },
-    required: ['slug', 'content'],
+    required: ['slug'],
     additionalProperties: false,
   },
   async handler(input, ctx) {
     const mgr = await ctx.getMemoryManager();
-    const result = await mgr.writeNote(input.slug, input.content, input.frontmatter, {
+    let body = input.content;
+    if (body === undefined) {
+      const note = await mgr.getNote(input.slug);
+      if (!note) throw new Error(`note '${input.slug}' does not exist — use memory_write to create`);
+      body = editedBody(matter(note.markdown).content, input);
+    }
+    const result = await mgr.writeNote(input.slug, body, input.frontmatter, {
       mustExist: true,
     });
     return {

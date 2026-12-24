@@ -367,7 +367,7 @@ wiki:
 | `memory_get(reference)` | Returns the full file behind a hit. The reference is what search returned, for example `memory/gate-code` or `wiki/people/nina-muster`. |
 | `memory_list(tag?, source?, pathPrefix?)` | Lists notes with name, description and tags. Default is the agent's own inbox. `source: "wiki"` with `pathPrefix` browses a wiki folder. |
 | `memory_write(slug, content, frontmatter?)` | Creates or replaces a note in the agent's inbox. |
-| `memory_edit(slug, content, frontmatter?)` | Changes an existing note. Fails when the note does not exist. |
+| `memory_edit(slug, …, frontmatter?)` | Changes an existing note in one of three ways: `old_string` + `new_string` replaces one passage that occurs exactly once, `append` adds text at the end, `content` replaces the whole body. Fails when the note does not exist. |
 | `memory_delete(slug)` | Removes a note. Removing a note that is not there is not an error. |
 
 Neighbouring sections of a file overlap on purpose and can both match.
