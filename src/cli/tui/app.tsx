@@ -149,7 +149,13 @@ export function App({
       .fetchSessionModel(a, s)
       .then((info) => {
         if (!info || !isCurrent(a, s)) return;
-        setNextModel({ label: info.alias ?? info.modelId, modelId: info.modelId });
+        // A session model that left config.yaml is named as such: the
+        // default the other fields describe is not what the next turn uses.
+        setNextModel(
+          info.overrideMissing
+            ? { label: `${info.override ?? 'model'} not configured`, modelId: '' }
+            : { label: info.alias ?? info.modelId, modelId: info.modelId },
+        );
         // Stats restored from the history carry no window; the session's
         // model has it when it is the one that answered last.
         setStats((prev) =>

@@ -325,7 +325,8 @@ export function MobileApp() {
   const info = sessionModel.info;
   const lastFallback = lastAgentMessage?.fallback ?? null;
   const fallback =
-    lastFallback && (!info || lastFallback.requested === `${info.provider}/${info.modelId}` || lastFallback.requested === info.alias)
+    // A session model that is gone wins: the header must say why sends are refused.
+    lastFallback && !info?.overrideMissing && (!info || lastFallback.requested === `${info.provider}/${info.modelId}` || lastFallback.requested === info.alias)
       ? lastFallback
       : null;
   const activeExternal = agents.find((a) => a.name === activeAgent)?.external ?? null;
@@ -475,8 +476,14 @@ export function MobileApp() {
             <span className="mobile-header-caret" aria-hidden="true">▾</span>
             {headerModel && (
               <span
-                className={`mobile-header-model ${fallback ? 'fallback' : ''}`}
-                title={fallback ? `${fallback.requested} did not answer — ${fallback.actual} stepped in` : undefined}
+                className={`mobile-header-model ${fallback || info?.overrideMissing ? 'fallback' : ''}`}
+                title={
+                  fallback
+                    ? `${fallback.requested} did not answer — ${fallback.actual} stepped in`
+                    : info?.overrideMissing
+                      ? `This session's model is no longer in config.yaml — pick another one`
+                      : undefined
+                }
               >
                 {fallback ? `⇄ ${headerModel}` : headerModel}
               </span>

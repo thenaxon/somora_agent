@@ -161,6 +161,9 @@ export interface SessionModelInfo {
   source: 'session-override' | 'persona-default';
   override: string | null;
   personaDefault: string | null;
+  /** The session's own model (`override`) is no longer in config.yaml;
+   *  the other fields then describe the agent's default, not in use. */
+  overrideMissing?: boolean;
 }
 
 export interface ResetResult {

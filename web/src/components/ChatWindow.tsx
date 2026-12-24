@@ -847,7 +847,7 @@ export function ChatWindow({
   // into the composer — shared by the bubble's ⌛ "edit" and the
   // queue popover's × on a human entry.
   const restoreToComposer = useCallback(
-    (text: string, attachments: Array<{ hash: string; name: string; mime: string; size: number }>) => {
+    (text: string, attachments: Array<{ hash: string; name: string; mime: string; size: number }>, focus = true) => {
       setDraft((cur) => (cur.trim() ? `${cur.replace(/\s+$/, '')}\n${text}` : text));
       if (attachments.length > 0) {
         const kindOf = (mime: string): 'image' | 'pdf' | 'text' =>
@@ -864,6 +864,7 @@ export function ChatWindow({
           })),
         ]);
       }
+      if (!focus) return;
       requestAnimationFrame(() => {
         const el = textareaRef.current;
         if (!el) return;
@@ -892,7 +893,10 @@ export function ChatWindow({
   const { takeUnsent } = useChatContext();
   useEffect(() => {
     const restoreUnsent = () => {
-      for (const m of takeUnsent(agent.name, sessionId)) restoreToComposer(m.text, m.attachments);
+      // A chat in the background gets its text back without taking the
+      // keyboard from the chat the user is typing in.
+      const focus = windowFocusedRef.current !== false;
+      for (const m of takeUnsent(agent.name, sessionId)) restoreToComposer(m.text, m.attachments, focus);
     };
     restoreUnsent();
     return subscribeTurnEvents(agent.name, sessionId, (event) => {

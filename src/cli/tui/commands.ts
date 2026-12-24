@@ -485,6 +485,12 @@ export async function runCommand(
           out.push({ kind: 'notice', text: 'could not fetch session model', tone: 'error' });
         } else if ((info.source as string) === 'external') {
           out.push({ kind: 'notice', text: `${ctx.agent} is an external agent — its model is set on its own system`, tone: 'info' });
+        } else if (info.overrideMissing) {
+          out.push({
+            kind: 'notice',
+            text: `This session is set to model '${info.override ?? '?'}', which is no longer in config.yaml — messages are not sent.\n  /model default uses the agent's default (${info.personaDefault ?? info.alias ?? info.modelId}); /model <alias> picks another.`,
+            tone: 'error',
+          });
         } else {
           const aliasPart = info.alias ? ` (alias: ${info.alias})` : '';
           const sourcePart =

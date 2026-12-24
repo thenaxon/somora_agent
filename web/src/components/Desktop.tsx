@@ -438,7 +438,7 @@ export function Desktop() {
                 <ChatWindow
                   agent={agent}
                   sessionId={win.sessionId ?? 'main'}
-                  windowFocused={wm.focusedId === win.id && pageFocused}
+                  windowFocused={wm.focusedId === win.id && !win.minimized && pageFocused}
                   onSwitchSession={(sessionId) => switchSession(win, sessionId)}
                   pinnedMsgIds={wm.pinnedMsgIds}
                   onPin={wm.openPinNote}

@@ -95,6 +95,9 @@ test('labels', () => {
   assert.equal(modelLabel(info), 'big');
   assert.equal(modelLabel({ alias: null, modelId: 'big-1' }), 'big-1');
   assert.equal(modelLabel(null), '');
+  // A session model that left config.yaml: the fields name the default,
+  // the label names the missing model instead.
+  assert.equal(modelLabel({ ...info, override: 'gone', overrideMissing: true }), '⚠ gone not configured');
   const models = [{ provider: 'p', id: 'big-1', alias: 'big' }, { provider: 'p', id: 'raw', alias: null }];
   assert.equal(labelForRef('p/big-1', models), 'big');
   assert.equal(labelForRef('p/raw', models), 'raw');

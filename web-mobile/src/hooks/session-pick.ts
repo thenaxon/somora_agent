@@ -81,8 +81,11 @@ export function isPersonaDefault(info: SessionModelInfo | null, m: Pick<ModelOpt
 }
 
 /** Short name for the header: the alias, else the bare model id. */
-export function modelLabel(info: Pick<SessionModelInfo, 'alias' | 'modelId'> | null): string {
+export function modelLabel(info: (Pick<SessionModelInfo, 'alias' | 'modelId'> & Partial<Pick<SessionModelInfo, 'override' | 'overrideMissing'>>) | null): string {
   if (!info) return '';
+  // The session's own model is gone: the other fields name the agent's
+  // default, which is not in use (messages are refused until a pick).
+  if (info.overrideMissing) return `⚠ ${info.override ?? 'model'} not configured`;
   return info.alias ?? info.modelId;
 }
 
