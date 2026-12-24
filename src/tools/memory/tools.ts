@@ -13,6 +13,7 @@
 import { z } from 'zod';
 import matter from 'gray-matter';
 import type { ToolDefinition } from '../types.ts';
+import { withNoteLock } from './note-lock.ts';
 
 // ── Shared helpers ────────────────────────────────────────────────────
 
@@ -433,7 +434,9 @@ export const memoryEdit: ToolDefinition<z.infer<typeof EditInput>> = {
     const mgr = await ctx.getMemoryManager();
     // Read-change-write in one queue per note: two parallel edits of one
     // note must not both start from the old text and lose one change.
-    const result = await serialized(`${ctx.agent}/${input.slug}`, async () => {
+    // The queue covers this process, the lock file other processes (each
+    // claude-cli query runs its tools in an MCP process of its own).
+    const result = await serialized(`${ctx.agent}/${input.slug}`, () => withNoteLock(ctx.agent, input.slug, async () => {
       let body = input.content;
       if (body === undefined) {
         const note = await mgr.getNote(input.slug);
@@ -442,7 +445,7 @@ export const memoryEdit: ToolDefinition<z.infer<typeof EditInput>> = {
       }
       const written = await mgr.writeNote(input.slug, body, input.frontmatter, { mustExist: true });
       return { ...written, chars: body.length };
-    });
+    }));
     return {
       slug: input.slug,
       reference: `memory/${input.slug}`,
