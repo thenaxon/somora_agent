@@ -9,12 +9,12 @@ import { sentFrom } from '../../clients/sent-from.ts';
 import { listAllModels, resolveAnyRef } from '../../config/types.ts';
 import { agentKnown, isExternalAgent } from '../../external/registry.ts';
 import { AgentRenamingError, isRenaming } from '../../persona/rename-lock.ts';
-import { createSession, getHistory, listSessions, resolveSessionId, sessionMetaStore } from '../../storage/sessions.ts';
+import { createSession, getHistory, getHistoryPage, listSessions, resolveSessionId, sessionMetaStore } from '../../storage/sessions.ts';
 import { listStreaming, markSeen, subscribeActivity } from '../activity-stream.ts';
 import { completeAskCall, failAskCall, getAskCall, markAskCallPending, markAskCallRunning, registerAskCall, waitForAskCall } from '../ask-calls.ts';
 import { findWaitCycle, registerWait } from '../ask-wait-graph.ts';
 import { triggerChatAbort } from '../chat-aborts.ts';
-import { paginateHistory } from '../history-page.ts';
+import type { NormalizedEvent } from '../../types/events.ts';
 import { logger } from '../logger.ts';
 import { config } from '../server-state.ts';
 import { DequeuedError, getSessionLockStatus, listSessionWaiters } from '../session-queue.ts';
@@ -113,7 +113,6 @@ export function registerChatRoutes(app: Hono, routeDeps: ChatRoutesDeps): void {
     // already strips it via the per-turn serializer; this endpoint is
     // the parity for the load-from-JSONL path.
     const loadStart = Date.now();
-    const rawAll = await getHistory(agent, id);
     // Which client got which state: "the reply only showed up hours
     // later" (2026-12-22) could not be settled from the log — the
     // request line has no peer and no answer. One line per load does.
@@ -128,12 +127,12 @@ export function registerChatRoutes(app: Hono, routeDeps: ChatRoutesDeps): void {
         hasMore,
         ms: Date.now() - loadStart,
       });
-    const all = rawAll.map((e) =>
-      e.kind === 'tool_call' ? { ...e, tool: shortToolName(e.tool) } : e,
-    );
+    const shortNames = (events: NormalizedEvent[]) =>
+      events.map((e) => (e.kind === 'tool_call' ? { ...e, tool: shortToolName(e.tool) } : e));
     const limitParam = c.req.query('limit');
     const beforeParam = c.req.query('before');
     if (!limitParam && !beforeParam) {
+      const all = shortNames(await getHistory(agent, id));
       logServed(all, false);
       return c.json({ agent, session: id, events: all, hasMore: false });
     }
@@ -144,13 +143,14 @@ export function registerChatRoutes(app: Hono, routeDeps: ChatRoutesDeps): void {
     }
     // Same-ts groups are never split across pages — a strict `ts <
     // before` cursor otherwise loses the group remainder forever
-    // (Juni-Audit 2026-06; see history-page.ts).
-    const page = paginateHistory(all, limit, before);
+    // (Juni-Audit 2026-06; see history-page.ts). Read from the end of
+    // the file: a page needs only its tail.
+    const page = await getHistoryPage(agent, id, limit, before);
     logServed(page.events, page.hasMore);
     return c.json({
       agent,
       session: id,
-      events: page.events,
+      events: shortNames(page.events),
       hasMore: page.hasMore,
       ...(page.oldestTs !== null ? { oldestTs: page.oldestTs } : {}),
     });

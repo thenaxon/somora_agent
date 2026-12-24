@@ -15,11 +15,12 @@
 //   ref matches exact-id     → that exact id (404 if file missing)
 //   ref is a slug            → newest existing file with that slug (404 if none)
 
-import { access, appendFile, mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { access, appendFile, mkdir, open, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { SessionMeta, SessionMetaStore } from '../engine/types.ts';
 import type { NormalizedEvent } from '../types/events.ts';
+import { paginateHistory, type HistoryPage } from '../server/history-page.ts';
 import { isPeerSession, isQuietSession, isSubagentSession } from '../tools/gating.ts';
 import { assertNotRenaming } from '../persona/rename-lock.ts';
 
@@ -78,6 +79,80 @@ export async function getHistory(agent: string, session: string): Promise<Normal
     }
   }
   return events;
+}
+
+/** Bytes read per step when reading a session from its end. */
+const TAIL_CHUNK = 1 << 20;
+
+/**
+ * One page of a session's history (see paginateHistory), read from the
+ * END of the JSONL: only as many 1 MiB steps as the page needs. Every
+ * client asks for the last 100–200 events; reading the whole file for
+ * that took 1.5–3 s on a 280 MB main session (2026-12-23). The result
+ * equals paginateHistory over getHistory: reading stops only once the
+ * page starts after the first event read, so the same-ts group at its
+ * boundary is whole and hasMore is known.
+ */
+export async function getHistoryPage(
+  agent: string,
+  session: string,
+  limit: number,
+  before: number,
+  chunkBytes = TAIL_CHUNK,
+): Promise<HistoryPage<NormalizedEvent>> {
+  let fh;
+  try {
+    fh = await open(jsonlPath(agent, session), 'r');
+  } catch (err) {
+    if (isEnoent(err)) return { events: [], hasMore: false, oldestTs: null };
+    throw err;
+  }
+  try {
+    const { size } = await fh.stat();
+    let pos = size;
+    let carry: Buffer = Buffer.alloc(0); // start of a line whose beginning is not read yet
+    const batches: NormalizedEvent[][] = []; // newest batch first
+    let older = 0; // events with ts < before read so far
+    for (;;) {
+      const len = Math.min(chunkBytes, pos);
+      pos -= len;
+      const chunk = Buffer.alloc(len);
+      if (len > 0) await fh.read(chunk, 0, len, pos);
+      let buf = carry.length > 0 ? Buffer.concat([chunk, carry]) : chunk;
+      if (pos > 0) {
+        const nl = buf.indexOf(0x0a);
+        if (nl === -1) {
+          carry = buf; // one line longer than a chunk: keep reading
+          continue;
+        }
+        carry = buf.subarray(0, nl);
+        buf = buf.subarray(nl + 1);
+      } else {
+        carry = Buffer.alloc(0);
+      }
+      const batch: NormalizedEvent[] = [];
+      for (const line of buf.toString('utf8').split('\n')) {
+        if (!line.trim()) continue;
+        try {
+          const ev = JSON.parse(line) as NormalizedEvent;
+          batch.push(ev);
+          if (ev.ts < before) older++;
+        } catch {
+          // skip malformed lines, as getHistory does
+        }
+      }
+      batches.push(batch);
+      if (pos === 0 || older > limit) {
+        const read = batches.reverse().flat();
+        batches.length = 0;
+        const page = paginateHistory(read, limit, before);
+        if (pos === 0 || page.hasMore) return page;
+        batches.push(read); // the boundary group reaches the oldest event read: read on
+      }
+    }
+  } finally {
+    await fh.close();
+  }
 }
 
 export async function appendEvent(agent: string, session: string, ev: NormalizedEvent): Promise<void> {
