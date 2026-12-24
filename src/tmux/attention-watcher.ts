@@ -241,6 +241,7 @@ export class TmuxAttentionWatcher {
         origin: originRef,
         originBusy: busy,
         config: this.config,
+        ...(Date.parse(origin.createdAt) ? { createdAt: Date.parse(origin.createdAt) } : {}),
       });
       this.states.set(key, state);
 

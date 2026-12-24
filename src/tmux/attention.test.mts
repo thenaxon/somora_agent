@@ -309,6 +309,10 @@ function step(
   const stale = { ...obsBase, lastObservedAt: T0 + 50_600, sawState: 'running' as const, answeredAt: T0 + 50_000 };
   o2 = step(o2.state, { tuiState: 'blocked', now: T0 + 110_000, observation: stale });
   check('an answer from before the session was watched is ignored', o2.action.kind === 'none', o2.action.kind);
+  // …but an answer to THIS session before the watcher's first look counts.
+  let early = step(initialAttentionState(), { tuiState: 'blocked', now: T0 + 100_000, createdAt: T0 + 40_000 });
+  early = step(early.state, { tuiState: 'blocked', now: T0 + 110_000, observation: stale, createdAt: T0 + 40_000 });
+  check('an answer after creation but before the first look counts', early.action.kind === 'wake' || early.action.kind === 'event', early.action.kind);
 
   // No answer at all: the same dialog, no second event.
   let n = step(initialAttentionState(), { tuiState: 'running', now: T0 });

@@ -335,6 +335,9 @@ export interface AttentionStepInput {
   /** True while the origin (agent, session) holds an active turn. */
   originBusy: boolean;
   config: { wake: boolean; cooldownS: number; dailyCapPerSession: number };
+  /** When somora created this tmux session (epoch ms), if known: an
+   *  answer from before it belongs to an earlier session of the name. */
+  createdAt?: number;
 }
 
 function utcDay(now: number): string {
@@ -376,7 +379,7 @@ export function stepAttention(input: AttentionStepInput): {
   if (s.lastState === null) {
     // Baseline tick — record what we see, fire nothing.
     s.lastState = effective;
-    s.watchedSince = now;
+    s.watchedSince = input.createdAt ?? now;
     s.seenRunning = effective === 'running';
     if (effective === 'running') s.lastRunningSeenAt = now;
     if (effective !== 'ready') {

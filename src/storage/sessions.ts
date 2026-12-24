@@ -117,7 +117,12 @@ export async function getHistoryPage(
       const len = Math.min(chunkBytes, pos);
       pos -= len;
       const chunk = Buffer.alloc(len);
-      if (len > 0) await fh.read(chunk, 0, len, pos);
+      // read() may return fewer bytes than asked: fill the whole range.
+      for (let got = 0; got < len; ) {
+        const { bytesRead } = await fh.read(chunk, got, len - got, pos + got);
+        if (bytesRead === 0) throw new Error(`session file shrank while reading: ${agent}/${session}`);
+        got += bytesRead;
+      }
       let buf = carry.length > 0 ? Buffer.concat([chunk, carry]) : chunk;
       if (pos > 0) {
         const nl = buf.indexOf(0x0a);
