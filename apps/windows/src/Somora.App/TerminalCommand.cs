@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Somora.Core;
+using Somora.Core.Platform;
 
 namespace Somora.App;
 
@@ -7,7 +8,7 @@ namespace Somora.App;
 internal static class TerminalCommand
 {
     /// <summary>The helper lies beside Somora.exe; the build puts it there.</summary>
-    public static string Helper { get; } = Path.Combine(AppContext.BaseDirectory, "somora-terminal.exe");
+    public static string Helper => HelperCommand.Program;
 
     /// <summary>The ways to try, best first: a new tab of Windows Terminal, then a console
     /// window of its own.</summary>

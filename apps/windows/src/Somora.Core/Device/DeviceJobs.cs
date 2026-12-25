@@ -17,8 +17,10 @@ public sealed partial class DeviceJobs(string records, string output)
     public string Records { get; } = records;
     public string Output { get; } = output;
 
+    /// <param name="Session">Last and with a default: without one it is left out of the file,
+    /// and only so the file can be read again.</param>
     /// <param name="Born">When that process began, or the number could be another's by now.</param>
-    public sealed record Record(string Id, string Command, string Agent, string? Session, DateTimeOffset Started, int Pid, long Born);
+    public sealed record Record(string Id, string Command, string Agent, DateTimeOffset Started, int Pid, long Born, string? Session = null);
 
     public sealed record Started(int Pid, string OutFile, string ErrFile);
     public sealed record State(bool Alive, [property: JsonPropertyName("exit_code")] int? ExitCode);
@@ -47,7 +49,7 @@ public sealed partial class DeviceJobs(string records, string output)
         var pid = Processes.Start(plan);
         try
         {
-            var record = new Record(id, command, agent, session, DateTimeOffset.UtcNow, pid, Processes.Find(pid)?.Born ?? 0);
+            var record = new Record(id, command, agent, DateTimeOffset.UtcNow, pid, Processes.Find(pid)?.Born ?? 0, session);
             var made = PathOf(id, "json.part");
             File.WriteAllBytes(made, Json.Bytes(record));
             File.Move(made, PathOf(id, "json"), overwrite: true);
@@ -132,7 +134,7 @@ public sealed partial class DeviceJobs(string records, string output)
         {
             await using var file = new FileStream(ErrFile(id), FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
             file.Seek(0, SeekOrigin.End);
-            await file.WriteAsync(Encoding.UTF8.GetBytes("\n[somora] The person at this Mac stopped this command.\n")).ConfigureAwait(false);
+            await file.WriteAsync(Encoding.UTF8.GetBytes("\n[somora] The person at this PC stopped this command.\n")).ConfigureAwait(false);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         // The command may be gone and something it started deaf to this.

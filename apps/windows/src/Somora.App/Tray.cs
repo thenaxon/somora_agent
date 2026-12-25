@@ -15,6 +15,10 @@ internal sealed unsafe partial class Tray : IDisposable
 
     private readonly Func<IReadOnlyList<TrayEntry>> entries;
     private readonly Action open;
+    /// <summary>The stop shortcut was pressed.</summary>
+    public Action OnStopKey { get; set; } = () => { };
+    /// <summary>Gets messages as long as the app runs.</summary>
+    public nint Window => window;
     private readonly DispatcherQueue queue = DispatcherQueue.GetForCurrentThread();
     private readonly uint taskbarMade = RegisterWindowMessage("TaskbarCreated");
     private readonly nint window;
@@ -104,6 +108,11 @@ internal sealed unsafe partial class Tray : IDisposable
     private bool Takes(uint message, nint w, nint l)
     {
         if (message == taskbarMade) Add();
+        if (message == StopKey.Message)
+        {
+            queue.TryEnqueue(() => OnStopKey());
+            return true;
+        }
         if (message != Message) return false;
         switch ((int)(l & 0xFFFF))
         {

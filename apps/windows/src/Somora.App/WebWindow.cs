@@ -54,6 +54,8 @@ internal sealed partial class WebWindow : Window, IWebWindow
     private string? script;
     /// <summary>Typed before this window took over the chat; kept until a page has it.</summary>
     private string? draft;
+    /// <summary>One replaces it at a time.</summary>
+    private readonly SemaphoreSlim preparing = new(1);
     private bool isStarting;
     private bool isClosed;
     /// <summary>Closed by the app: nobody is asked anything more.</summary>
@@ -191,7 +193,7 @@ internal sealed partial class WebWindow : Window, IWebWindow
     private static partial nint GetForegroundWindow();
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool SetForegroundWindow(nint window);
+    internal static partial bool SetForegroundWindow(nint window);
 
     public bool IsInFront => !isClosed && GetForegroundWindow() == handle;
 
@@ -324,8 +326,7 @@ internal sealed partial class WebWindow : Window, IWebWindow
             var core = await Core();
             if (isClosed) return;
             if (cookie is not null) core.CookieManager.AddOrUpdateCookie(Cookie(core, cookie));
-            if (script is not null) core.RemoveScriptToExecuteOnDocumentCreated(script);
-            script = await core.AddScriptToExecuteOnDocumentCreatedAsync(Bridge.Script(server.Scheme == "https" ? null : preferences.Display, draft));
+            await PrepareScript(core);
             if (isClosed) return;
             // After an update of somora a stored page would start the old client.
             var address = Address;
@@ -488,6 +489,40 @@ internal sealed partial class WebWindow : Window, IWebWindow
     public void Tell(string json) => _ = Run(Bridge.Event(json));
 
     public void Apply(string key, string? value) => _ = Run(Bridge.Preference(key, value));
+
+    private async Task PrepareScript(CoreWebView2 core)
+    {
+        await preparing.WaitAsync();
+        try
+        {
+            if (isClosed) return;
+            if (script is not null) core.RemoveScriptToExecuteOnDocumentCreated(script);
+            script = await core.AddScriptToExecuteOnDocumentCreatedAsync(Bridge.Script(server.Scheme == "https" ? null : preferences.Display, draft, client));
+        }
+        finally { preparing.Release(); }
+    }
+
+    private string? client;
+    public string? Client
+    {
+        set
+        {
+            if (value == client) return;
+            client = value;
+            if (IsLoaded) TellClient();
+        }
+    }
+
+    private async void TellClient()
+    {
+        try
+        {
+            if (isClosed || webView.CoreWebView2 is not { } core) return;
+            await PrepareScript(core);
+            await Run(Bridge.Client(client));
+        }
+        catch (Exception e) { Log.Write($"the page was not told about this PC: {e.Message}"); }
+    }
 
     /// <summary>What a script gives, as JSON; null when there is no page, or none that answers.</summary>
     private async Task<string?> Run(string text)

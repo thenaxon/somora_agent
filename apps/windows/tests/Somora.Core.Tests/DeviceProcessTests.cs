@@ -258,7 +258,7 @@ public sealed class DeviceBackground : IDisposable
         Assert.True(await Wait.Until(() => File.ReadAllText(made.ErrFile) == "one\n"));
         await jobs.StopForPerson("d");
         Assert.True(await Wait.Until(() => !jobs.StateOf("d").Alive, 2));
-        Assert.Contains("The person at this Mac stopped this command.", (await Text("d")).Errors);
+        Assert.Contains("The person at this PC stopped this command.", (await Text("d")).Errors);
         // Something it started is deaf to that and outlives it: still shown,
         // and gone in the end.
         Start("e", $"/bin/sh -c 'trap \"\" TERM; touch {root["ready"]}; while :; do sleep 0.1; done' & sleep 30");

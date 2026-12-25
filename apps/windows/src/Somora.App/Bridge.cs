@@ -22,10 +22,12 @@ internal static partial class Bridge
     /// share a store. Each page then reports what it stores, and the app passes it on,
     /// as a browser does between tabs.</param>
     /// <param name="draft">What was typed in the window this one takes over from.</param>
-    public static string Script(IReadOnlyDictionary<string, string>? sharing, string? draft) => $$"""
+    /// <param name="client">This PC's pairing on the server.</param>
+    public static string Script(IReadOnlyDictionary<string, string>? sharing, string? draft, string? client = null) => $$"""
         (() => {
           if (window !== window.top) return;
           window.somoraMac = Object.freeze({ features: Object.freeze(['windows', 'terminal', 'terminal-target']), draft: {{(draft is null ? "undefined" : JsonSerializer.Serialize(draft))}} });
+          {{Client(client)}};
           const app = window.chrome.webview;
           const waiting = new Map();
           let last = 0;
@@ -85,6 +87,9 @@ internal static partial class Bridge
     /// <summary>Another window stored a display setting, or removed it (null).</summary>
     public static string Preference(string key, string? value) =>
         $"window.dispatchEvent(new CustomEvent('somora:mac-preference', {{ detail: {{ key: {JsonSerializer.Serialize(key)}, value: {JsonSerializer.Serialize(value)} }} }}))";
+
+    /// <summary>Tells the page which machine on the server this PC is; null: none.</summary>
+    public static string Client(string? id) => $"window.somoraMacClient = {(id is null ? "undefined" : JsonSerializer.Serialize(id))}";
 
     public const string AskForDraft = "window.somoraMacDraft?.() ?? null";
 

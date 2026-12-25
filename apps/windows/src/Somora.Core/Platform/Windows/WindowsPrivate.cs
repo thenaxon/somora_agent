@@ -4,7 +4,6 @@ using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
-using Microsoft.Win32;
 
 namespace Somora.Core.Platform.Windows;
 
@@ -22,7 +21,7 @@ internal sealed class WindowsPrivateStorage : IPrivateStorage
         }
     }
 
-    private static FileSecurity ForFile()
+    internal static FileSecurity ForFile()
     {
         var security = new FileSecurity();
         security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
@@ -100,23 +99,4 @@ internal sealed partial class WindowsKeyProtection : IKeyProtection
         }
         finally { held.Free(); }
     }
-}
-
-[SupportedOSPlatform("windows")]
-internal sealed class WindowsMachineIdentity : IMachineIdentity
-{
-    /// <summary>TODO(phase 5): SMBIOS UUID or MachineGuid is not decided. The server
-    /// tells machines apart by it, so it must not change afterwards.</summary>
-    public string HardwareNumber => throw Later.Phase5("The number of this machine");
-    public string ComputerName => Environment.MachineName;
-    public string Model => Registry.GetValue(@"HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\BIOS", "SystemProductName", null) as string ?? "";
-    public string System
-    {
-        get
-        {
-            var v = Environment.OSVersion.Version;
-            return $"Windows {v.Major}.{v.Minor}.{v.Build}";
-        }
-    }
-    public string SshFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ssh");
 }

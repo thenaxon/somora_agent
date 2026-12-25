@@ -26,6 +26,8 @@ internal interface IWebWindow
     bool IsLoaded { get; }
     bool KeepsOnTop { get; set; }
     WindowFrame Frame { get; }
+    /// <summary>This PC's pairing, for the page shown now and after a reload.</summary>
+    string? Client { set; }
     /// <summary>Whether the person works in it right now.</summary>
     bool IsInFront { get; }
 
@@ -58,6 +60,19 @@ internal sealed class WindowCoordinator(Uri server, Preferences preferences, Fun
     /// the page should show one itself.</summary>
     public Func<string?, string?, Task<bool>> OpenTerminal { get; set; } = (_, _) => Task.FromResult(false);
     public Action OnRetry { get; set; } = () => { };
+
+    private string? client;
+    /// <summary>This PC's pairing on the server, for the pages.</summary>
+    public string? Client
+    {
+        get => client;
+        set
+        {
+            if (value == client) return;
+            client = value;
+            foreach (var window in All) window.Client = value;
+        }
+    }
 
     public IWebWindow? Desktop { get; private set; }
     public IReadOnlyList<IWebWindow> Others => others;
@@ -129,6 +144,7 @@ internal sealed class WindowCoordinator(Uri server, Preferences preferences, Fun
 
     private void Prepare(IWebWindow window)
     {
+        window.Client = client;
         if (isSignedIn) _ = window.Load(cookie);
         else if (problem is not null) window.ShowOffline(problem);
     }

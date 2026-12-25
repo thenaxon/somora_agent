@@ -18,8 +18,11 @@
   <!-- The app itself cannot be built here on Linux. What of it needs no window is
        compiled into the tests, so that it is checked there too. -->
   <ItemGroup>
+    <Compile Include="../../src/Somora.App/AgentLevel.cs" LinkBase="App" />
     <Compile Include="../../src/Somora.App/AppFolder.cs" LinkBase="App" />
     <Compile Include="../../src/Somora.App/Bridge.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/Device.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/DeviceLine.cs" LinkBase="App" />
     <Compile Include="../../src/Somora.App/LaunchOptions.cs" LinkBase="App" />
     <Compile Include="../../src/Somora.App/Log.cs" LinkBase="App" />
     <Compile Include="../../src/Somora.App/Monitor.cs" LinkBase="App" />

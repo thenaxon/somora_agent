@@ -193,62 +193,7 @@ public class RemoteTerminals
         public void Type(string text) => Keys(Encoding.UTF8.GetBytes(text));
     }
 
-    /// <summary>Takes one connection after the other.</summary>
-    private sealed class Server : IDisposable
-    {
-        private readonly TcpListener listener = new(IPAddress.Loopback, 0);
-        public string Request { get; private set; } = "";
-        public Uri Url { get; }
-
-        public Server()
-        {
-            listener.Start();
-            Url = new($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}");
-        }
-
-        /// <param name="refusal">Status line to refuse with.</param>
-        public async Task<WebSocket> Accept(string? refusal = null)
-        {
-            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            var client = await listener.AcceptTcpClientAsync(limit.Token);
-            var stream = client.GetStream();
-            var head = new StringBuilder();
-            var one = new byte[1];
-            while (!head.ToString().EndsWith("\r\n\r\n", StringComparison.Ordinal) && await stream.ReadAsync(one, limit.Token) > 0) head.Append((char)one[0]);
-            Request = head.ToString();
-            if (refusal is not null)
-            {
-                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {refusal}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"), limit.Token);
-                client.Dispose();
-                return null!;
-            }
-            var key = Request.Split("\r\n").First(l => l.StartsWith("Sec-WebSocket-Key:", StringComparison.OrdinalIgnoreCase)).Split(':', 2)[1].Trim();
-#pragma warning disable CA5350 // The protocol wants it.
-            var accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
-#pragma warning restore CA5350
-            await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"), limit.Token);
-            return WebSocket.CreateFromStream(stream, new WebSocketCreationOptions { IsServer = true });
-        }
-
-        public void Dispose() => listener.Dispose();
-    }
-
-    /// <summary>Text messages as they are, keys after "keys:", the end as "close".</summary>
-    private static async Task<string> Next(WebSocket socket)
-    {
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var buffer = new byte[4096];
-        var got = await socket.ReceiveAsync(buffer, limit.Token);
-        var text = Encoding.UTF8.GetString(buffer, 0, got.Count);
-        return got.MessageType switch { WebSocketMessageType.Close => $"close {(int)got.CloseStatus!}", WebSocketMessageType.Binary => $"keys:{text}", _ => text };
-    }
-
-    private static Task Send(WebSocket socket, string text, WebSocketMessageType kind = WebSocketMessageType.Text, bool isEnd = true) =>
-        socket.SendAsync(Encoding.UTF8.GetBytes(text), kind, isEnd, CancellationToken.None);
-
-    private static Task End(WebSocket socket, int code, string reason) => socket.CloseOutputAsync((WebSocketCloseStatus)code, reason, CancellationToken.None);
-
-    private static Task<string> Run(Server server, ITerminal terminal, string? tmux = null) =>
+    private static Task<string> Run(SocketServer server, ITerminal terminal, string? tmux = null) =>
         new RemoteTerminal(new TerminalAccess(server.Url, "k", tmux, "box"), terminal, _ => TimeSpan.FromMilliseconds(50)).Run();
 
     private static Task<string> Soon(Task<string> run) => run.WaitAsync(TimeSpan.FromSeconds(10));
@@ -256,33 +201,33 @@ public class RemoteTerminals
     [Fact]
     public async Task KeysSizesAndTheEnd()
     {
-        using var server = new Server();
+        using var server = new SocketServer();
         var terminal = new FakeTerminal();
         var run = Run(server, terminal);
         using var socket = await server.Accept();
         Assert.StartsWith("GET /terminal/attach?target=box HTTP/1.1", server.Request, StringComparison.Ordinal);
         Assert.Contains("Authorization: Bearer k", server.Request, StringComparison.Ordinal);
-        Assert.Equal("""{"type":"resize","cols":100,"rows":30}""", await Next(socket));
+        Assert.Equal("""{"type":"resize","cols":100,"rows":30}""", await SocketServer.Next(socket));
 
-        await Send(socket, "hé", WebSocketMessageType.Binary);
+        await SocketServer.Send(socket, "hé", WebSocketMessageType.Binary);
         Assert.True(await Wait.Until(() => terminal.Shown.EndsWith("hé", StringComparison.Ordinal)));
         Assert.StartsWith("\e[H\e[2J\e[3J\e]0;shell on box · somora\a", terminal.Shown, StringComparison.Ordinal);
 
         terminal.Type("ls\r\x3");
-        Assert.Equal("keys:ls\r\x3", await Next(socket));
+        Assert.Equal("keys:ls\r\x3", await SocketServer.Next(socket));
         // Only what is new.
         terminal.Resized();
         terminal.Size = (120, 40);
         terminal.Resized();
         terminal.Resized();
-        await Send(socket, """{"type":"pi""", isEnd: false);
-        await Send(socket, """ng"}""");
-        Assert.Equal("""{"type":"resize","cols":120,"rows":40}""", await Next(socket));
-        Assert.Equal("""{"type":"pong"}""", await Next(socket));
-        await Send(socket, "nonsense");
-        await Send(socket, """{"type":"other","fixedCols":"x"}""");
+        await SocketServer.Send(socket, """{"type":"pi""", isEnd: false);
+        await SocketServer.Send(socket, """ng"}""");
+        Assert.Equal("""{"type":"resize","cols":120,"rows":40}""", await SocketServer.Next(socket));
+        Assert.Equal("""{"type":"pong"}""", await SocketServer.Next(socket));
+        await SocketServer.Send(socket, "nonsense");
+        await SocketServer.Send(socket, """{"type":"other","fixedCols":"x"}""");
 
-        await End(socket, 1000, "shell exited (0)");
+        await SocketServer.End(socket, 1000, "shell exited (0)");
         Assert.Equal("", await Soon(run));
         Assert.True(terminal.IsRestored);
         Assert.EndsWith("\e[?25h\e[0m", terminal.Shown, StringComparison.Ordinal);
@@ -293,15 +238,15 @@ public class RemoteTerminals
     [InlineData(false)]
     public async Task RoomOnce(bool canGrow)
     {
-        using var server = new Server();
+        using var server = new SocketServer();
         var terminal = new FakeTerminal { CanGrow = canGrow };
         var run = Run(server, terminal, "build");
         using var socket = await server.Accept();
         Assert.StartsWith("GET /tmux/attach?session=build&target=box&grow=1 ", server.Request, StringComparison.Ordinal);
-        await Send(socket, """{"type":"attached","sessionId":null,"createdEpoch":1,"fixedCols":5000,"fixedRows":46}""");
-        await Send(socket, """{"type":"attached","sessionId":"$1","fixedCols":160,"fixedRows":20}""");
-        await Send(socket, """{"type":"attached","fixedCols":200,"fixedRows":60}""");
-        await End(socket, 1008, "no session");
+        await SocketServer.Send(socket, """{"type":"attached","sessionId":null,"createdEpoch":1,"fixedCols":5000,"fixedRows":46}""");
+        await SocketServer.Send(socket, """{"type":"attached","sessionId":"$1","fixedCols":160,"fixedRows":20}""");
+        await SocketServer.Send(socket, """{"type":"attached","fixedCols":200,"fixedRows":60}""");
+        await SocketServer.End(socket, 1008, "no session");
         Assert.Equal("no session", await Soon(run));
         Assert.Equal(canGrow, terminal.Shown.Contains("\e[8;30;160t", StringComparison.Ordinal));
         Assert.Equal(canGrow ? 1 : 0, terminal.Shown.Split("\e[8;").Length - 1);
@@ -310,26 +255,26 @@ public class RemoteTerminals
     [Fact]
     public async Task ConnectsAgain()
     {
-        using var server = new Server();
+        using var server = new SocketServer();
         var terminal = new FakeTerminal();
         var run = Run(server, terminal);
         using (var first = await server.Accept())
         {
-            await Next(first);
-            await End(first, 4001, "lost");
+            await SocketServer.Next(first);
+            await SocketServer.End(first, 4001, "lost");
             Assert.True(await Wait.Until(() => terminal.Shown.Contains("connection lost", StringComparison.Ordinal)));
         }
         await server.Accept("502 Bad Gateway");
         using var second = await server.Accept();
         // The size again, though it did not change.
-        Assert.Equal("""{"type":"resize","cols":100,"rows":30}""", await Next(second));
+        Assert.Equal("""{"type":"resize","cols":100,"rows":30}""", await SocketServer.Next(second));
         // Said once, then a clean screen.
         Assert.Equal(2, terminal.Shown.Split("\r\n[somora: connection lost, connecting again. Control-C ends.]\r\n").Length);
         Assert.EndsWith("\e[H\e[2J", terminal.Shown, StringComparison.Ordinal);
 
         // The window closes: the server hears of it.
         terminal.Ended();
-        Assert.Equal("close 1000", await Next(second));
+        Assert.Equal("close 1000", await SocketServer.Next(second));
         Assert.Equal("", await Soon(run));
     }
 
@@ -338,7 +283,7 @@ public class RemoteTerminals
     [InlineData("429 Too Many Requests")]
     public async Task WrongKey(string status)
     {
-        using var server = new Server();
+        using var server = new SocketServer();
         var run = Run(server, new FakeTerminal());
         await server.Accept(status);
         Assert.Equal("The server does not accept the key. Open the terminal again from the somora app.", await Soon(run));
@@ -347,7 +292,7 @@ public class RemoteTerminals
     [Fact]
     public async Task ControlCWithoutAConnection()
     {
-        var gone = new Server();
+        var gone = new SocketServer();
         var terminal = new FakeTerminal();
         gone.Dispose();
         var run = Run(gone, terminal);

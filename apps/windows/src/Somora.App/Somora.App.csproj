@@ -23,6 +23,8 @@
     <OutputType>WinExe</OutputType>
     <RootNamespace>Somora.App</RootNamespace>
     <AssemblyName>Somora</AssemblyName>
+    <!-- What the server is told, too. -->
+    <Version>0.1.0</Version>
     <!-- LibraryImport generates pointer code for the one system call. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <UseWinUI>true</UseWinUI>
@@ -58,6 +60,28 @@
     <!-- A program of its own: this puts it beside the app. -->
     <ProjectReference Include="../Somora.Terminal/Somora.Terminal.csproj" />
     <Content Update="Assets/*.ico;Assets/*.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- ripgrep for agents' searches, as scripts/fetch-rg.sh does it for the Mac app: a
+       fixed version, checked against its checksum, kept in Tools/. -->
+  <PropertyGroup Condition="'$(IsAppBuilt)' == 'true'">
+    <RipgrepVersion>16.0.0</RipgrepVersion>
+    <RipgrepName>ripgrep-$(RipgrepVersion)-x86_64-pc-windows-msvc</RipgrepName>
+    <RipgrepSha256>f418ae83e63046a94a7b5f3a44bf3a169f66e689164856ecee02547131c73931</RipgrepSha256>
+    <RipgrepFolder>$(MSBuildProjectDirectory)/../../Tools/</RipgrepFolder>
+  </PropertyGroup>
+
+  <Target Name="FetchRipgrep" BeforeTargets="PrepareForBuild" Condition="'$(IsAppBuilt)' == 'true' and !Exists('$(RipgrepFolder)$(RipgrepName)/rg.exe')">
+    <DownloadFile SourceUrl="https://github.com/BurntSushi/ripgrep/releases/download/$(RipgrepVersion)/$(RipgrepName).zip" DestinationFolder="$(RipgrepFolder)" />
+    <VerifyFileHash File="$(RipgrepFolder)$(RipgrepName).zip" Algorithm="SHA256" Hash="$(RipgrepSha256)" />
+    <!-- The folder of this name is in the archive. -->
+    <Unzip SourceFiles="$(RipgrepFolder)$(RipgrepName).zip" DestinationFolder="$(RipgrepFolder)" />
+    <Delete Files="$(RipgrepFolder)$(RipgrepName).zip" />
+  </Target>
+
+  <ItemGroup Condition="'$(IsAppBuilt)' == 'true'">
+    <None Include="$(RipgrepFolder)$(RipgrepName)/rg.exe" Link="rg.exe" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="$(RipgrepFolder)$(RipgrepName)/LICENSE-MIT" Link="ripgrep-LICENSE" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 
 </Project>

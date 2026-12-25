@@ -9,6 +9,9 @@ internal sealed class LaunchOptions
     /// <summary>A server to use for this run only.</summary>
     public Uri? Server { get; }
     public string? KeyFile { get; }
+    /// <summary>Debug builds only: lets agents use this PC under this name, with files and
+    /// commands, without asking.</summary>
+    public string? Device { get; }
 
     /// <param name="arguments">Without the program.</param>
     public LaunchOptions(IEnumerable<string> arguments)
@@ -21,6 +24,7 @@ internal sealed class LaunchOptions
             {
                 case "--server": Server = Next() is { } address ? ServerAddress.Parse(address)?.Url : null; break;
                 case "--key-file": KeyFile = Next(); break;
+                case "--device": Device = Next(); break;
             }
         }
     }

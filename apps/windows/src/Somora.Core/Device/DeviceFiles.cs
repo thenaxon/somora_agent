@@ -50,6 +50,7 @@ public static class DeviceFiles
     public static string Settle(string path)
     {
         if (!Path.IsPathFullyQualified(path) || path.Contains('\0')) throw new DeviceFailure("bad-path", $"Not an absolute path: {path}");
+        if (!Disk.IsPlain(path)) throw new DeviceFailure("bad-path", $"Not the path of a file or folder: {path}");
         if (IsOwn(path)) throw new DeviceFailure("app-files");
         var there = path;
         var rest = new Stack<string>();

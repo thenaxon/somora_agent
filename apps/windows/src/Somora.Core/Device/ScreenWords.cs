@@ -31,7 +31,7 @@ public static class ScreenWords
     public static readonly IReadOnlyDictionary<string, string> Why = new Dictionary<string, string>
     {
         ["needs-front"] = "needs the window in front",
-        ["person-busy"] = "you were using the Mac",
+        ["person-busy"] = "you were using the PC",
         ["no-focus"] = "the field took no focus",
         ["no-menu-item"] = "no such menu item",
         ["stale"] = "from an earlier look",
@@ -49,7 +49,7 @@ public static class ScreenWords
         ["stale"] = "refused: from an earlier look",
         ["no-look"] = "refused: not looked at yet",
         ["no-element"] = "refused: no such element",
-        ["person-busy"] = "refused: you were using the Mac",
+        ["person-busy"] = "refused: you were using the PC",
         ["person-stepped-in"] = "stopped: you stepped in",
         ["cut-short"] = "stopped part way",
         ["outside"] = "refused: outside the window",

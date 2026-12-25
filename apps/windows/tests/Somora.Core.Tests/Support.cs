@@ -13,12 +13,13 @@ public sealed class OneAtATime
     public const string Name = "one at a time";
 }
 
-/// <summary>Needs the parts of the system that Windows gets in phase 5.</summary>
+/// <summary>Runs commands of a POSIX shell. The counterparts for Windows are in
+/// WindowsDeviceTests.cs.</summary>
 public sealed class DeviceFactAttribute : FactAttribute
 {
     public DeviceFactAttribute()
     {
-        if (OperatingSystem.IsWindows()) Skip = "TODO(phase 5): not there yet on Windows";
+        if (OperatingSystem.IsWindows()) Skip = "Needs a POSIX shell";
         Timeout = 60_000;
     }
 }

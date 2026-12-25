@@ -20,6 +20,7 @@ public class OwnWindows
         public bool IsClosed { get; private set; }
         public int Loads { get; private set; }
         public string? Problem { get; private set; }
+        public string? Client { get; set; }
         public TypedDraft Draft { get; set; }
         /// <summary>Set, the page takes its time to say what is typed.</summary>
         public TaskCompletionSource? Thinking { get; set; }

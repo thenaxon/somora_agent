@@ -9,6 +9,10 @@ internal static class AppFolder
 {
     public static string Path { get; } = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), DeviceFiles.Own);
 
+    /// <summary>What background commands write (on a Mac ~/Library/Logs/somora). Not in the
+    /// app's own folder: agents read there what came out.</summary>
+    public static string JobOutput { get; } = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "somora", "Logs");
+
     public static string File(string name) => System.IO.Path.Combine(Path, name);
 
     /// <summary>Before anything else makes it: only then is it the person's alone, and

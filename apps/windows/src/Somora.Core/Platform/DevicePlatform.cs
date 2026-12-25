@@ -69,6 +69,9 @@ public interface IDeviceFileSystem
     /// <summary>Where a path really leads: every link followed, each name as the disk
     /// has it. The rule that closes the app's own folders rests on this.</summary>
     string RealPath(string path);
+    /// <summary>Whether it names a file or folder, and not something the system has
+    /// besides them that would lead around the rules.</summary>
+    bool IsPlain(string path);
     /// <summary>About what a link points to. The mode has the file type as POSIX does
     /// (0o040000 a folder, 0o100000 a file, 0o120000 a link); the server reads it.</summary>
     DeviceFiles.Stat Stat(string path);

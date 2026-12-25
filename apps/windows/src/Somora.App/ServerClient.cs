@@ -64,6 +64,7 @@ internal sealed class ServerClient : IDisposable
 
     public void Dispose() => http.Dispose();
 
+    /// <summary>GET, or POST with a body.</summary>
     private HttpRequestMessage Request(string path, Dictionary<string, string>? body = null, params (string Name, string Value)[] query)
     {
         var address = UrlParts.Of(Url)!.Appending(path);
@@ -184,6 +185,45 @@ internal sealed class ServerClient : IDisposable
         var (response, data) = await Answer(Request($"agents/{Uri.EscapeDataString(agent)}/sessions", new() { ["slug"] = name }), cancel);
         if (response.StatusCode != HttpStatusCode.Conflict) Check(response, data);
         return Field(data, "id") ?? throw new JsonException();
+    }
+
+    public sealed record Paired(string Id, string Secret, string Name);
+
+    /// <summary>The server's answer when it does not pair this PC.</summary>
+    public sealed class PairingProblem(string text, string? suggestion = null) : Failure(text)
+    {
+        /// <summary>A name that is free.</summary>
+        public string? Suggestion { get; } = suggestion;
+    }
+
+    /// <param name="machine">What tells it from others (<see cref="ThisMac.Mark"/>).</param>
+    public async Task<Paired> Pair(string name, string machine, string model, string os, string description, CancellationToken cancel = default)
+    {
+        var body = new Dictionary<string, string> { ["name"] = name, ["machine"] = machine, ["model"] = model, ["os"] = os };
+        if (description.Length > 0) body["description"] = description;
+        var (response, data) = await Answer(Request("clients", body), cancel);
+        switch (response.StatusCode)
+        {
+            case HttpStatusCode.NotFound: throw new PairingProblem("This server is too old for it. It needs a newer somora.");
+            case HttpStatusCode.BadRequest or HttpStatusCode.Conflict: throw new PairingProblem(Field(data, "error") ?? throw new JsonException(), Field(data, "suggestion"));
+        }
+        Check(response, data);
+        return JsonSerializer.Deserialize<Paired>(data, Json.Options) ?? throw new JsonException();
+    }
+
+    private sealed record ClientRow(string Id, List<string> SameMachineAs);
+    private sealed record ClientList(List<ClientRow> Clients);
+
+    /// <summary>The resources on the server that are the same machine over SSH.</summary>
+    public async Task<IReadOnlyList<string>> OtherNames(string id, CancellationToken cancel = default) =>
+        (await Get<ClientList>(Request("clients"), cancel)).Clients.FirstOrDefault(c => c.Id == id)?.SameMachineAs ?? [];
+
+    public async Task Unpair(string id, CancellationToken cancel = default)
+    {
+        var request = Request($"clients/{Uri.EscapeDataString(id)}");
+        request.Method = HttpMethod.Delete;
+        var (response, data) = await Answer(request, cancel);
+        if (response.StatusCode != HttpStatusCode.NotFound) Check(response, data);
     }
 
     /// <summary>The server's version, e.g. "2026.1221.4"; null when it is too old to say.</summary>

@@ -24,6 +24,10 @@ public sealed partial class App : Application
     private ConnectWindow? connectWindow;
     private Monitor? monitor;
     private WindowCoordinator? windows;
+    private Device? device;
+    private StopKey? stopKey;
+    private DeviceWindow? deviceWindow;
+    private ActivityWindow? activityWindow;
     /// <summary>Told once for each server and version, not on every check.</summary>
     private string? toldTooOld;
 
@@ -50,7 +54,10 @@ public sealed partial class App : Application
         menu.OnDesktop = ShowDesktop;
         menu.OnConnect = ConnectToServer;
         menu.OnQuit = Quit;
-        tray = new Tray(() => menu.Entries(monitor, windows?.Chats ?? []), ShowDesktop);
+        menu.OnDevice = UseThisPC;
+        menu.OnActivity = ShowActivity;
+        tray = new Tray(() => menu.Entries(monitor, windows?.Chats ?? [], device), ShowDesktop) { OnStopKey = () => _ = device?.StopByKey() };
+        stopKey = new StopKey(tray.Window);
         tray.Show(TrayMenu.Symbol(null));
         notifier.OnOpen = info => queue.TryEnqueue(() => Open(info));
         notifier.Start();
@@ -60,6 +67,9 @@ public sealed partial class App : Application
         if (options.Server is { } given) Use(given, options.Key);
         else if (Preferences.Standard.Server is { } server) Use(server, KeyStore.Key(server));
         else ConnectToServer();
+#if DEBUG
+        if (options.Device is { } name && device is { } mine) PairForCheck(mine, name);
+#endif
 
         try { if (Program.ClickedNotice(AppInstance.GetCurrent().GetActivatedEventArgs()) is { } info) Open(info); }
         catch (Exception e) { Log.Write($"not known what started the app: {e.Message}"); }
@@ -75,7 +85,11 @@ public sealed partial class App : Application
 
     private void Woke(SystemSuspendStatus status)
     {
-        if (status is SystemSuspendStatus.AutoResume or SystemSuspendStatus.ManualResume) queue.TryEnqueue(() => monitor?.Connect());
+        if (status is SystemSuspendStatus.AutoResume or SystemSuspendStatus.ManualResume) queue.TryEnqueue(() =>
+        {
+            monitor?.Connect();
+            device?.Wake();
+        });
     }
 
     private void Quit()
@@ -83,7 +97,10 @@ public sealed partial class App : Application
         windows?.Save();
         announcer?.Stop();
         monitor?.Stop();
+        if (stopKey is not null) stopKey.IsOn = false;
+        device?.Quit();
         connectWindow?.Close();
+        CloseOwn();
         windows?.CloseAll();
         notifier.Stop();
         terminals.Dispose();
@@ -166,6 +183,8 @@ public sealed partial class App : Application
     {
         announcer?.Stop();
         monitor?.Stop();
+        device?.Stop();
+        CloseOwn();
         monitor?.Client.Dispose();
         windows?.CloseAll();
         var connection = new Monitor(new ServerClient(server, key));
@@ -177,11 +196,22 @@ public sealed partial class App : Application
         announcer = announces;
         notifier.Server = server;
         next.OnRetry = connection.Connect;
-        // TODO(phase 5): whether the target is this PC (Device.isHere on a Mac).
-        next.OpenTerminal = (tmux, target) => terminals.Open(new TerminalAccess(server, key, tmux, target, IsHere: target is null ? null : false));
+        var here = new Device(connection.Client, AppFolder.Path, AppFolder.JobOutput);
+        device = here;
+        next.Client = here.Pairing?.Id;
+        void DeviceChanged()
+        {
+            // The last ones come after the app has turned to another server.
+            if (device != here) return;
+            tray?.Show(TrayMenu.Symbol(connection, here));
+            next.Client = here.Pairing?.Id;
+            if (stopKey is not null) stopKey.IsOn = here.NeedsStopKey;
+        }
+        here.OnStopped = UseThisPC;
+        next.OpenTerminal = (tmux, target) => terminals.Open(new TerminalAccess(server, key, tmux, target, IsHere: target is null ? null : here.IsHere(target, tmux)));
         connection.OnChange = () =>
         {
-            tray?.Show(TrayMenu.Symbol(connection));
+            tray?.Show(TrayMenu.Symbol(connection, here));
             switch (connection.Current)
             {
                 case Monitor.State.Offline(var problem):
@@ -199,8 +229,62 @@ public sealed partial class App : Application
         connection.OnInboxNews = entry => notifier.Post(Notice.Inbox(entry));
         next.Start();
         connection.Connect();
-        tray?.Show(TrayMenu.Symbol(connection));
+        // First, so that the window finds the shortcut as it is.
+        here.Changed += DeviceChanged;
+        DeviceChanged();
+        here.Start();
     }
+
+    // This PC
+
+    private void UseThisPC()
+    {
+        if (device is null)
+        {
+            ConnectToServer();
+            return;
+        }
+        if (deviceWindow is null)
+        {
+            var window = new DeviceWindow(device, () => stopKey?.Works == true);
+            window.Closed += (_, _) => { if (deviceWindow == window) deviceWindow = null; };
+            deviceWindow = window;
+        }
+        BringForward(deviceWindow);
+    }
+
+    private void ShowActivity()
+    {
+        if (device is null) return;
+        if (activityWindow is null)
+        {
+            var window = new ActivityWindow(device);
+            window.Closed += (_, _) => { if (activityWindow == window) activityWindow = null; };
+            activityWindow = window;
+        }
+        BringForward(activityWindow);
+    }
+
+    private static void BringForward(Window window)
+    {
+        window.Activate();
+        WebWindow.SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(window));
+    }
+
+    /// <summary>They show one server's state.</summary>
+    private void CloseOwn()
+    {
+        deviceWindow?.Close();
+        activityWindow?.Close();
+    }
+
+#if DEBUG
+    private static async void PairForCheck(Device device, string name)
+    {
+        try { await device.Pair(name, Allows.FilesAndCommands, ""); }
+        catch (Exception e) { Log.Write($"not paired: {e.Message}"); }
+    }
+#endif
 
     private async void ConnectToServer()
     {

@@ -1,47 +1,32 @@
 using Microsoft.UI.Text;
-using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using Somora.Core;
-using Windows.Graphics;
 using Windows.System;
 
 namespace Somora.App;
 
 /// <summary>Asks for the server and its key.</summary>
-internal sealed partial class ConnectWindow : Window
+internal sealed partial class ConnectWindow : SmallWindow
 {
     private const double ContentWidth = 440;
 
     private readonly TextBox address = new() { Header = "Address", PlaceholderText = "http://somora.example:18737", IsSpellCheckEnabled = false };
     private readonly PasswordBox key = new() { Header = "Key" };
-    private readonly TextBlock problem = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 229, 72, 77)) };
+    private readonly TextBlock problem = Problem();
     private readonly ProgressRing busy = new() { Width = 16, Height = 16, IsActive = false };
     private readonly Button connect = new() { Content = "Connect" };
     /// <summary>Returns what went wrong, or null.</summary>
     private readonly Func<Uri, string, Task<string?>> signIn;
     private string before;
     private bool isBusy;
-    private bool isPlaced;
-    private bool isClosed;
 
-    public ConnectWindow(string given, string? problem, Func<Uri, string, Task<string?>> signIn)
+    public ConnectWindow(string given, string? problem, Func<Uri, string, Task<string?>> signIn) : base("somora")
     {
         this.signIn = signIn;
         before = given;
-        Title = "somora";
-        SystemBackdrop = new MicaBackdrop();
-        AppWindow.SetIcon(WebWindow.IconPath);
-        AppWindow.TitleBar.PreferredTheme = TitleBarTheme.UseDefaultAppMode;
-        if (AppWindow.Presenter is OverlappedPresenter presenter)
-        {
-            presenter.IsResizable = false;
-            presenter.IsMaximizable = false;
-            presenter.IsMinimizable = false;
-        }
 
         address.Text = given;
         address.TextChanged += (_, _) =>
@@ -67,35 +52,13 @@ internal sealed partial class ConnectWindow : Window
         var submit = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 10, Children = { busy, connect } };
         var content = new StackPanel
         {
-            Width = ContentWidth,
-            Padding = new Thickness(24),
             Spacing = 14,
-            VerticalAlignment = VerticalAlignment.Top,
             Children = { new TextBlock { Text = "Connect to somora", FontSize = 22, FontWeight = FontWeights.Bold }, help, address, key, this.problem, submit },
         };
-        content.SizeChanged += (_, e) => Fit(content, e.NewSize.Height);
         content.Loaded += (_, _) => (given.Length == 0 ? (Control)address : key).Focus(FocusState.Programmatic);
-        Content = new Grid { Children = { content } };
-        Closed += (_, _) => isClosed = true;
-        Show(problem);
+        Fill(content, ContentWidth);
+        Show(this.problem, problem);
         Update();
-    }
-
-    /// <summary>The window is as large as what it says.</summary>
-    private void Fit(FrameworkElement content, double height)
-    {
-        var scale = content.XamlRoot.RasterizationScale;
-        AppWindow.ResizeClient(new SizeInt32((int)Math.Ceiling(ContentWidth * scale), (int)Math.Ceiling(height * scale)));
-        if (isPlaced) return;
-        isPlaced = true;
-        var screen = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
-        AppWindow.Move(new PointInt32(screen.X + (screen.Width - AppWindow.Size.Width) / 2, screen.Y + (screen.Height - AppWindow.Size.Height) / 2));
-    }
-
-    private void Show(string? text)
-    {
-        problem.Text = text ?? "";
-        problem.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void Update()
@@ -127,9 +90,9 @@ internal sealed partial class ConnectWindow : Window
         Update();
         var wrong = await signIn(server, key.Password.Trim());
         // Without a problem this window is closed by now.
-        if (wrong is null || isClosed) return;
+        if (wrong is null || IsClosed) return;
         isBusy = false;
-        Show(wrong);
+        Show(problem, wrong);
         Update();
     }
 }

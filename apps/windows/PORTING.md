@@ -25,34 +25,35 @@ Paths are below `apps/macos/Sources/Core` and `apps/windows/src/Somora.Core`.
 | `Device/PrivateLine.swift` | `Device/PrivateLine.cs` | complete |
 | `Device/DeviceLog.swift` | `Device/DeviceLog.cs` | complete |
 | `Device/DeedRepeats.swift` | `Device/DeedRepeats.cs` | complete |
-| `Device/DeviceFiles.swift` | `Device/DeviceFiles.cs`, `Platform/Posix/PosixFiles.cs` | rules complete; Windows file system: phase 5 |
-| `Device/DeviceCommand.swift` | `Device/DeviceCommand.cs`, `Platform/Posix/PosixProcesses.cs` | rules complete; ConPTY, pipes, job objects, shell: phase 5 |
-| `Device/DeviceJobs.swift` | `Device/DeviceJobs.cs`, `Platform/Posix/PosixProcesses.cs` | rules complete; Windows processes: phase 5 |
+| `Device/DeviceFiles.swift` | `Device/DeviceFiles.cs`, `Platform/Posix/PosixFiles.cs`, `Platform/Windows/WindowsFiles.cs`, `WindowsPaths.cs` | complete; Windows side not run yet |
+| `Device/DeviceCommand.swift` | `Device/DeviceCommand.cs`, `Platform/Posix/PosixProcesses.cs`, `Platform/Windows/WindowsProcesses.cs`, `WindowsShell.cs` | complete; Windows side not run yet |
+| `Device/DeviceJobs.swift` | `Device/DeviceJobs.cs`, `Platform/Posix/PosixProcesses.cs`, `Platform/Windows/WindowsProcesses.cs`, `Background.cs` in the helper | complete; Windows side not run yet |
 | `Device/DeviceHost.swift` | `Device/DeviceHost.cs`, `Device/DeviceInfo.cs` | complete |
 | `Device/ScreenWords.swift` | `Device/ScreenWords.cs` | complete, see "Screen" |
 | `Device/DeviceScreen.swift` | `Device/ScreenAccess.cs` | only the types that cross the line and the protocol `ScreenAccess`; the rest: phase 7 |
 | `Device/DeviceHands.swift` | – | phase 7 |
 | `Device/CuaDriver.swift` | – | phase 7 |
 
-New here: `Json.cs` (JSON as Swift's coders do it) and `Platform/DevicePlatform.cs`
-(the interfaces, and which implementation counts).
+New here: `Json.cs` (JSON as Swift's coders do it), `Platform/DevicePlatform.cs`
+(the interfaces, and which implementation counts), `Platform/HelperCommand.cs` (what the
+app asks its helper for) and `Device/MachineNumber.cs` (see "This PC with agents").
 
-## What Windows still needs
+## The Windows side
 
-These throw `NotImplementedException` on Windows, so an agent's request ends with
-`fail`, code `failed` and a text that says what is missing.
+| Interface | On Windows |
+|---|---|
+| `IPrivateStorage` | ACL for the person alone |
+| `IKeyProtection` | DPAPI for the person |
+| `IMachineIdentity` | SMBIOS UUID, else MachineGuid; name, model, system; SSH folder `%ProgramData%\ssh` |
+| `ITmux` | none, so no sessions and no `tmux` in `programs` |
+| `IDeviceFileSystem` | system calls (`WindowsFiles.cs`) |
+| `IShell` | Windows PowerShell |
+| `IProcessStarter` | pipes or ConPTY, each program in a job object |
+| `IBackgroundProcesses` | the helper around each command |
 
-| Interface | Windows now | Later |
-|---|---|---|
-| `IPrivateStorage` | ACL for the person alone | – |
-| `IKeyProtection` | DPAPI for the person | – |
-| `IMachineIdentity` | name, model, system, SSH folder | `HardwareNumber`: SMBIOS UUID or MachineGuid (phase 5) |
-| `ITmux` | none, so no sessions and no `tmux` in `programs` | – |
-| `IDeviceFileSystem` | missing | phase 5; what to mind is noted at `WindowsFileSystem` |
-| `IShell`, `IProcessStarter`, `IBackgroundProcesses` | missing | phase 5 |
-
-`WindowsPrivateTests` checks ACL and DPAPI. It is skipped on Linux, where it was
-written, so until it has passed on Windows neither is proven.
+Nothing is missing but the screen (phase 7). All of this was written on Linux, where it
+compiles but cannot run. The tests marked `[WindowsFact]` check it; until they have passed
+on Windows none of it is proven.
 
 ## Files: App
 
@@ -60,21 +61,23 @@ Paths are below `apps/macos/Sources/Somora` and `apps/windows/src/Somora.App`.
 
 | Swift | C# | State |
 |---|---|---|
-| `main.swift`, `AppDelegate.swift` | `Program.cs`, `App.xaml`, `App.xaml.cs`, `Notices.cs` | `Program.cs` has the start and the one instance, `Announcer` in `Notices.cs` which reply or question becomes a notice; device: phase 5 |
-| `LaunchOptions.swift` | `LaunchOptions.cs` | `--server`, `--key-file`; `--device`: phase 5; `--self-check`: not planned yet |
+| `main.swift`, `AppDelegate.swift` | `Program.cs`, `App.xaml`, `App.xaml.cs`, `Notices.cs` | `Program.cs` has the start and the one instance, `Announcer` in `Notices.cs` which reply or question becomes a notice |
+| `LaunchOptions.swift` | `LaunchOptions.cs` | `--server`, `--key-file`, `--device`; `--self-check`: not planned yet |
 | `Preferences.swift` | `Preferences.cs`, `WindowFrame.cs` | complete |
 | `KeyStore.swift` | `KeyStore.cs`, `AppFolder.cs` | complete |
-| `ServerClient.swift` | `ServerClient.cs`, `Problems.cs` | all but pairing: phase 5 |
+| `ServerClient.swift` | `ServerClient.cs`, `Problems.cs` | complete |
 | `Monitor.swift` | `Monitor.cs` | complete |
 | `WebWindow.swift` | `WebWindow.cs` | complete |
-| `Bridge.swift` | `Bridge.cs` | complete but for `somoraMacClient`: phase 5 |
+| `Bridge.swift` | `Bridge.cs` | complete |
 | `WindowCoordinator.swift` | `WindowCoordinator.cs` | complete |
 | `Panels.swift` | `ConnectWindow.cs`, `OfflineView.cs`, `NewSession.cs` | complete but for "Install somora on this Mac…" |
 | `MainMenu.swift` | `MainMenu.cs` | new session, close, reload; see "The menu" |
-| `MenuBarItem.swift` | `TrayMenu.cs` (what it says), `Tray.cs` (Windows' side) | complete but for the device (phase 5) and "Open at Login" (phase 6) |
+| `MenuBarItem.swift` | `TrayMenu.cs` (what it says), `Tray.cs` (Windows' side) | complete but for "Open at Login" (phase 6) and the screen (phase 7) |
 | `Notifier.swift` | `Notices.cs` (contents, targets), `Notifier.cs` (Windows' side) | complete |
-| `TerminalService.swift` | `TerminalService.cs`, `TerminalCommand.cs` (what is started) | complete; whether a target is this PC (`Device.isHere`): phase 5 |
-| `Device.swift`, `DeviceWindows.swift`, `StopKey.swift` | – | phase 5 |
+| `TerminalService.swift` | `TerminalService.cs`, `TerminalCommand.cs` (what is started) | complete |
+| `Device.swift` | `Device.cs`, `DeviceLine.cs` | complete but for the screen (phase 7) |
+| `DeviceWindows.swift` | `DeviceWindow.cs`, `ActivityWindow.cs`, `SmallWindow.cs`, `AgentLevel.cs` | complete but for the level with the screen (phase 7), the rights of macOS (none here) and "Open at Login" (phase 6) |
+| `StopKey.swift` | `StopKey.cs`, `Tray.cs` (gets the message) | complete |
 | `Updates.swift` | – | phase 6 |
 | `InstallHere.swift` | – | none: the server does not install on Windows |
 | `SelfCheck.swift` | – | open |
@@ -88,10 +91,10 @@ Paths are below `apps/macos/Sources/SomoraTerminal` and `apps/windows/src/Somora
 
 | Swift | C# | State |
 |---|---|---|
-| `main.swift` | `Program.cs` | complete |
+| `main.swift` | `Program.cs` | complete; also starts `Background.cs`, which a Mac does not need |
 | `Handover.swift` | `Handover.cs`, `TerminalHandover.cs` in Core | complete |
 | `RemoteTerminal.swift` | `RemoteTerminal.cs`, `ITerminal.cs`, `WindowsConsole.cs`, `KeyReader.cs` | complete; the console side not run yet |
-| `LocalShell.swift` | `LocalShell.cs` | written, but nothing asks for it before phase 5 |
+| `LocalShell.swift` | `LocalShell.cs` | complete, not run yet |
 | `LocalTerminal.swift` | – | none: Windows has no tmux |
 
 ## Deviations
@@ -166,6 +169,89 @@ Paths are below `apps/macos/Sources/SomoraTerminal` and `apps/windows/src/Somora
   refused, as on a Mac. What WebKit does not offer at all, WebView2 asks about.
 - Between screens of different scale, places and sizes are kept in pixels.
 
+### This PC with agents
+
+**Which machine this is**
+
+- **The hardware number** is the UUID in the firmware's tables (SMBIOS), in the form Windows
+  shows it. Boards without one of their own say only zeros or ones; one that begins with
+  `00000000-` or `FFFFFFFF-` does not count, and `MachineGuid` of the registry is taken, then
+  the computer's name. Other dummies that boards share, such as `03000200-0400-…`, are not
+  known here. The hash is the Mac's (`ThisMac.Mark`).
+- **It is read once and kept** in `machine.json` in the app's folder, before the server is
+  asked, and stays after "Stop Using This PC". A new mainboard or firmware so does not make
+  another machine of a paired PC. If it cannot be stored, pairing fails and says why.
+
+**Files**
+
+- **`..` is taken away before links are looked at**, because Windows does so. On a Mac it is
+  the folder above the link's target. Every call here means the same file either way.
+- **A path has to name a file or folder**, else the code is `bad-path`: `\\?\` and `\\.\`
+  lead past the rules for names or to devices, and a second colon (`name:stream`) to
+  contents that no listing shows. Names of devices, such as `NUL`, count as not there.
+  `/` and `\` may be mixed, because the server joins paths with `/`.
+- **The closed folder** is found by its real name, so also through short names (`AISOMO~1`),
+  junctions, symbolic links, other letters and shares.
+- **Codes are Node's, with the Mac's words**, whatever the language of Windows. A file that
+  another program holds is `EBUSY`. Numbers without a counterpart are `E` and the number.
+- **Modes are made up as Node does it**: 0666 or, read-only, 0444; folders and links 0777.
+  Of permissions sent with a file only "nobody may write" is kept, as the read-only mark.
+  A file that is replaced keeps its own ACL and marks (`ReplaceFile`).
+- **Junctions count as links**, files that OneDrive holds as files.
+
+**Commands**
+
+- **`run` and the background use Windows PowerShell**, `powershell.exe -NoProfile -Command`,
+  where the Mac app takes the person's login shell and `/bin/sh`. Every Windows has it;
+  agents have to write PowerShell. A choice in the settings, such as Git Bash, is an idea
+  for the pull request to somora. The execution policy stays as it is, so scripts in files
+  may be refused (`npm` as `npm.ps1`; `npm.cmd` works).
+- **Around the command** stand a line that turns the output to UTF-8 and one that ends with
+  the exit code of the last program, which PowerShell otherwise makes 0 or 1 of. A last
+  cmdlet that fails gives 1.
+- **32,000 signs** are the most a command can have; more is refused with `E2BIG`.
+- **A program and all it starts are in a job object**, in place of the process group.
+  Ended from here the signal is `KILL`, by Control-C `INT`; there are no others.
+- **Asking a program to end** is Control-C, sent by the helper, since only who shares the
+  program's console can. A terminal is taken away, as when its window closes. What is left
+  after a second is ended, as on a Mac. `TERM`, `INT` and `HUP` of a background command are
+  all Control-C.
+- **A terminal is ConPTY**, which draws the screen anew: the output has more control
+  sequences than what the program wrote.
+
+**Background commands**
+
+- **The helper is around each one** (`somora-terminal.exe --background`). It writes down the
+  exit code and stays as long as anything of the command is left, so the command is
+  listed and can be stopped as a whole. Ended itself, it takes the rest with it. While one
+  runs, `somora-terminal.exe` is in use: a build or an update cannot replace it.
+- **Where things are:** what is known about them in `Background` in the app's folder, their
+  output in `%LOCALAPPDATA%\somora\Logs`, on a Mac `~/Library/Logs/somora`. Agents may read
+  there. The activity is in `Activity` in the app's folder.
+
+**The line**
+
+- **.NET asks the server by itself whether it is there**, every 10 seconds, and ends the line
+  15 seconds after a question without an answer; a Mac does so every 25 seconds. There is
+  no way to ask right after sleep. When this PC then has another address on the way to the
+  server, the line is ended at once.
+- **The screen** is always `false` in hello and state, also when the stored pairing says
+  otherwise, and there is no level for it.
+- **Nothing keeps Windows from slowing the app down**, as `beginActivity` does on a Mac.
+- **`--device <name>`** works in debug builds only, as on a Mac.
+
+**Windows and keys**
+
+- **The stop shortcut is Ctrl+Alt+End**, on a Mac ⌃⌥⌘. Windows' key is mostly taken by Windows
+  itself. A Mac has it only with the level for the screen; here it is on as soon as agents
+  may use anything. Remote Desktop and Hyper-V take the same keys for Ctrl+Alt+Del while
+  their window is in front, and on keyboards with AltGr, AltGr+End is the same. When another
+  program holds it, `app.log` says so and the window does not mention it.
+- **The tray's tooltip** says who is at work here, on a Mac the text beside the symbol.
+- **ripgrep** is fetched by the build on Windows (`FetchRipgrep` in `Somora.App.csproj`),
+  the version and checksum fixed, into `Tools/`, and lies as `rg.exe` with its license beside
+  the app. A Mac has a script for it.
+
 ### Terminals
 
 - **Alt is the Mac's Option:** a click with Alt held opens the terminal in the web
@@ -218,10 +304,15 @@ There are no entries for terminals in the Mac's menus, so there are none here.
 | Edit, Minimize, Zoom, Hide, Bring All to Front | none: the page and Windows do it |
 | Enter Full Screen | none: maximize; a page's own full screen works |
 | About, updates | phase 6 |
-| Use This Mac with Agents…, Agent Activity on This Mac | phase 5 |
+| Use This Mac with Agents…, Agent Activity on This Mac | tray: "This PC…" or "Use This PC with Agents…", and "Activity…" |
 
 There are no shortcuts of the app's own yet: keys go to the page, and a menu of WinUI does
 not hear them there.
+
+### Fixed
+
+- A background command that was started without a session could not be read back from its
+  record, so nobody could ask about it or stop it. Only this port had that.
 
 ### Different shape, same behaviour
 
@@ -260,9 +351,8 @@ not hear them there.
 - The program in a terminal is started through `/bin/sh`, so a program that is
   missing ends with code 127 there and not with `ENOENT`. Linux would not need it.
 - `suggestedName` knows the kinds of Mac and falls back to `mac`, as the server does.
-- **Texts say "Mac" and "macOS"**, also those agents and the log get, for example
-  `[somora] The person at this Mac stopped this command.` Whether they change on
-  Windows has to be decided together with the texts of the server.
+- Names in the code and on the line stay the Mac's: `ThisMac`, `somoraMac`,
+  `somoraMacClient`. The server's own texts to agents still say "Mac".
 
 ## Texts
 
@@ -271,6 +361,18 @@ Changed against the Mac app, everything else is word for word the same:
 | Mac | Windows |
 |---|---|
 | Too many wrong keys from this Mac. The server asks to wait a minute. | Too many wrong keys from this PC. The server asks to wait a minute. |
+| "this Mac" and "This Mac" in the windows, the menu and the messages about agents | "this PC", "This PC" |
+| [somora] The person at this Mac stopped this command. | [somora] The person at this PC stopped this command. |
+| you were using the Mac (in the log) | you were using the PC |
+| Show in Finder | Show in File Explorer |
+| ⌃⌥⌘. (Control-Option-Command-Period) pauses agents at once, whatever program is in front. | Ctrl+Alt+End pauses agents at once, whatever program is in front. |
+| (macOS' own) | Cancel (when the person stops using this PC) |
+| (accessibility) …, *agents* at work on this Mac | (tooltip) …, *agents* at work on this PC |
+| (no counterpart) | Not the path of a file or folder: … |
+| (no counterpart) | The command is too long for Windows, which takes about 32,000 characters. Put it in a file and run that. |
+| (no counterpart) | Windows opened no terminal: … / … is missing beside the somora app. |
+| (no counterpart) | somora: the command could not be started: … / somora: what this command starts cannot be stopped with it: … (in a background command's output) |
+| Full Disk Access, Accessibility, Screen Recording and what is said about them | – (Windows has no such rights) |
 | Show Desktop | Open somora ("Show Desktop" is something else on Windows) |
 | (accessibility) somora, *n* agents with something unread or a question, … | the tooltip: "somora", "somora, not connected", or the Mac's tooltip |
 | (no counterpart) | More |
@@ -343,8 +445,15 @@ TODO(phase 7), not ported:
   `elementOrPoint`, `noLookNoProof`, `setShowsOrNot`, `focusGivenBack`,
   `samePersonWaits`, `twoAlike`, `stopBeforeCua`, `keys`, `changes`
 
-TODO(phase 5): tests marked `[DeviceFact]` are skipped on Windows. Many use
-`/bin/sh` and need a Windows counterpart.
+Tests marked `[DeviceFact]` use a POSIX shell and are skipped on Windows. Their
+counterparts are in `WindowsDeviceTests.cs`: files, the closed folder, commands, ending
+them, a terminal and background commands on Windows itself.
+
+`WindowsPartsTests.cs` checks everywhere what of the Windows side is only texts and numbers:
+paths, modes, codes, command lines, the firmware's tables, and the helper around a
+background command. `DeviceTests.cs` has the app's side against a WebSocket server in the
+test: pairing and its refusals, hello, levels, pause, the stop shortcut, the menu, how a line
+ends and comes back, and unpairing. The windows themselves are not tested.
 
 ## Packages
 
@@ -357,11 +466,18 @@ leaving them out makes the folder smaller (phase 6).
 
 ## Known problems with the server
 
-Nothing outside `apps/windows` was changed. Before phase 5 can work:
+Nothing outside `apps/windows` was changed. The app is written as if the server accepted
+Windows' paths. What was read there and does not yet:
 
 - `helloOf` in `src/clients/hub.ts` only accepts a `home` that begins with `/`. A
   Windows home (`C:\Users\…`) is refused as "not a hello", and the line never opens.
+- `src/machines/index.ts` and `src/tools/file/remote.ts` take `C:\…` for a relative path and
+  put the home in front of it, which is then `bad-path` here. Relative paths and `~/`
+  work.
+- The blocks for `.ssh` and other secrets (`src/tools/file/policy.ts`) compare with `/` and with
+  the case as it is, so `~\.ssh` or `.SSH` gets past them.
 - `src/machines/person-shell.ts` and `src/tmux/remote-sessions.ts` build commands for
-  a POSIX shell, and the file tools check paths with `/`.
+  a POSIX shell, so a terminal on this PC from the web client fails under PowerShell.
+- What agents are told about a machine speaks of a Mac, not of PowerShell.
 - `readOwnMachine` in `src/server/routes/clients.ts` knows only macOS, so a server on
   the same Windows machine is not recognised.

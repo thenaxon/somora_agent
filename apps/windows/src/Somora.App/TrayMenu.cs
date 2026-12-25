@@ -19,15 +19,26 @@ internal enum TrayLook
 }
 
 /// <summary>What the symbol in the tray and its menu say (`MenuBarItem` on a Mac): is the
-/// server there, who is working, who has something unread.</summary>
+/// server there, who is working, who has something unread, and which agent is at work on
+/// this PC.</summary>
 internal sealed class TrayMenu
 {
     public Action<SessionRef> OnSession { get; set; } = _ => { };
     public Action OnDesktop { get; set; } = () => { };
     public Action OnConnect { get; set; } = () => { };
     public Action OnQuit { get; set; } = () => { };
+    public Action OnDevice { get; set; } = () => { };
+    public Action OnActivity { get; set; } = () => { };
 
-    public static (TrayLook Look, string Tip) Symbol(Monitor? monitor)
+    public static (TrayLook Look, string Tip) Symbol(Monitor? monitor, Device? device = null)
+    {
+        var (look, tip) = OfServer(monitor);
+        // The agents doing something on this PC right now.
+        var here = device?.Deeds.Select(d => d.Agent).Distinct().ToList() ?? [];
+        return (look, here.Count == 0 ? tip : $"{tip}, {string.Join(" and ", here)} at work on this PC");
+    }
+
+    private static (TrayLook Look, string Tip) OfServer(Monitor? monitor)
     {
         if (monitor?.Current is not Monitor.State.Online) return (TrayLook.Offline, "somora, not connected");
         var waiting = monitor.Waiting;
@@ -38,7 +49,7 @@ internal sealed class TrayMenu
 
     /// <summary>Built when it opens, so it is always current.</summary>
     /// <param name="chats">Those in windows of their own.</param>
-    public IReadOnlyList<TrayEntry> Entries(Monitor? monitor, IEnumerable<SingleView.Chat> chats)
+    public IReadOnlyList<TrayEntry> Entries(Monitor? monitor, IEnumerable<SingleView.Chat> chats, Device? device = null)
     {
         var host = monitor?.Client.Url.Host ?? "somora";
         var entries = new List<TrayEntry>
@@ -71,12 +82,42 @@ internal sealed class TrayMenu
                 monitor is null ? null : Badge(monitor.Activity.States(chat.Agent, chat.Session)),
                 () => OnSession(new(chat.Agent, chat.Session)))));
         }
+        if (device is not null) entries.AddRange(About(device));
         entries.Add(TrayEntry.Line);
         entries.Add(new("Open somora", Action: () => OnDesktop()));
         entries.Add(new("Connect to Server…", Action: () => OnConnect()));
         entries.Add(TrayEntry.Line);
         entries.Add(new("Quit somora", Action: () => OnQuit()));
         return entries;
+    }
+
+    private IEnumerable<TrayEntry> About(Device device)
+    {
+        yield return TrayEntry.Line;
+        if (device.Pairing is { } pairing)
+        {
+            var state = pairing.IsPaused ? "paused" : device.Status is Device.State.Connected ? AgentLevel.Title(pairing.Allows).ToLowerInvariant() : "not connected";
+            yield return new($"This PC for agents: {state}");
+            foreach (var deed in device.Deeds.TakeLast(5))
+            {
+                var command = deed.Command.ReplaceLineEndings(" ");
+                yield return new($"    {deed.Agent}: {deed.Kind.Replace('-', ' ')} {(command.Length > 60 ? command[..60] : command)}");
+            }
+            yield return new(pairing.IsPaused ? "Allow Agent Access Again" : "Pause Agent Access", Action: () => _ = TogglePause(device));
+            yield return new("This PC…", Action: () => OnDevice());
+        }
+        else yield return new("Use This PC with Agents…", Action: () => OnDevice());
+        yield return new("Activity…", Action: () => OnActivity());
+    }
+
+    private async Task TogglePause(Device device)
+    {
+        if (device.Pairing is not { } pairing) return;
+        device.Set(isPaused: !pairing.IsPaused);
+        if (pairing.IsPaused) return;
+        // Pausing does not reach what runs in the background: show it.
+        await device.LookForLeft();
+        if (!device.Remaining.IsEmpty) OnDevice();
     }
 
     private static string? Badge(IReadOnlyList<string> states) => states.Count == 0 ? null : string.Join(" · ", states);

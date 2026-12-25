@@ -37,6 +37,8 @@ internal sealed class PosixFileSystem : IDeviceFileSystem
     private const int Here = -100, NoFollow = 0x100, EmptyPath = 0x1000;
     private const uint Basic = 0x7ff;
 
+    public bool IsPlain(string path) => true;
+
     public string RealPath(string path)
     {
         var real = Libc.RealPath(path, 0);
