@@ -1,8 +1,9 @@
 # Porting notes
 
 How `apps/macos/Sources/Core` became `src/Somora.Core` and
-`apps/macos/Sources/Somora` becomes `src/Somora.App`, and every place where they
-differ on purpose. Names, wire format, limits, error codes and texts are
+`apps/macos/Sources/Somora` becomes `src/Somora.App` and
+`apps/macos/Sources/SomoraTerminal` became `src/Somora.Terminal`, and every place where
+they differ on purpose. Names, wire format, limits, error codes and texts are
 the Mac app's unless it says otherwise here.
 
 ## Files: Core
@@ -66,13 +67,13 @@ Paths are below `apps/macos/Sources/Somora` and `apps/windows/src/Somora.App`.
 | `ServerClient.swift` | `ServerClient.cs`, `Problems.cs` | all but pairing: phase 5 |
 | `Monitor.swift` | `Monitor.cs` | complete |
 | `WebWindow.swift` | `WebWindow.cs` | complete |
-| `Bridge.swift` | `Bridge.cs` | feature `windows`; terminals: phase 4; `somoraMacClient`: phase 5 |
-| `WindowCoordinator.swift` | `WindowCoordinator.cs` | complete but for terminals: phase 4 |
+| `Bridge.swift` | `Bridge.cs` | complete but for `somoraMacClient`: phase 5 |
+| `WindowCoordinator.swift` | `WindowCoordinator.cs` | complete |
 | `Panels.swift` | `ConnectWindow.cs`, `OfflineView.cs`, `NewSession.cs` | complete but for "Install somora on this Mac…" |
 | `MainMenu.swift` | `MainMenu.cs` | new session, close, reload; see "The menu" |
 | `MenuBarItem.swift` | `TrayMenu.cs` (what it says), `Tray.cs` (Windows' side) | complete but for the device (phase 5) and "Open at Login" (phase 6) |
 | `Notifier.swift` | `Notices.cs` (contents, targets), `Notifier.cs` (Windows' side) | complete |
-| `TerminalService.swift` | – | phase 4 |
+| `TerminalService.swift` | `TerminalService.cs`, `TerminalCommand.cs` (what is started) | complete; whether a target is this PC (`Device.isHere`): phase 5 |
 | `Device.swift`, `DeviceWindows.swift`, `StopKey.swift` | – | phase 5 |
 | `Updates.swift` | – | phase 6 |
 | `InstallHere.swift` | – | none: the server does not install on Windows |
@@ -80,6 +81,18 @@ Paths are below `apps/macos/Sources/Somora` and `apps/windows/src/Somora.App`.
 
 New here: `Log.cs` (the system's log on a Mac is `app.log` in the app's folder, started
 anew each time, without contents) and `WithoutMarkup.cs` (for the check on Linux).
+
+## Files: Terminal helper
+
+Paths are below `apps/macos/Sources/SomoraTerminal` and `apps/windows/src/Somora.Terminal`.
+
+| Swift | C# | State |
+|---|---|---|
+| `main.swift` | `Program.cs` | complete |
+| `Handover.swift` | `Handover.cs`, `TerminalHandover.cs` in Core | complete |
+| `RemoteTerminal.swift` | `RemoteTerminal.cs`, `ITerminal.cs`, `WindowsConsole.cs`, `KeyReader.cs` | complete; the console side not run yet |
+| `LocalShell.swift` | `LocalShell.cs` | written, but nothing asks for it before phase 5 |
+| `LocalTerminal.swift` | – | none: Windows has no tmux |
 
 ## Deviations
 
@@ -111,9 +124,11 @@ anew each time, without contents) and `WithoutMarkup.cs` (for the check on Linux
 - **Closing the last window leaves the app in the tray**, as it stays in the menu bar on
   a Mac. "Quit somora" is in the tray's menu only.
 - **The X of a chat's window gives back what is typed.** On a Mac it only closes, and
-  the text is lost. Here a chat with something typed opens on the desktop with it, as
-  with "Back to Desktop"; without, the window just closes and the chat can be opened on
-  the desktop again. While a file is being uploaded the first X says so and the window
+  the text is lost. Here the desktop gets it, but does not open or come forward for it:
+  "Close all windows" of the taskbar must leave everything closed. Without a desktop the
+  text waits until the person opens one, and is lost with "Quit somora". When the desktop
+  closes within 5 seconds after it got the text, the next one gets it again. Without
+  anything typed the window just closes. While a file is being uploaded the first X says so and the window
   stays; a second one closes it. "Back to Desktop" always opens the chat there.
 - **Keep on Top, Back to Desktop** are buttons in the title bar, as on a Mac, and only
   there. A third one, "More", holds what a Mac has in its menu bar.
@@ -150,6 +165,48 @@ anew each time, without contents) and `WithoutMarkup.cs` (for the check on Linux
 - **Permissions:** the microphone is granted to the server's pages and the camera
   refused, as on a Mac. What WebKit does not offer at all, WebView2 asks about.
 - Between screens of different scale, places and sizes are kept in pixels.
+
+### Terminals
+
+- **Alt is the Mac's Option:** a click with Alt held opens the terminal in the web
+  desktop. The page decides that by itself (`inMacTerminal` in
+  `web/src/components/Desktop.tsx` looks at `altKey`) and sends no message then. As on a
+  Mac it does the same when the app answers that it could not open one.
+- **A named pipe instead of a socket**, only for this person (`CurrentUserOnly`), with a
+  name made anew at each start of the app. The key only goes through it, once per ticket
+  and for 60 seconds, as on a Mac.
+- **The pipe's name and the ticket are in a file**, `somora-….terminal` in the app's
+  folder, written like the keys (ACL and DPAPI). On a Mac they are in a `.command` file
+  that removes itself; here the helper removes it before it asks. They are not in the
+  environment, because a running Windows Terminal need not pass that on. What helpers
+  that never started left behind goes at the next start.
+- **The helper is `somora-terminal.exe` beside `Somora.exe`**, on a Mac in
+  `Contents/Helpers`. The reference in `Somora.App.csproj` makes the build put it there
+  with its `.dll` and `.runtimeconfig.json`. If it is missing, terminals open in the web
+  desktop.
+- **Windows Terminal** is started as `wt.exe -w 0 new-tab <helper> <file>`: a tab in the
+  window used last, or a new window. It is looked for in
+  `%LOCALAPPDATA%\Microsoft\WindowsApps`, then in the PATH. When none starts, the helper
+  gets a console window of its own (`--own-window`).
+- **When it ends**, Windows Terminal closes the tab after code 0 and keeps it after
+  another one; that is its own setting. A console window of its own closes at once, so
+  there the helper waits for a key when it has something to say.
+- **The room for a tmux session** (`ESC[8;…t`, once, up to the session's least size) is
+  only asked for in a console window of its own. A tab shares its window, and whether
+  Windows Terminal obeys was contradictory in what was found. The session still grows
+  with the window; in one that is too small it is cut off until the person enlarges it.
+- **Keys** are read as Windows' key events with VT input on, and sent as the bytes a Unix
+  terminal sends. Control-Break does nothing.
+- **Sizes** come as window-buffer events. Because a console window that only changes its
+  height sends none, the size is also looked at every 250 ms. The server is told only
+  of changes, and again after each new connection.
+- **The cursor is stored before the second screen is left** (`ESC 7` before
+  `ESC[?1049l`). Without a second screen the message about a lost connection could
+  otherwise be written at the top, over what is there.
+- **A shell on this PC** is started as a child, because Windows cannot replace a process:
+  `pwsh.exe` from the PATH, else Windows PowerShell, else the command prompt.
+
+There are no entries for terminals in the Mac's menus, so there are none here.
 
 ### The menu
 
@@ -217,6 +274,9 @@ Changed against the Mac app, everything else is word for word the same:
 | Show Desktop | Open somora ("Show Desktop" is something else on Windows) |
 | (accessibility) somora, *n* agents with something unread or a question, … | the tooltip: "somora", "somora, not connected", or the Mac's tooltip |
 | (no counterpart) | More |
+| (no counterpart) | Press any key to close this window. |
+| (no counterpart) | this terminal only runs on Windows. (the helper on Linux) |
+| (no counterpart) | this terminal could not be opened: *Windows' reason* (no console) |
 | your server (in "… needs an update", for an address without a host) | – (there is always a host) |
 | No somora server yet? / Install somora on this Mac… / The installer runs in Terminal. … | – (no installer) |
 
@@ -264,6 +324,10 @@ tests, because the app project cannot be built on Linux. The Mac app has no test
 what comes back after a restart) and the bridge, `StatusTests.cs` the monitor, the tray's
 menu and what becomes a notice.
 
+`TerminalTests.cs` has the handover from the app to the helper through a real pipe, what is
+started, the keys, and `RemoteTerminal` against a WebSocket server in the test with a
+stand-in for the console. `WindowsConsole` itself is not tested.
+
 New in the tests of Core: corners of addresses, limits and refusals of page messages, all kinds of
 events, messages that are none, the exact JSON of hello, state and every answer,
 path rules (`Settling`), what `stat` says, resizing, files left open, the limit for
@@ -284,7 +348,7 @@ TODO(phase 5): tests marked `[DeviceFact]` are skipped on Windows. Many use
 
 ## Packages
 
-`Somora.Core` has none. The tests use `xunit`, and `xunit.runner.visualstudio` and
+`Somora.Core` has none. `Somora.Terminal` has none either. The tests use `xunit`, and `xunit.runner.visualstudio` and
 `Microsoft.NET.Test.Sdk`, without which `dotnet test` does not find xUnit tests.
 
 `Somora.App` has `Microsoft.WindowsAppSDK`, which brings the WebView2 SDK in the version

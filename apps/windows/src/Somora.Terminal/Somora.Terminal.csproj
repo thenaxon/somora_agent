@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Not net10.0-windows: it is built and tested on Linux too. What only
+         Windows has is guarded in the code. -->
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Somora.Terminal</RootNamespace>
+    <!-- Lies beside Somora.exe; TerminalCommand.cs in the app knows the name. -->
+    <AssemblyName>somora-terminal</AssemblyName>
+    <ApplicationIcon>../Somora.App/Assets/somora.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- LibraryImport generates pointer code for the console calls. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Somora.Core.Tests" />
+    <ProjectReference Include="../Somora.Core/Somora.Core.csproj" />
+  </ItemGroup>
+
+</Project>

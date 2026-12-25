@@ -452,10 +452,14 @@ internal sealed partial class WebWindow : Window, IWebWindow
             else if (Bridge.ReadMessage(body.RootElement) is var (id, message))
             {
                 // Not inside the view's own event: the answer may open or close windows.
-                DispatcherQueue.TryEnqueue(() =>
+                DispatcherQueue.TryEnqueue(async () =>
                 {
-                    var done = !isClosed && message is not null && coordinator.Asks(this, message);
-                    if (!isClosed) webView.CoreWebView2?.PostWebMessageAsJson(Bridge.Answer(id, done));
+                    try
+                    {
+                        var done = !isClosed && message is not null && await coordinator.Asks(this, message);
+                        if (!isClosed) webView.CoreWebView2?.PostWebMessageAsJson(Bridge.Answer(id, done));
+                    }
+                    catch (Exception problem) { Log.Write($"a page got no answer: {problem}"); }
                 });
             }
         }

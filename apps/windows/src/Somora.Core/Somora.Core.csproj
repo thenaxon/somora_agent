@@ -10,6 +10,8 @@
     <InternalsVisibleTo Include="Somora.Core.Tests" />
     <!-- The app. -->
     <InternalsVisibleTo Include="Somora" />
+    <!-- The terminal helper. -->
+    <InternalsVisibleTo Include="somora-terminal" />
   </ItemGroup>
 
 </Project>

@@ -54,6 +54,9 @@ internal sealed class WindowCoordinator(Uri server, Preferences preferences, Fun
     private const string StillUploading = "A file is still being uploaded. Try again when it is done.";
 
     public Uri Server { get; } = server;
+    /// <summary>Opens a terminal: a tmux session or a shell, and on which resource. False:
+    /// the page should show one itself.</summary>
+    public Func<string?, string?, Task<bool>> OpenTerminal { get; set; } = (_, _) => Task.FromResult(false);
     public Action OnRetry { get; set; } = () => { };
 
     public IWebWindow? Desktop { get; private set; }
@@ -64,6 +67,10 @@ internal sealed class WindowCoordinator(Uri server, Preferences preferences, Fun
     /// <summary>Those whose person knows that a file is still being uploaded.</summary>
     private readonly HashSet<IWebWindow> warned = [];
     private readonly List<string> waiting = [];
+    /// <summary>What the desktop got from windows that were closed, and when.</summary>
+    private readonly List<(string Json, long At)> handed = [];
+    /// <summary>"Close all windows" of the taskbar: one goes after the other.</summary>
+    private const int TogetherMilliseconds = 5000;
     private LoginCookie? cookie;
     private bool isSignedIn;
     private string? problem;
@@ -191,8 +198,27 @@ internal sealed class WindowCoordinator(Uri server, Preferences preferences, Fun
     private void TellDesktop(string json)
     {
         ShowDesktop();
+        Hand(json);
+    }
+
+    /// <summary>For the desktop when it listens, however long that takes. Opens nothing.</summary>
+    private void Hand(string json)
+    {
         if (desktopListens) Desktop?.Tell(json);
         else waiting.Add(json);
+    }
+
+    private static bool IsRecent(long at) => Environment.TickCount64 - at < TogetherMilliseconds;
+
+    /// <summary>A chat with something typed goes to the desktop without a word: closing a
+    /// window must not open one. If the desktop is closed along with it, before or after,
+    /// the text waits until it is opened again.</summary>
+    private void HandSilently(string json)
+    {
+        if (isClosing) return;
+        handed.RemoveAll(h => !IsRecent(h.At));
+        if (desktopListens) handed.Add((json, Environment.TickCount64));
+        Hand(json);
     }
 
     private void TellDesktopWindows()
@@ -204,7 +230,7 @@ internal sealed class WindowCoordinator(Uri server, Preferences preferences, Fun
 
     /// <summary>A page asked for something. False: it did not happen, and the page should
     /// do it itself.</summary>
-    public bool Asks(IWebWindow window, PageMessage message)
+    public async Task<bool> Asks(IWebWindow window, PageMessage message)
     {
         if (isClosing) return false;
         switch (message)
@@ -245,7 +271,9 @@ internal sealed class WindowCoordinator(Uri server, Preferences preferences, Fun
                 foreach (var other in All.Where(w => w != window)) other.Apply(key, value);
                 return true;
 
-            // TODO(phase 4): terminals.
+            case PageMessage.OpenTerminal(var tmux, var target):
+                return await OpenTerminal(tmux, target);
+
             default: return false;
         }
     }
@@ -268,8 +296,8 @@ internal sealed class WindowCoordinator(Uri server, Preferences preferences, Fun
     /// <summary>The person wants this chat on the desktop again.</summary>
     public Task GoesBack(IWebWindow window) => Leaves(window, alwaysOpens: true);
 
-    /// <summary>The person closes a window. What is typed in a chat is not lost: it opens
-    /// on the desktop with it.</summary>
+    /// <summary>The person closes a window. What is typed in a chat is not lost: the
+    /// desktop gets it, but does not open or come forward for it.</summary>
     public Task ClosesByPerson(IWebWindow window) => Leaves(window, alwaysOpens: false);
 
     private async Task Leaves(IWebWindow window, bool alwaysOpens)
@@ -292,7 +320,9 @@ internal sealed class WindowCoordinator(Uri server, Preferences preferences, Fun
             return;
         }
         window.Close();
-        if (alwaysOpens || typed.Draft is not null) OpenChat(new(chat.Agent, chat.Session), typed.Draft);
+        var about = new SessionRef(chat.Agent, chat.Session);
+        if (alwaysOpens) OpenChat(about, typed.Draft);
+        else if (typed.Draft is not null) HandSilently(PageEvent.OpenChat(about, typed.Draft));
     }
 
     public void Closed(IWebWindow window)
@@ -301,6 +331,8 @@ internal sealed class WindowCoordinator(Uri server, Preferences preferences, Fun
         {
             Desktop = null;
             desktopListens = false;
+            waiting.AddRange(handed.Where(h => IsRecent(h.At)).Select(h => h.Json));
+            handed.Clear();
         }
         else
         {

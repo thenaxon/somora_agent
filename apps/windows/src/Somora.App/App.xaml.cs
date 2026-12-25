@@ -17,6 +17,7 @@ public sealed partial class App : Application
     private readonly LaunchOptions options = new(Environment.GetCommandLineArgs().Skip(1));
     private readonly DispatcherQueue queue = DispatcherQueue.GetForCurrentThread();
     private readonly Notifier notifier = new();
+    private readonly TerminalService terminals = TerminalService.Make();
     private readonly TrayMenu menu = new();
     private Tray? tray;
     private Announcer? announcer;
@@ -41,6 +42,9 @@ public sealed partial class App : Application
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"no folder for the app: {e.Message}"); }
         Log.Start();
         Log.Write("started");
+
+        try { terminals.Start(); }
+        catch (Exception e) { Log.Write($"terminals open in the web client: {e.Message}"); }
 
         menu.OnSession = about => windows?.OpenChat(about);
         menu.OnDesktop = ShowDesktop;
@@ -82,6 +86,7 @@ public sealed partial class App : Application
         connectWindow?.Close();
         windows?.CloseAll();
         notifier.Stop();
+        terminals.Dispose();
         tray?.Dispose();
         tray = null;
         Exit();
@@ -172,6 +177,8 @@ public sealed partial class App : Application
         announcer = announces;
         notifier.Server = server;
         next.OnRetry = connection.Connect;
+        // TODO(phase 5): whether the target is this PC (Device.isHere on a Mac).
+        next.OpenTerminal = (tmux, target) => terminals.Open(new TerminalAccess(server, key, tmux, target, IsHere: target is null ? null : false));
         connection.OnChange = () =>
         {
             tray?.Show(TrayMenu.Symbol(connection));

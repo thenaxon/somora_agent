@@ -55,6 +55,8 @@
     <!-- Brings the WebView2 SDK along, in the version its control was made for. -->
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
     <ProjectReference Include="../Somora.Core/Somora.Core.csproj" />
+    <!-- A program of its own: this puts it beside the app. -->
+    <ProjectReference Include="../Somora.Terminal/Somora.Terminal.csproj" />
     <Content Update="Assets/*.ico;Assets/*.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

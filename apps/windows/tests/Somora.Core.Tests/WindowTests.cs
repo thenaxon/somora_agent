@@ -78,8 +78,9 @@ public class OwnWindows
         public bool Ask(IWebWindow from, string json)
         {
             using var body = JsonDocument.Parse(json);
-            return Windows.Asks(from, PageMessage.Parse(body.RootElement)!);
+            return Does(from, PageMessage.Parse(body.RootElement)!);
         }
+        public bool Does(IWebWindow from, PageMessage message) => Windows.Asks(from, message).GetAwaiter().GetResult();
         public Desk Ready()
         {
             Windows.Start();
@@ -88,7 +89,7 @@ public class OwnWindows
         }
         public FakeWindow Detach(string agent, string session, string? draft = null)
         {
-            Assert.True(Windows.Asks(Desktop, new PageMessage.OpenWindow(new SingleView.Chat(agent, session), "a title", null, null, draft)));
+            Assert.True(Does(Desktop, new PageMessage.OpenWindow(new SingleView.Chat(agent, session), "a title", null, null, draft)));
             return Other(Windows.Others.Count - 1);
         }
         public void Dispose() => folder.Dispose();
@@ -142,21 +143,21 @@ public class OwnWindows
         desk.Windows.OpenChat(new("ada", "main"), "typed");
         Assert.Empty(desk.Desktop.Told);
         // Only the desktop can say so.
-        Assert.False(desk.Windows.Asks(new FakeWindow(desk.Windows, new(new WindowContent.Desktop(), ""), desk), new PageMessage.DesktopReady()));
-        Assert.True(desk.Windows.Asks(desk.Desktop, new PageMessage.DesktopReady()));
+        Assert.False(desk.Does(new FakeWindow(desk.Windows, new(new WindowContent.Desktop(), ""), desk), new PageMessage.DesktopReady()));
+        Assert.True(desk.Does(desk.Desktop, new PageMessage.DesktopReady()));
         string[] first = [Chats(), """{"type":"openCard","project":"p","id":"7"}""", """{"type":"openChat","agent":"ada","session":"main","draft":"typed"}"""];
         Assert.Equal(first, desk.Desktop.Told);
-        Assert.True(desk.Windows.Asks(desk.Desktop, new PageMessage.DesktopReady()));
+        Assert.True(desk.Does(desk.Desktop, new PageMessage.DesktopReady()));
         Assert.Equal([.. first, Chats()], desk.Desktop.Told);
 
         // Closed, it comes back for what it is asked.
         var before = desk.Desktop;
         before.Close();
         Assert.Null(desk.Windows.Desktop);
-        Assert.True(desk.Windows.Asks(before, new PageMessage.OpenBrowser("x", "y")));
+        Assert.True(desk.Does(before, new PageMessage.OpenBrowser("x", "y")));
         Assert.NotSame(before, desk.Desktop);
         Assert.Empty(desk.Desktop.Told);
-        desk.Windows.Asks(desk.Desktop, new PageMessage.DesktopReady());
+        desk.Does(desk.Desktop, new PageMessage.DesktopReady());
         Assert.Equal("""{"type":"openBrowser","id":"x","title":"y"}""", desk.Desktop.Told[^1]);
         // Loaded anew, it has to say so again.
         desk.Windows.Retries(desk.Desktop);
@@ -219,6 +220,8 @@ public class OwnWindows
         typed.Draft = new("typed", false);
         await desk.Windows.ClosesByPerson(typed);
         Assert.Contains("\"draft\":\"typed\"", desk.Desktop.Told[^1]);
+        // Closing a window brings no other one forward.
+        Assert.Null(desk.Front);
 
         // While a file is on its way it asks once.
         var uploading = desk.Detach("ada", "plan");
@@ -229,7 +232,7 @@ public class OwnWindows
         await desk.Windows.ClosesByPerson(uploading);
         Assert.True(uploading.IsClosed);
 
-        desk.Windows.Asks(desk.Desktop, new PageMessage.OpenWindow(new SingleView.File("/a"), "a", null, null, null));
+        desk.Does(desk.Desktop, new PageMessage.OpenWindow(new SingleView.File("/a"), "a", null, null, null));
         await desk.Windows.ClosesByPerson(desk.Other());
         Assert.Empty(desk.Windows.Others);
     }
@@ -268,7 +271,7 @@ public class OwnWindows
         using var desk = new Desk().Ready();
         desk.Detach("ada", "20260923-130655_plan").KeepsOnTop = true;
         desk.Other().Frame = new(100, 200, 700, 500);
-        desk.Windows.Asks(desk.Desktop, new PageMessage.OpenWindow(new SingleView.File("/x/ü.md"), "t", null, null, null));
+        desk.Does(desk.Desktop, new PageMessage.OpenWindow(new SingleView.File("/x/ü.md"), "t", null, null, null));
         desk.Windows.Opens(new Uri("http://somora.example:18737/files/a%20b.png"));
         desk.Windows.Save();
         desk.Windows.CloseAll();
@@ -322,8 +325,63 @@ public class OwnWindows
         Assert.Equal(["somora-chat-zoom=1.2"], desk.Desktop.Applied);
         Assert.True(desk.Ask(desk.Desktop, """{"type":"preference","key":"somora.web.theme"}"""));
         Assert.Equal("somora.web.theme=-", plan.Applied[^1]);
-        // Terminals are not here yet: the page shows them itself.
-        Assert.False(desk.Ask(desk.Desktop, """{"type":"openTerminal"}"""));
+    }
+
+    [Fact]
+    public void TerminalsOutside()
+    {
+        using var desk = new Desk().Ready();
+        const string build = """{"type":"openTerminal","tmux":"build","target":"box"}""";
+        // Nobody opens them: the page shows them itself.
+        Assert.False(desk.Ask(desk.Desktop, build));
+        var asked = new List<(string?, string?)>();
+        desk.Windows.OpenTerminal = (tmux, target) =>
+        {
+            asked.Add((tmux, target));
+            return Task.FromResult(asked.Count < 3);
+        };
+        Assert.True(desk.Ask(desk.Desktop, build));
+        Assert.True(desk.Ask(desk.Desktop, """{"type":"openTerminal"}"""));
+        Assert.False(desk.Ask(desk.Desktop, """{"type":"openTerminal","target":"box"}"""));
+        Assert.Equal([("build", "box"), (null, null), (null, "box")], asked);
+        desk.Windows.CloseAll();
+        Assert.False(desk.Ask(desk.Desktop ?? desk.Made[0], build));
+        Assert.Equal(3, asked.Count);
+    }
+
+    /// <summary>"Close all windows" of the taskbar: the desktop stays closed, whichever window
+    /// goes first, and what was typed is there when the person opens it again.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AllClosedByThePerson(bool isDesktopFirst)
+    {
+        using var desk = new Desk().Ready();
+        var plan = desk.Detach("ada", "plan");
+        var main = desk.Detach("ada", "main");
+        plan.Draft = new("typed", false);
+        plan.Thinking = new();
+        var made = desk.Made.Count;
+        var before = desk.Desktop;
+        var one = desk.Windows.ClosesByPerson(plan);
+        if (isDesktopFirst) before.Close();
+        plan.Thinking.SetResult();
+        await one;
+        await desk.Windows.ClosesByPerson(main);
+        if (!isDesktopFirst) before.Close();
+
+        Assert.Null(desk.Windows.Desktop);
+        Assert.Empty(desk.Windows.Others);
+        Assert.Equal(made, desk.Made.Count);
+
+        desk.Windows.ShowDesktop();
+        Assert.True(desk.Does(desk.Desktop, new PageMessage.DesktopReady()));
+        Assert.Equal([Chats(), """{"type":"openChat","agent":"ada","session":"plan","draft":"typed"}"""], desk.Desktop.Told);
+        // Once.
+        desk.Desktop.Close();
+        desk.Windows.ShowDesktop();
+        Assert.True(desk.Does(desk.Desktop, new PageMessage.DesktopReady()));
+        Assert.Equal([Chats()], desk.Desktop.Told);
     }
 
     [Fact]
@@ -405,7 +463,7 @@ public class TheBridge
     public void Scripts()
     {
         var plain = Bridge.Script(null, null);
-        Assert.Contains("features: Object.freeze(['windows']), draft: undefined", plain);
+        Assert.Contains("features: Object.freeze(['windows', 'terminal', 'terminal-target']), draft: undefined", plain);
         Assert.DoesNotContain("Storage.prototype", plain);
         var full = Bridge.Script(new Dictionary<string, string> { ["somora.a"] = "</script>'\"\u2028" }, "it's \"typed\"\n");
         Assert.Contains("""draft: "it\u0027s \u0022typed\u0022\n" """.TrimEnd(), full);

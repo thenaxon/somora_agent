@@ -25,7 +25,7 @@ internal static partial class Bridge
     public static string Script(IReadOnlyDictionary<string, string>? sharing, string? draft) => $$"""
         (() => {
           if (window !== window.top) return;
-          window.somoraMac = Object.freeze({ features: Object.freeze(['windows']), draft: {{(draft is null ? "undefined" : JsonSerializer.Serialize(draft))}} });
+          window.somoraMac = Object.freeze({ features: Object.freeze(['windows', 'terminal', 'terminal-target']), draft: {{(draft is null ? "undefined" : JsonSerializer.Serialize(draft))}} });
           const app = window.chrome.webview;
           const waiting = new Map();
           let last = 0;

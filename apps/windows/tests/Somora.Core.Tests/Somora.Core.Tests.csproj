@@ -27,6 +27,8 @@
     <Compile Include="../../src/Somora.App/Problems.cs" LinkBase="App" />
     <Compile Include="../../src/Somora.App/ServerClient.cs" LinkBase="App" />
     <Compile Include="../../src/Somora.App/Notices.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/TerminalCommand.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/TerminalService.cs" LinkBase="App" />
     <Compile Include="../../src/Somora.App/TrayMenu.cs" LinkBase="App" />
     <Compile Include="../../src/Somora.App/WindowCoordinator.cs" LinkBase="App" />
     <Compile Include="../../src/Somora.App/WindowFrame.cs" LinkBase="App" />
@@ -34,6 +36,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/Somora.Core/Somora.Core.csproj" />
+    <ProjectReference Include="../../src/Somora.Terminal/Somora.Terminal.csproj" />
   </ItemGroup>
 
 </Project>
