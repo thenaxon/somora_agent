@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Somora.App/Somora.App.csproj" />
     <Project Path="src/Somora.Core/Somora.Core.csproj" />
   </Folder>
   <Folder Name="/tests/">

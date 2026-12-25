@@ -9,7 +9,7 @@ using Microsoft.Win32;
 namespace Somora.Core.Platform.Windows;
 
 /// <summary>An ACL with one entry, the person, and nothing inherited: what 0600 and
-/// 0700 say. Compiled, but not run on Windows yet (phase 2).</summary>
+/// 0700 say.</summary>
 [SupportedOSPlatform("windows")]
 internal sealed class WindowsPrivateStorage : IPrivateStorage
 {
@@ -54,8 +54,8 @@ internal sealed class WindowsPrivateStorage : IPrivateStorage
 }
 
 /// <summary>DPAPI, for this person on this machine. Called directly, because
-/// ProtectedData is a package of its own. Compiled, but not run on Windows yet
-/// (phase 2).</summary>
+/// ProtectedData is a package of its own. It needs a sign-in with the password: over
+/// SSH with a key Windows may refuse it.</summary>
 [SupportedOSPlatform("windows")]
 internal sealed partial class WindowsKeyProtection : IKeyProtection
 {

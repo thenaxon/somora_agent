@@ -1,0 +1,59 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Windows only. Elsewhere this project is an empty library, so that
+         `dotnet build` and `dotnet test` of the solution keep working there.
+         With -p:CheckApp=true its code is compiled there too, without the
+         markup; that does not make an app. -->
+    <IsAppBuilt>false</IsAppBuilt>
+    <IsAppBuilt Condition="$([MSBuild]::IsOSPlatform('Windows'))">true</IsAppBuilt>
+    <CheckApp Condition="'$(IsAppBuilt)' == 'true'">false</CheckApp>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(IsAppBuilt)' != 'true' and '$(CheckApp)' != 'true'">
+    <TargetFramework>net10.0</TargetFramework>
+    <EnableDefaultItems>false</EnableDefaultItems>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(IsAppBuilt)' == 'true' or '$(CheckApp)' == 'true'">
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>Somora.App</RootNamespace>
+    <AssemblyName>Somora</AssemblyName>
+    <!-- LibraryImport generates pointer code for the one system call. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <UseWinUI>true</UseWinUI>
+    <!-- A plain folder: no package, and the Windows App SDK beside the app. -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <!-- Without Visual Studio only these tools make the .pri file the controls need. -->
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <!-- The compiler stays strict; what the packaging tools remark is not ours. -->
+    <MSBuildTreatWarningsAsErrors>false</MSBuildTreatWarningsAsErrors>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets/somora.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(CheckApp)' == 'true'">
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <!-- These need programs that only run on Windows. -->
+    <WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
+    <EnableMsixTooling>false</EnableMsixTooling>
+    <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(IsAppBuilt)' == 'true'">
+    <Compile Remove="WithoutMarkup.cs" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(IsAppBuilt)' == 'true' or '$(CheckApp)' == 'true'">
+    <!-- Brings the WebView2 SDK along, in the version its control was made for. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+    <ProjectReference Include="../Somora.Core/Somora.Core.csproj" />
+    <Content Update="Assets/somora.ico" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

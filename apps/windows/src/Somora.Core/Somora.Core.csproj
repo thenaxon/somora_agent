@@ -8,6 +8,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Somora.Core.Tests" />
+    <!-- The app. -->
+    <InternalsVisibleTo Include="Somora" />
   </ItemGroup>
 
 </Project>

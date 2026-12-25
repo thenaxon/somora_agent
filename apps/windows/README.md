@@ -3,20 +3,55 @@
 A Windows app for a [somora](../../README.md) server: a port of the
 [Mac app](../macos/README.md), with the same protocols, texts and behaviour.
 
-So far there is only the logic without a user interface. The app itself, the
-terminal helper and what "use this PC with agents" needs from Windows follow.
-What was ported from where, and where it differs, is in
+So far the app signs in and shows the server's web desktop in a window. Chats in
+windows of their own, the tray, notices, terminals and "use this PC with agents"
+follow. What was ported from where, and where it differs, is in
 [PORTING.md](PORTING.md).
 
 ## Build
 
-Needs the .NET 10 SDK. The logic builds on Windows and on Linux.
+Needs the .NET 10 SDK, nothing else; the Windows App SDK comes from NuGet.
 
 ```bash
 dotnet build
 ```
 
-Warnings are errors.
+Warnings are errors. On Linux the same command builds the logic and its tests; the
+app is an empty library there (the conditions are in `Somora.App.csproj`). To let the
+compiler check the app's code on Linux too, which fetches over 1 GB of packages the
+first time:
+
+```bash
+dotnet build src/Somora.App -p:CheckApp=true -t:Restore,Compile
+```
+
+It does not check `App.xaml` and makes no app.
+
+## Run
+
+On Windows 10 (2004) or later, x64, with the WebView2 runtime, which Windows 11 has:
+
+```powershell
+src\Somora.App\bin\Debug\net10.0-windows10.0.19041.0\win-x64\Somora.exe
+```
+
+The folder can be copied to another PC that has the .NET 10 runtime.
+
+| Option | For |
+|---|---|
+| `--server <address>` | A server for this run only |
+| `--key-file <file>` | Its key |
+
+Keys, preferences, the web view's store and `app.log` are in
+`%LOCALAPPDATA%\ai.somora.windows`. A debug build has the developer tools (F12).
+
+A program started over SSH has no desktop to show windows on. A task starts it on the
+desktop of the person who is signed in:
+
+```powershell
+schtasks /create /tn somora /sc once /st 00:00 /it /f /tr "C:\path\to\Somora.exe"
+schtasks /run /tn somora
+```
 
 ## Check
 
@@ -28,10 +63,14 @@ This takes about half a minute: some tests wait for time limits, one after the
 other. On Linux they start real commands, terminals and background jobs. On
 Windows those are skipped until their Windows side is written.
 
+The tests of DPAPI need a sign-in with the password. Over SSH with a key Windows
+probably refuses them; run them in a window on the PC, or as a task as above.
+
 ## Where things are
 
 | Folder | Holds |
 |---|---|
+| `src/Somora.App` | The app: windows, sign-in, connection |
 | `src/Somora.Core` | Logic without a user interface |
 | `src/Somora.Core/Device` | This machine as one that agents can use |
 | `src/Somora.Core/Platform` | What the logic needs from the system, as interfaces |

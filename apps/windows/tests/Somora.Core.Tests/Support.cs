@@ -23,6 +23,15 @@ public sealed class DeviceFactAttribute : FactAttribute
     }
 }
 
+/// <summary>About Windows itself, so it only means something there.</summary>
+public sealed class WindowsFactAttribute : FactAttribute
+{
+    public WindowsFactAttribute()
+    {
+        if (!OperatingSystem.IsWindows()) Skip = "Only on Windows";
+    }
+}
+
 /// <summary>A folder of its own per test, under its real path.</summary>
 public sealed class TestFolder : IDisposable
 {
