@@ -161,11 +161,11 @@ internal sealed unsafe partial class Tray : IDisposable
             // "&" underlines the next letter, and a tab begins the right column.
             var text = entry.Text.Replace('\t', ' ').Replace("&", "&&", StringComparison.Ordinal) + (entry.Badge is null ? "" : $"\t{entry.Badge}");
             if (entry.Entries is not null) AppendMenu(menu, 0x10, (nuint)Make(entry.Entries, actions), text); // MF_POPUP
-            else if (entry.Action is null) AppendMenu(menu, 0x1, 0, text); // MF_GRAYED
+            else if (entry.Action is null) AppendMenu(menu, 0x1 | (entry.IsOn ? 0x8u : 0), 0, text); // MF_GRAYED
             else
             {
                 actions.Add(entry.Action);
-                AppendMenu(menu, 0, (nuint)actions.Count, text);
+                AppendMenu(menu, entry.IsOn ? 0x8u : 0, (nuint)actions.Count, text); // MF_CHECKED
             }
         }
         return menu;

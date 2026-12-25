@@ -14,10 +14,20 @@ internal static partial class Program
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool AllowSetForegroundWindow(uint process);
 
+    /// <summary>The installer and the uninstaller ask for it, so that they do not touch files
+    /// in use (AppMutex in scripts/installer.iss).</summary>
+    private static Mutex? running;
+
     [STAThread]
-    private static void Main()
+    private static void Main(string[] arguments)
     {
         WinRT.ComWrappersSupport.InitializeComWrappers();
+        var options = new LaunchOptions(arguments);
+        if (options.Removes)
+        {
+            Installed.Forget();
+            return;
+        }
         var first = AppInstance.FindOrRegisterForKey("somora");
         if (!first.IsCurrent)
         {
@@ -29,6 +39,13 @@ internal static partial class Program
             Task.Run(() => first.RedirectActivationToAsync(started).AsTask()).Wait(TimeSpan.FromSeconds(10));
             return;
         }
+#if DEBUG
+        var isUpdated = options.Feed is not null;
+#else
+        const bool isUpdated = true;
+#endif
+        if (isUpdated && UpdateStore.Standard.InstallAtStart(AppVersion.Text)) return;
+        running = new Mutex(false, "ai.somora.windows");
         first.Activated += (_, e) => App.Running?.StartedAgain(ClickedNotice(e));
         Application.Start(start =>
         {

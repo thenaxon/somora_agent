@@ -23,6 +23,9 @@ internal static class WindowsPaths
         return final.StartsWith(prefix, StringComparison.Ordinal) && final.Length > prefix.Length + 1 && final[prefix.Length + 1] == ':' ? final[prefix.Length..] : final;
     }
 
+    /// <summary>For people: the server joins paths with "/", which Windows takes, too.</summary>
+    public static string Shown(string path) => path.Replace('/', '\\');
+
     /// <summary>For the system calls: without this prefix they end at 260 signs.</summary>
     /// <param name="full">Whole, with backslashes and without "..".</param>
     public static string Long(string full) =>

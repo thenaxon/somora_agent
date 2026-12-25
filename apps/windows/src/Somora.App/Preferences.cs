@@ -14,7 +14,7 @@ internal sealed class Preferences(string path)
 
     /// <summary>The lists stay raw until they are asked for, so that one that cannot be
     /// read takes nothing else with it.</summary>
-    private sealed record Content(string? Server = null, WindowFrame? Desktop = null, Dictionary<string, JsonElement>? Windows = null, Dictionary<string, string?>? Display = null);
+    private sealed record Content(string? Server = null, WindowFrame? Desktop = null, Dictionary<string, JsonElement>? Windows = null, Dictionary<string, string?>? Display = null, JsonElement? Updates = null);
 
     private Content? held;
 
@@ -53,6 +53,16 @@ internal sealed class Preferences(string path)
     {
         get => Current.Desktop;
         set => Current = Current with { Desktop = value };
+    }
+
+    public UpdateChoices Updates
+    {
+        get
+        {
+            try { return Current.Updates?.Deserialize<UpdateChoices>(Json.Options) ?? new(); }
+            catch (Exception e) when (e is JsonException or NotSupportedException) { return new(); }
+        }
+        set => Current = Current with { Updates = JsonSerializer.SerializeToElement(value, Json.Options) };
     }
 
     /// <summary>The windows open on a server. Each server has its own list: names and

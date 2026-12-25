@@ -26,8 +26,10 @@ public sealed partial class App : Application
     private WindowCoordinator? windows;
     private Device? device;
     private StopKey? stopKey;
+    private Updates? updates;
     private DeviceWindow? deviceWindow;
     private ActivityWindow? activityWindow;
+    private QuestionWindow? loginProblem;
     /// <summary>Told once for each server and version, not on every check.</summary>
     private string? toldTooOld;
 
@@ -45,7 +47,9 @@ public sealed partial class App : Application
         try { AppFolder.Make(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"no folder for the app: {e.Message}"); }
         Log.Start();
-        Log.Write("started");
+        Log.Write($"started: {AppVersion.UserAgent}");
+        Installed.TellVersion();
+        updates = new Updates(UpdateFeed.Make(options.Feed), UpdateStore.Standard, Preferences.Standard, new UpdateWindows(), AppVersion.Text, Quit);
 
         try { terminals.Start(); }
         catch (Exception e) { Log.Write($"terminals open in the web client: {e.Message}"); }
@@ -56,6 +60,9 @@ public sealed partial class App : Application
         menu.OnQuit = Quit;
         menu.OnDevice = UseThisPC;
         menu.OnActivity = ShowActivity;
+        menu.OpensAtLogin = () => OpenAtLogin.IsOn;
+        menu.OnLogin = ToggleLogin;
+        menu.Updates = updates;
         tray = new Tray(() => menu.Entries(monitor, windows?.Chats ?? [], device), ShowDesktop) { OnStopKey = () => _ = device?.StopByKey() };
         stopKey = new StopKey(tray.Window);
         tray.Show(TrayMenu.Symbol(null));
@@ -73,6 +80,17 @@ public sealed partial class App : Application
 
         try { if (Program.ClickedNotice(AppInstance.GetCurrent().GetActivatedEventArgs()) is { } info) Open(info); }
         catch (Exception e) { Log.Write($"not known what started the app: {e.Message}"); }
+        // Last: its question belongs in front of the windows that just opened.
+        _ = updates.Start();
+    }
+
+    private async void ToggleLogin()
+    {
+        if (OpenAtLogin.Toggle() is not { } problem) return;
+        var window = loginProblem = new QuestionWindow("somora", "Open at Login could not be changed.", problem, ["OK"]);
+        BringForward(window);
+        await window.Answer;
+        if (loginProblem == window) loginProblem = null;
     }
 
     /// <summary>A second start handed over to this one. Told on another thread.</summary>
@@ -106,6 +124,8 @@ public sealed partial class App : Application
         terminals.Dispose();
         tray?.Dispose();
         tray = null;
+        // Last: what waits is put in place as soon as this process is gone.
+        updates?.Stop();
         Exit();
     }
 
@@ -265,7 +285,7 @@ public sealed partial class App : Application
         BringForward(activityWindow);
     }
 
-    private static void BringForward(Window window)
+    internal static void BringForward(Window window)
     {
         window.Activate();
         WebWindow.SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(window));

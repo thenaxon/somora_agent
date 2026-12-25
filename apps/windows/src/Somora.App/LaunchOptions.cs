@@ -12,6 +12,12 @@ internal sealed class LaunchOptions
     /// <summary>Debug builds only: lets agents use this PC under this name, with files and
     /// commands, without asking.</summary>
     public string? Device { get; }
+    /// <summary>A feed for updates in place of the build's own: HTTPS, or a file or plain HTTP
+    /// on this PC. A debug build only looks with one.</summary>
+    public Uri? Feed { get; }
+    /// <summary>The uninstaller asks for this: takes back what Windows was told about the app,
+    /// and ends.</summary>
+    public bool Removes { get; }
 
     /// <param name="arguments">Without the program.</param>
     public LaunchOptions(IEnumerable<string> arguments)
@@ -24,6 +30,8 @@ internal sealed class LaunchOptions
             {
                 case "--server": Server = Next() is { } address ? ServerAddress.Parse(address)?.Url : null; break;
                 case "--key-file": KeyFile = Next(); break;
+                case "--feed": Feed = Next() is { } feed && Uri.TryCreate(feed, UriKind.Absolute, out var from) ? from : null; break;
+                case "--remove": Removes = true; break;
                 case "--device": Device = Next(); break;
             }
         }

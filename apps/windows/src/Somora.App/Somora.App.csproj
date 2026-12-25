@@ -10,6 +10,17 @@
     <CheckApp Condition="'$(IsAppBuilt)' == 'true'">false</CheckApp>
   </PropertyGroup>
 
+  <PropertyGroup>
+    <!-- The app's version, here and nowhere else. The server is told, the update feed asked
+         with it, and the scripts name their files after it. -->
+    <Version>0.1.0</Version>
+    <!-- Where the app looks for new versions. -->
+    <UpdateFeed>https://somora.ai/api/windows/appcast.xml</UpdateFeed>
+    <!-- Ed25519, base64: the key every update must be signed with (scripts/appcast.ps1).
+         None yet; with one, the app takes nothing unsigned any more. -->
+    <UpdatePublicKey></UpdatePublicKey>
+  </PropertyGroup>
+
   <PropertyGroup Condition="'$(IsAppBuilt)' != 'true' and '$(CheckApp)' != 'true'">
     <TargetFramework>net10.0</TargetFramework>
     <EnableDefaultItems>false</EnableDefaultItems>
@@ -23,8 +34,6 @@
     <OutputType>WinExe</OutputType>
     <RootNamespace>Somora.App</RootNamespace>
     <AssemblyName>Somora</AssemblyName>
-    <!-- What the server is told, too. -->
-    <Version>0.1.0</Version>
     <!-- LibraryImport generates pointer code for the one system call. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <UseWinUI>true</UseWinUI>
@@ -56,9 +65,27 @@
   <ItemGroup Condition="'$(IsAppBuilt)' == 'true' or '$(CheckApp)' == 'true'">
     <!-- Brings the WebView2 SDK along, in the version its control was made for. -->
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+    <!-- Parts of it for AI and widgets, some 60 MB that the app does not use. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.AI" Version="2.7.2" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.ML" Version="2.7.2" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.Windows.AI.MachineLearning" Version="2.5.103" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Search" Version="2.7.2" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Widgets" Version="2.7.2" ExcludeAssets="all" />
+    <PackageReference Include="NetSparkleUpdater.SparkleUpdater" Version="3.1.0" />
     <ProjectReference Include="../Somora.Core/Somora.Core.csproj" />
-    <!-- A program of its own: this puts it beside the app. -->
+    <AssemblyMetadata Include="UpdateFeed" Value="$(UpdateFeed)" />
+    <AssemblyMetadata Include="UpdatePublicKey" Value="$(UpdatePublicKey)" />
+    <None Include="Licenses/*" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)" Visible="false" />
+  </ItemGroup>
+
+  <!-- A program of its own: this puts it beside the app. Not in a release with .NET in it:
+       there scripts/build.ps1 publishes both into one folder, because .NET lets such an app
+       refer only to programs that bring .NET along too. -->
+  <ItemGroup Condition="('$(IsAppBuilt)' == 'true' or '$(CheckApp)' == 'true') and '$(SelfContained)' != 'true'">
     <ProjectReference Include="../Somora.Terminal/Somora.Terminal.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(IsAppBuilt)' == 'true' or '$(CheckApp)' == 'true'">
     <Content Update="Assets/*.ico;Assets/*.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

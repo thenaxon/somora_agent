@@ -251,7 +251,7 @@ public class Status
     public void MenuWithoutAServer()
     {
         Assert.Equal((TrayLook.Offline, "somora, not connected"), TrayMenu.Symbol(null));
-        Assert.Equal("(Not set up)\n-\nOpen somora\nConnect to Server…\n-\nQuit somora", Written(new TrayMenu().Entries(null, [])));
+        Assert.Equal($"(Not set up)\n-\nOpen at Login\nOpen somora\nConnect to Server…\n-\n(somora {AppVersion.Text})\n(Check for Updates…)\n(Check for Updates Automatically)\n-\nQuit somora", Written(new TrayMenu().Entries(null, [])));
         using var client = new ServerClient(server, null);
         Assert.StartsWith("(Connecting to somora.example…)\n-\nOpen", Written(new TrayMenu().Entries(new Monitor(client), [])));
     }
@@ -285,7 +285,7 @@ public class Status
         Assert.True(await Wait.Until(() => written is not null));
         scene.Monitor.Stop();
         Assert.Equal((TrayLook.Waiting, "1 agent has something unread or a question"), symbol);
-        Assert.Equal("""
+        Assert.Equal($"""
             (Connected to somora.example)
             -
             (1 with something unread or a question)
@@ -300,15 +300,20 @@ public class Status
             -
             ada · plan [unread]
             -
+            Open at Login
             Open somora
             Connect to Server…
+            -
+            (somora {AppVersion.Text})
+            (Check for Updates…)
+            (Check for Updates Automatically)
             -
             Quit somora
             """, written, ignoreLineEndingDifferences: true);
         entries[3].Entries![0].Action!();
         entries[^1].Action!();
         Assert.Equal(["ada/20260923-130655_plan", "quit"], chosen);
-        Assert.StartsWith("(somora.example does not answer)\n-\nOpen somora", Written(menu.Entries(scene.Monitor, [])));
+        Assert.StartsWith("(somora.example does not answer)\n-\nOpen at Login", Written(menu.Entries(scene.Monitor, [])));
     });
 
     [Fact]

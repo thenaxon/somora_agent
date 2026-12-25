@@ -238,10 +238,12 @@ public sealed class DeviceHost
             Session = request.Session,
             Kind = !isScreen ? request.Op : request.Action == "act" ? request.Verb ?? "act" : request.Action ?? "screen",
             What = isScreen ? AboutScreen(request)
-                : request.Command ?? (request.Job is { } name ? AboutJob(name) : (request.Pattern is { } pattern ? $"{pattern}  in " : "") + request.Path),
+                : request.Command ?? (request.Job is { } name ? AboutJob(name) : (request.Pattern is { } pattern ? $"{pattern}  in " : "") + (request.Path is { } path ? Shown(path) : "")),
             Started = DateTimeOffset.Now,
         };
     }
+
+    private static string Shown(string path) => OperatingSystem.IsWindows() ? Platform.Windows.WindowsPaths.Shown(path) : path;
 
     private async Task Open(DeviceRequest request)
     {
@@ -516,8 +518,9 @@ public sealed class DeviceHost
     private Message? Failed(uint id, DeviceFailure failure, Permit permit)
     {
         // On the screen the reason may quote a window; the log says only what kind of failure.
-        var isScreen = jobs.GetValueOrDefault(id)?.Request.Op == "screen";
-        var outcome = Words.GetValueOrDefault(failure.Code) ?? (isScreen ? "failed" : failure.Message);
+        var request = jobs.GetValueOrDefault(id)?.Request;
+        var outcome = Words.GetValueOrDefault(failure.Code) ?? (request?.Op == "screen" ? "failed"
+            : request?.Path is { Length: > 0 } path ? failure.Message.Replace(path, Shown(path), StringComparison.Ordinal) : failure.Message);
         return Finish(id, outcome, permit) ? Say(new FailMessage(id, failure.Code, failure.Message)) : null;
     }
 

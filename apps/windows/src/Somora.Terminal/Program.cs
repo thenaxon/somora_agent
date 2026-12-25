@@ -18,6 +18,7 @@ internal static class Program
         {
             case [HelperCommand.Background, var exitFile, var program, .. var rest]: return Background.Run(exitFile, program, rest);
             case [HelperCommand.Interrupt, var process]: return OperatingSystem.IsWindows() && uint.TryParse(process, out var id) ? Background.Interrupt(id) : 1;
+            case [HelperCommand.Install, var from, var to, var process, var report, .. var program]: return Installing.Run(from, to, int.TryParse(process, out var app) ? app : 0, report, program.FirstOrDefault());
         }
         var isOwnWindow = arguments.Contains(TerminalHandover.OwnWindow);
         var (code, problem) = await Run(arguments.FirstOrDefault(a => a != TerminalHandover.OwnWindow), isOwnWindow);

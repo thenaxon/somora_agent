@@ -55,7 +55,7 @@ internal sealed partial class ActivityWindow : Window
             e.ItemContainer.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             e.ItemContainer.Padding = new Thickness(12, 0, 12, 0);
             e.ItemContainer.MinHeight = 28;
-            string[] texts = [line.Time, line.Who, line.Kind.Replace('-', ' '), line.What, line.Outcome];
+            string[] texts = [line.Time, line.Who, line.Kind.Replace('-', ' '), DeviceLog.Shown(line.What), DeviceLog.Shown(line.Outcome)];
             for (var i = 0; i < texts.Length; i++)
             {
                 var cell = (TextBlock)row.Children[i];

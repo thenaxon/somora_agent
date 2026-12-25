@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.WebSockets;
-using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using Somora.Core;
@@ -73,7 +72,7 @@ internal sealed class DeviceLine
 
     public static DeviceHello Hello(Pairing pairing, DeviceInfo info, IReadOnlyList<string> hostKeys) => new()
     {
-        App = typeof(DeviceLine).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "?",
+        App = AppVersion.Text,
         Allows = pairing.Allows,
         Paused = pairing.IsPaused,
         // Not before there is something that sees windows (phase 7), whatever the file says.

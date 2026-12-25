@@ -5,7 +5,8 @@ namespace Somora.App;
 /// <summary>An entry of the tray's menu.</summary>
 /// <param name="Badge">Shown at its right end.</param>
 /// <param name="Action">Null: it only says something.</param>
-internal sealed record TrayEntry(string Text, string? Badge = null, Action? Action = null, IReadOnlyList<TrayEntry>? Entries = null)
+/// <param name="IsOn">Has a mark in front.</param>
+internal sealed record TrayEntry(string Text, string? Badge = null, Action? Action = null, IReadOnlyList<TrayEntry>? Entries = null, bool IsOn = false)
 {
     public static readonly TrayEntry Line = new("");
 }
@@ -29,6 +30,10 @@ internal sealed class TrayMenu
     public Action OnQuit { get; set; } = () => { };
     public Action OnDevice { get; set; } = () => { };
     public Action OnActivity { get; set; } = () => { };
+    public Func<bool> OpensAtLogin { get; set; } = () => false;
+    public Action OnLogin { get; set; } = () => { };
+    /// <summary>On a Mac these are in the app's menu, which Windows does not have.</summary>
+    public Updates? Updates { get; set; }
 
     public static (TrayLook Look, string Tip) Symbol(Monitor? monitor, Device? device = null)
     {
@@ -84,8 +89,13 @@ internal sealed class TrayMenu
         }
         if (device is not null) entries.AddRange(About(device));
         entries.Add(TrayEntry.Line);
+        entries.Add(new("Open at Login", Action: () => OnLogin(), IsOn: OpensAtLogin()));
         entries.Add(new("Open somora", Action: () => OnDesktop()));
         entries.Add(new("Connect to Server…", Action: () => OnConnect()));
+        entries.Add(TrayEntry.Line);
+        entries.Add(new($"somora {AppVersion.Text}"));
+        entries.Add(new("Check for Updates…", Action: Updates is { CanCheck: true } updates ? () => _ = updates.Check() : null));
+        entries.Add(new("Check for Updates Automatically", Action: Updates is { Running: true } running ? () => running.Automatic = !running.Automatic : null, IsOn: Updates is { Running: true, Automatic: true }));
         entries.Add(TrayEntry.Line);
         entries.Add(new("Quit somora", Action: () => OnQuit()));
         return entries;

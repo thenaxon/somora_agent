@@ -43,6 +43,10 @@ public sealed class DeviceLog(string folder)
         return latest;
     }
 
+    /// <summary>A column for people. In the file a backslash stands twice, or a folder that begins
+    /// with "n" would look like a new line; Windows' paths are full of them.</summary>
+    public static string Shown(string text) => text.Replace(@"\\", @"\", StringComparison.Ordinal);
+
     private static string Read(string path)
     {
         try

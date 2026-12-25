@@ -62,7 +62,7 @@ Paths are below `apps/macos/Sources/Somora` and `apps/windows/src/Somora.App`.
 | Swift | C# | State |
 |---|---|---|
 | `main.swift`, `AppDelegate.swift` | `Program.cs`, `App.xaml`, `App.xaml.cs`, `Notices.cs` | `Program.cs` has the start and the one instance, `Announcer` in `Notices.cs` which reply or question becomes a notice |
-| `LaunchOptions.swift` | `LaunchOptions.cs` | `--server`, `--key-file`, `--device`; `--self-check`: not planned yet |
+| `LaunchOptions.swift` | `LaunchOptions.cs` | `--server`, `--key-file`, `--device`, and here `--feed` and `--remove`; `--self-check`: not planned yet |
 | `Preferences.swift` | `Preferences.cs`, `WindowFrame.cs` | complete |
 | `KeyStore.swift` | `KeyStore.cs`, `AppFolder.cs` | complete |
 | `ServerClient.swift` | `ServerClient.cs`, `Problems.cs` | complete |
@@ -72,18 +72,29 @@ Paths are below `apps/macos/Sources/Somora` and `apps/windows/src/Somora.App`.
 | `WindowCoordinator.swift` | `WindowCoordinator.cs` | complete |
 | `Panels.swift` | `ConnectWindow.cs`, `OfflineView.cs`, `NewSession.cs` | complete but for "Install somora on this Mac…" |
 | `MainMenu.swift` | `MainMenu.cs` | new session, close, reload; see "The menu" |
-| `MenuBarItem.swift` | `TrayMenu.cs` (what it says), `Tray.cs` (Windows' side) | complete but for "Open at Login" (phase 6) and the screen (phase 7) |
+| `MenuBarItem.swift` | `TrayMenu.cs` (what it says), `Tray.cs` (Windows' side) | complete but for the screen (phase 7) |
 | `Notifier.swift` | `Notices.cs` (contents, targets), `Notifier.cs` (Windows' side) | complete |
 | `TerminalService.swift` | `TerminalService.cs`, `TerminalCommand.cs` (what is started) | complete |
 | `Device.swift` | `Device.cs`, `DeviceLine.cs` | complete but for the screen (phase 7) |
-| `DeviceWindows.swift` | `DeviceWindow.cs`, `ActivityWindow.cs`, `SmallWindow.cs`, `AgentLevel.cs` | complete but for the level with the screen (phase 7), the rights of macOS (none here) and "Open at Login" (phase 6) |
+| `DeviceWindows.swift` | `DeviceWindow.cs`, `ActivityWindow.cs`, `SmallWindow.cs`, `AgentLevel.cs`, `OpenAtLogin.cs` | complete but for the level with the screen (phase 7) and the rights of macOS (none here) |
 | `StopKey.swift` | `StopKey.cs`, `Tray.cs` (gets the message) | complete |
-| `Updates.swift` | – | phase 6 |
+| `Updates.swift` and what Sparkle does | `Updates.cs` (when to look and ask), `UpdateFeed.cs` (NetSparkle), `UpdateStore.cs` (what waits), `UpdateWindows.cs`, `Installing.cs` in the helper | complete; the windows and the registry not run yet |
 | `InstallHere.swift` | – | none: the server does not install on Windows |
 | `SelfCheck.swift` | – | open |
 
 New here: `Log.cs` (the system's log on a Mac is `app.log` in the app's folder, started
-anew each time, without contents) and `WithoutMarkup.cs` (for the check on Linux).
+anew each time, without contents), `WithoutMarkup.cs` (for the check on Linux),
+`AppVersion.cs` and `Installed.cs` (what the installer left in the registry).
+
+## Files: Scripts
+
+| Mac | `apps/windows/scripts` | |
+|---|---|---|
+| `build.sh`, the packing in `notarize.sh` | `build.ps1`, `common.ps1` | also tests; the version comes from `Somora.App.csproj` |
+| `appcast.sh` | `appcast.ps1` | signs only when there is a key; else the same feed |
+| `signing.zsh`, `signing-setup.sh` | `signing.ps1` | signs when a certificate is named; there is none yet |
+| `fetch-sparkle.sh`, `fetch-rg.sh` | NuGet, `FetchRipgrep` in `Somora.App.csproj` | |
+| – | `installer.ps1`, `installer.iss` | a Mac app is only moved into Applications |
 
 ## Files: Terminal helper
 
@@ -150,7 +161,10 @@ Paths are below `apps/macos/Sources/SomoraTerminal` and `apps/windows/src/Somora
   a question, how many is in the tooltip and the menu. Grey means not connected. The
   menu also lists the chats in windows of their own, which are in the Mac's Window
   menu. Windows 11 puts new symbols behind the arrow; only the person can pin them.
-- **"Open at Login" is missing** until the installer gives the app a fixed place (phase 6).
+- **"Open at Login"** is an entry under `Run` in the person's registry, on a Mac a login item.
+  It counts as on when it names this very copy of the app and is not switched off in the
+  Task Manager or the settings, which keep that in `StartupApproved`. Switching it on takes
+  such a refusal back.
 - **Notices** go through `AppNotificationManager`, which works without a package: the
   app registers its name and picture at each start. Not when it runs as administrator;
   `app.log` then says so. Windows takes 5 KB for a notice, so title and text are cut at
@@ -168,6 +182,40 @@ Paths are below `apps/macos/Sources/SomoraTerminal` and `apps/windows/src/Somora
 - **Permissions:** the microphone is granted to the server's pages and the camera
   refused, as on a Mac. What WebKit does not offer at all, WebView2 asks about.
 - Between screens of different scale, places and sizes are kept in pixels.
+
+### Updates
+
+- **NetSparkle** ([NetSparkleUpdater](https://github.com/NetSparkleUpdater/NetSparkle), MIT)
+  takes the place of Sparkle: it reads the same feed, compares versions, downloads and checks
+  Ed25519 signatures. Its loop, its windows and its way to install are not used. It has windows
+  for WPF, WinForms and Avalonia only, and on Windows it can only run an installer, through a
+  command file in the temporary folder. What Sparkle does around it is in `Updates.cs`:
+  the question at the second start, once a day, skipped versions, downloading by itself,
+  installing on quit, and offering what waited for a week.
+- **The zip is the update**, as on a Mac. It works the same for the installer's copy and for one
+  out of the zip. Windows does not let go of the files of a running program, so the new
+  version's `somora-terminal.exe` waits for the app to end, moves the old files aside and the new
+  ones in, and moves everything back when a step fails (`Installing.cs`). What an older version had
+  and the new one has not goes too, by `files.txt`, which the build writes.
+- **An update waits while terminals are open or background commands run**, because
+  they run in `somora-terminal.exe` in the app's folder. "Install and Relaunch" says so; with
+  "Quit somora" it waits for the next time. On a Mac they do not matter.
+- **"Install on quit" also happens at the next start**, before a window opens, when Windows was
+  shut down with the app running. Hardly anybody quits a program in the tray. This is tried once;
+  after a failure only quitting tries again, and the next start says what went wrong.
+- **Signatures are optional until there is a key** (`UpdatePublicKey` in `Somora.App.csproj`). Until
+  then HTTPS is all that vouches for an update, so the feed and the files must come over
+  it. With a key both must be signed, and nothing else is taken. Sparkle writes the
+  feed's signature into the feed; NetSparkle wants it beside it, as `appcast.xml.signature`, so
+  the server has to serve that too.
+- **A look that fails is not counted** as the day's one; the next try is half an hour later.
+  Sparkle waits for the next day.
+- **`--feed`** names another feed, in a release build too, to try an update. Plain HTTP and files
+  only from this PC. A debug build never looks without it.
+- **The user agent** is `somora-windows/<version> (Windows <v>; x64)`. Windows 11 calls itself 10.0
+  as well; its builds begin at 22000.
+- **After an update the app writes its version into Windows' list of apps** (`Installed.cs`), because
+  the installer does not run then.
 
 ### This PC with agents
 
@@ -224,10 +272,18 @@ Paths are below `apps/macos/Sources/SomoraTerminal` and `apps/windows/src/Somora
 - **The helper is around each one** (`somora-terminal.exe --background`). It writes down the
   exit code and stays as long as anything of the command is left, so the command is
   listed and can be stopped as a whole. Ended itself, it takes the rest with it. While one
-  runs, `somora-terminal.exe` is in use: a build or an update cannot replace it.
+  runs, `somora-terminal.exe` is in use: a build cannot replace it, and an update waits.
 - **Where things are:** what is known about them in `Background` in the app's folder, their
   output in `%LOCALAPPDATA%\somora\Logs`, on a Mac `~/Library/Logs/somora`. Agents may read
   there. The activity is in `Activity` in the app's folder.
+
+**The activity**
+
+- **Paths are shown with `\`** in the tray, the window and the log, because the server joins them
+  with `/`. Commands stay as they were given. Lines from before this stay as they are.
+- **The window shows one `\`** where the log has two. The log doubles them, as on a Mac, so
+  that `C:\new` does not look like a new line; on a Mac nobody notices, for want of
+  backslashes.
 
 **The line**
 
@@ -303,7 +359,8 @@ There are no entries for terminals in the Mac's menus, so there are none here.
 | Keep on Top, Back to Desktop | buttons in the title bar |
 | Edit, Minimize, Zoom, Hide, Bring All to Front | none: the page and Windows do it |
 | Enter Full Screen | none: maximize; a page's own full screen works |
-| About, updates | phase 6 |
+| About somora | tray: "somora *version*", which only says it |
+| Check for Updates…, Check for Updates Automatically | tray |
 | Use This Mac with Agents…, Agent Activity on This Mac | tray: "This PC…" or "Use This PC with Agents…", and "Activity…" |
 
 There are no shortcuts of the app's own yet: keys go to the page, and a menu of WinUI does
@@ -376,6 +433,10 @@ Changed against the Mac app, everything else is word for word the same:
 | Show Desktop | Open somora ("Show Desktop" is something else on Windows) |
 | (accessibility) somora, *n* agents with something unread or a question, … | the tooltip: "somora", "somora, not connected", or the Mac's tooltip |
 | (no counterpart) | More |
+| About somora (the version in its window) | somora *version* |
+| (Sparkle) … from the somora menu. | the same, and it is the tray's menu |
+| (Sparkle's "The update could not be …" and macOS' own reasons) | The update could not be installed: … |
+| (no counterpart) | Terminals or background commands of agents are still running, and they use files of somora. Close the terminals, stop the commands in "This PC…", and try again. Otherwise the update is installed the next time somora quits without them. |
 | (no counterpart) | Press any key to close this window. |
 | (no counterpart) | this terminal only runs on Windows. (the helper on Linux) |
 | (no counterpart) | this terminal could not be opened: *Windows' reason* (no console) |
@@ -386,21 +447,34 @@ The reason in "The download failed: …" is WebView2's name for it, such as
 `NetworkFailed`. When WebView2 itself does not start, its own message stands under
 "somora does not answer".
 
+The texts about updates are Sparkle's (2.11.1, the version of the Mac app), taken from its source.
+
 ## Package or folder
 
-The app is unpackaged: it starts from the folder it was built into, also from one that
-was copied over SSH. The Windows App SDK lies beside it (`WindowsAppSDKSelfContained`),
-.NET 10 has to be installed. As a package (MSIX) it would
+The app is unpackaged: it starts from the folder it lies in. The build for development
+needs .NET 10 on the PC and has the Windows App SDK beside it (`WindowsAppSDKSelfContained`);
+what `scripts/build.ps1` makes has .NET in it too. Both programs are published into one folder
+and share it. It is handed out as a zip, and as an installer made from the same folder with
+Inno Setup:
+
+- for one person, without an administrator, always in `%LOCALAPPDATA%\Programs\somora`. The place
+  cannot be chosen, because uninstalling removes the whole folder: updates bring files that
+  the installer never knew;
+- the app holds a mutex (`ai.somora.windows`), by which the installer and the uninstaller see
+  that it runs;
+- before it goes, the uninstaller starts `Somora.exe --remove`, which takes back "Open at
+  Login" and the registration for notices. Keys and preferences stay (README.md, "Remove").
+
+A package (MSIX) stays the alternative for later. It would
 
 - have an identity, which notices, start at sign-in and the "open with" of Windows use.
   Notices also work without one, through a registration at the start;
-- need a signature that the machine trusts, also for tests;
+- need a signature that the machine trusts, also for tests, and there is no certificate yet;
 - have its writes to `%LOCALAPPDATA%` redirected into the package's own folder, so that
   keys and preferences are elsewhere and go when the app is removed;
-- be installed and updated by Windows itself.
+- be installed and updated by Windows itself, so that `Updates.cs` would go.
 
-In the project that means removing `WindowsPackageType` and adding a manifest. To be
-decided with the installer (phase 6).
+In the project that means removing `WindowsPackageType` and adding a manifest.
 
 ## Screen
 
@@ -455,14 +529,28 @@ background command. `DeviceTests.cs` has the app's side against a WebSocket serv
 test: pairing and its refusals, hello, levels, pause, the stop shortcut, the menu, how a line
 ends and comes back, and unpairing. The windows themselves are not tested.
 
+`UpdateTests.cs` has the feed and the signatures against a web server in the test, what waits, when
+the person is asked, and replacing the files. The registry, the windows, the installer and
+the app replacing itself are not tested.
+
 ## Packages
 
 `Somora.Core` has none. `Somora.Terminal` has none either. The tests use `xunit`, and `xunit.runner.visualstudio` and
 `Microsoft.NET.Test.Sdk`, without which `dotnet test` does not find xUnit tests.
 
-`Somora.App` has `Microsoft.WindowsAppSDK`, which brings the WebView2 SDK in the version
-its control was made for. It also brings parts for AI that the app does not use;
-leaving them out makes the folder smaller (phase 6).
+`Somora.App` has
+
+- `Microsoft.WindowsAppSDK`, which brings the WebView2 SDK in the version its control was made
+  for. Its parts for AI, machine learning, search and widgets are left out (`ExcludeAssets`); the
+  app does not use them;
+- `NetSparkleUpdater.SparkleUpdater` 3.1.0, the newest that is no preview (4.0 is one). Only
+  the core package, without its windows. It is built for .NET 10 and brings one small package,
+  `NetSparkleUpdater.Chaos.NaCl`, for Ed25519, which .NET itself does not have. The tests use it too.
+
+Only for building, fetched into `Tools/` and never committed: ripgrep; Inno Setup 6.7.4, the
+version checked by its SHA-256 (there is a 7, but 6 is still kept up and its scripts are the known
+ones); and, once there is a key, `NetSparkleUpdater.Tools.AppCastGenerator` 2.9.0, which signs,
+because PowerShell cannot.
 
 ## Known problems with the server
 
@@ -479,5 +567,7 @@ Windows' paths. What was read there and does not yet:
 - `src/machines/person-shell.ts` and `src/tmux/remote-sessions.ts` build commands for
   a POSIX shell, so a terminal on this PC from the web client fails under PowerShell.
 - What agents are told about a machine speaks of a Mac, not of PowerShell.
+- There is nothing yet at `/api/windows/appcast.xml` and `/download/windows` on somora.ai. Until
+  there is, looking for updates fails: without a word by itself, with a message by hand.
 - `readOwnMachine` in `src/server/routes/clients.ts` knows only macOS, so a server on
   the same Windows machine is not recognised.
