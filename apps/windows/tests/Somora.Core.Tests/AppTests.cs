@@ -10,6 +10,25 @@ using Monitor = Somora.App.Monitor;
 
 namespace Somora.Core.Tests;
 
+/// <summary>A server by path: a status, a body, and maybe a cookie.</summary>
+internal sealed class Stand(Func<string, (int Status, string Body)> answer) : HttpMessageHandler
+{
+    public ConcurrentQueue<string> Asked { get; } = new();
+    public string? Cookie { get; init; } = "somora_key=token; Path=/; HttpOnly; SameSite=Strict; Max-Age=60";
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        var path = request.RequestUri!.AbsolutePath;
+        var body = request.Content is null ? "" : " " + await request.Content.ReadAsStringAsync(cancel);
+        Asked.Enqueue($"{request.Method} {path} {request.Headers.Authorization}{body}");
+        var (status, text) = answer(path);
+        var response = new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(text, Encoding.UTF8, "application/json") };
+        if (path == "/auth/login" && Cookie is not null) response.Headers.TryAddWithoutValidation("Set-Cookie", Cookie);
+        return response;
+    }
+}
+
 /// <summary>What of the app needs no window. The Mac app has no tests for these.</summary>
 public class AppPieces
 {
@@ -92,25 +111,6 @@ public class Connecting
 {
     private static readonly Uri server = new("http://somora.example:18737");
 
-    /// <summary>A server by path: a status, a body, and maybe a cookie.</summary>
-    private sealed class Stand(Func<string, (int Status, string Body)> answer) : HttpMessageHandler
-    {
-        public ConcurrentQueue<string> Asked { get; } = new();
-        public string? Cookie { get; init; } = "somora_key=token; Path=/; HttpOnly; SameSite=Strict; Max-Age=60";
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
-        {
-            cancel.ThrowIfCancellationRequested();
-            var path = request.RequestUri!.AbsolutePath;
-            var body = request.Content is null ? "" : " " + await request.Content.ReadAsStringAsync(cancel);
-            Asked.Enqueue($"{request.Method} {path} {request.Headers.Authorization}{body}");
-            var (status, text) = answer(path);
-            var response = new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(text, Encoding.UTF8, "application/json") };
-            if (path == "/auth/login" && Cookie is not null) response.Headers.TryAddWithoutValidation("Set-Cookie", Cookie);
-            return response;
-        }
-    }
-
     private static (int, string) Usual(string path) => path switch
     {
         "/auth/status" => (200, """{"auth":"key","signedIn":false}"""),
@@ -175,7 +175,7 @@ public class Connecting
         Assert.Equal("Could not connect to the server.", Problems.Text(await Assert.ThrowsAnyAsync<Exception>(() => client.SignIn())));
     }
 
-    private static async Task<List<string>> Follow(Stand stand, Func<List<string>, bool> isEnough)
+    private static Task<List<string>> Follow(Stand stand, Func<List<string>, bool> isEnough) => OneThread.Run(async () =>
     {
         var told = new List<string>();
         void Tell(string text) { lock (told) told.Add(text); }
@@ -192,8 +192,8 @@ public class Connecting
         monitor.Connect();
         Assert.True(await Wait.Until(() => { lock (told) return isEnough(told); }));
         monitor.Stop();
-        lock (told) return [.. told];
-    }
+        lock (told) return told.ToList();
+    });
 
     [Fact]
     public async Task ConnectsAgain()

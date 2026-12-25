@@ -34,6 +34,8 @@ internal sealed record LoginCookie(string Name, string Value, string Path, bool 
     public override string ToString() => $"LoginCookie {Name}";
 }
 
+internal sealed record AgentInfo(string Name, string? Icon = null);
+
 /// <summary>Talks to one somora server with its login key.</summary>
 internal sealed class ServerClient : IDisposable
 {
@@ -62,9 +64,11 @@ internal sealed class ServerClient : IDisposable
 
     public void Dispose() => http.Dispose();
 
-    private HttpRequestMessage Request(string path, Dictionary<string, string>? body = null)
+    private HttpRequestMessage Request(string path, Dictionary<string, string>? body = null, params (string Name, string Value)[] query)
     {
-        var request = new HttpRequestMessage(body is null ? HttpMethod.Get : HttpMethod.Post, UrlParts.Of(Url)!.Appending(path).ToUri());
+        var address = UrlParts.Of(Url)!.Appending(path);
+        if (query.Length > 0) address = address.Asking(query);
+        var request = new HttpRequestMessage(body is null ? HttpMethod.Get : HttpMethod.Post, address.ToUri());
         if (Key is not null)
         {
             // Not checked: a key with signs that no header may have is a wrong
@@ -132,6 +136,54 @@ internal sealed class ServerClient : IDisposable
         var (login, answer) = await Answer(Request("auth/login", new() { ["key"] = Key }), cancel);
         Check(login, answer);
         return login.Headers.TryGetValues("Set-Cookie", out var cookies) && LoginCookie.Parse(cookies.First()) is { } cookie ? cookie : throw new NotSomora();
+    }
+
+    private async Task<T> Get<T>(HttpRequestMessage request, CancellationToken cancel)
+    {
+        var (response, data) = await Answer(request, cancel);
+        Check(response, data);
+        return JsonSerializer.Deserialize<T>(data, Json.Options) ?? throw new JsonException();
+    }
+
+    public async Task<IReadOnlyList<AgentInfo>> Agents(CancellationToken cancel = default) => await Get<List<AgentInfo>>(Request("agents"), cancel);
+
+    private sealed record SessionRow(string Agent, string SessionId, string? UnreadAt = null, string? SeenAt = null, string? Slug = null, bool? IsMain = null, string? LastActivity = null);
+    private sealed record SessionList(List<SessionRow> Sessions);
+
+    /// <summary>The sessions: what is unread, and each agent's recent ones.</summary>
+    public async Task<(IReadOnlyDictionary<SessionRef, Activity.Marks> Marks, IReadOnlyDictionary<string, IReadOnlyList<RecentSession>> Recent)> Sessions(CancellationToken cancel = default)
+    {
+        var rows = (await Get<SessionList>(Request("sessions"), cancel)).Sessions;
+        var marks = new Dictionary<SessionRef, Activity.Marks>();
+        foreach (var row in rows) marks[new(row.Agent, row.SessionId)] = new(row.UnreadAt, row.SeenAt);
+        var recent = rows.GroupBy(r => r.Agent).ToDictionary(
+            g => g.Key,
+            g => RecentSession.Pick(g.Select(r => new RecentSession(r.SessionId, r.Slug, r.IsMain ?? r.SessionId == "main", r.LastActivity))));
+        return (marks, recent);
+    }
+
+    private sealed record InboxList(List<InboxEntry> Entries);
+
+    public async Task<IReadOnlyList<InboxEntry>> Inbox(CancellationToken cancel = default) => (await Get<InboxList>(Request("inbox"), cancel)).Entries;
+
+    private sealed record HistoryPage(List<HistoryEvent> Events);
+
+    public async Task<IReadOnlyList<HistoryEvent>> History(SessionRef about, int limit, CancellationToken cancel = default) =>
+        (await Get<HistoryPage>(Request("chat/history", null, ("agent", about.Agent), ("session", about.Session), ("limit", limit.ToString(CultureInfo.InvariantCulture))), cancel)).Events;
+
+    public async Task MarkSeen(SessionRef about, CancellationToken cancel = default)
+    {
+        var (response, data) = await Answer(Request($"sessions/{Uri.EscapeDataString(about.Agent)}/{Uri.EscapeDataString(about.Session)}/seen", []), cancel);
+        Check(response, data);
+    }
+
+    /// <summary>Makes a named session and returns its id. An existing one of that name
+    /// is returned as it is.</summary>
+    public async Task<string> CreateSession(string agent, string name, CancellationToken cancel = default)
+    {
+        var (response, data) = await Answer(Request($"agents/{Uri.EscapeDataString(agent)}/sessions", new() { ["slug"] = name }), cancel);
+        if (response.StatusCode != HttpStatusCode.Conflict) Check(response, data);
+        return Field(data, "id") ?? throw new JsonException();
     }
 
     /// <summary>The server's version, e.g. "2026.1221.4"; null when it is too old to say.</summary>

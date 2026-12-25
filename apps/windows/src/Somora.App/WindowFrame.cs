@@ -14,6 +14,17 @@ internal sealed record WindowFrame(int X, int Y, int Width, int Height, bool IsM
         return new(screen.X + (screen.Width - width) / 2, screen.Y + (screen.Height - height) / 2, width, height);
     }
 
+    /// <summary>A new window: a little down and to the right of the one in front, else in
+    /// the middle, and whole on the screen.</summary>
+    public static WindowFrame Beside(WindowFrame? front, int width, int height, int step, WindowFrame screen)
+    {
+        width = Math.Min(width, screen.Width);
+        height = Math.Min(height, screen.Height);
+        var x = front is null ? screen.X + (screen.Width - width) / 2 : front.X + step;
+        var y = front is null ? screen.Y + (screen.Height - height) / 2 : front.Y + step;
+        return new(Math.Clamp(x, screen.X, screen.X + screen.Width - width), Math.Clamp(y, screen.Y, screen.Y + screen.Height - height), width, height);
+    }
+
     /// <summary>Whether enough of it shows to take hold of. A screen may be gone since then.</summary>
     public bool IsOn(IEnumerable<WindowFrame> screens) =>
         Width > 80 && Height > 80 && screens.Any(s => X + 40 < s.X + s.Width && X + Width - 40 > s.X && Y + 40 < s.Y + s.Height && Y + Height - 40 > s.Y);

@@ -5,6 +5,4 @@ namespace Somora.App;
 public sealed partial class App
 {
     private void InitializeComponent() => throw new PlatformNotSupportedException();
-
-    private static void Main() { }
 }

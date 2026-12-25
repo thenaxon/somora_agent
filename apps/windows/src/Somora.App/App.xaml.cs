@@ -1,16 +1,25 @@
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.Windows.AppLifecycle;
+using Microsoft.Windows.System.Power;
 using Somora.Core;
 using Windows.ApplicationModel.DataTransfer;
 
 namespace Somora.App;
 
-/// <summary>The app as a whole, `AppDelegate` on a Mac. TODO(phase 3): the tray, notices
-/// and a life without windows; until then the app ends with its last window.</summary>
+/// <summary>The app as a whole, `AppDelegate` on a Mac. It lives in the tray: closing the
+/// last window does not end it.</summary>
 public sealed partial class App : Application
 {
+    /// <summary>For what comes in on other threads.</summary>
+    internal static App? Running { get; private set; }
+
     private readonly LaunchOptions options = new(Environment.GetCommandLineArgs().Skip(1));
     private readonly DispatcherQueue queue = DispatcherQueue.GetForCurrentThread();
+    private readonly Notifier notifier = new();
+    private readonly TrayMenu menu = new();
+    private Tray? tray;
+    private Announcer? announcer;
     private ConnectWindow? connectWindow;
     private Monitor? monitor;
     private WindowCoordinator? windows;
@@ -20,6 +29,7 @@ public sealed partial class App : Application
     public App()
     {
         InitializeComponent();
+        Running = this;
         UnhandledException += (_, e) => Log.Write($"unhandled: {e.Exception}");
     }
 
@@ -32,21 +42,92 @@ public sealed partial class App : Application
         Log.Start();
         Log.Write("started");
 
+        menu.OnSession = about => windows?.OpenChat(about);
+        menu.OnDesktop = ShowDesktop;
+        menu.OnConnect = ConnectToServer;
+        menu.OnQuit = Quit;
+        tray = new Tray(() => menu.Entries(monitor, windows?.Chats ?? []), ShowDesktop);
+        tray.Show(TrayMenu.Symbol(null));
+        notifier.OnOpen = info => queue.TryEnqueue(() => Open(info));
+        notifier.Start();
+        try { PowerManager.SystemSuspendStatusChanged += (_, _) => Woke(PowerManager.SystemSuspendStatus); }
+        catch (Exception e) { Log.Write($"sleep is not noticed: {e.Message}"); }
+
         if (options.Server is { } given) Use(given, options.Key);
         else if (Preferences.Standard.Server is { } server) Use(server, KeyStore.Key(server));
         else ConnectToServer();
+
+        try { if (Program.ClickedNotice(AppInstance.GetCurrent().GetActivatedEventArgs()) is { } info) Open(info); }
+        catch (Exception e) { Log.Write($"not known what started the app: {e.Message}"); }
     }
 
-    /// <summary>Not at once: another window may be about to open.</summary>
-    private void EndWithoutWindows() => queue.TryEnqueue(() =>
+    /// <summary>A second start handed over to this one. Told on another thread.</summary>
+    /// <param name="info">Of the notice that was clicked, if that was it.</param>
+    internal void StartedAgain(IDictionary<string, string>? info) => queue.TryEnqueue(() =>
     {
-        if (connectWindow is null && windows?.HasWindows != true) Exit();
+        if (info is null) ShowDesktop();
+        else Open(info);
     });
+
+    private void Woke(SystemSuspendStatus status)
+    {
+        if (status is SystemSuspendStatus.AutoResume or SystemSuspendStatus.ManualResume) queue.TryEnqueue(() => monitor?.Connect());
+    }
 
     private void Quit()
     {
+        windows?.Save();
+        announcer?.Stop();
+        monitor?.Stop();
         connectWindow?.Close();
         windows?.CloseAll();
+        notifier.Stop();
+        tray?.Dispose();
+        tray = null;
+        Exit();
+    }
+
+    private void ShowDesktop()
+    {
+        if (windows is not null) windows.ShowDesktop();
+        else if (connectWindow is not null) connectWindow.Activate();
+        else ConnectToServer();
+    }
+
+    /// <summary>A notice was clicked.</summary>
+    private void Open(IDictionary<string, string> info)
+    {
+        if (windows is null)
+        {
+            ShowDesktop();
+            return;
+        }
+        switch (NoticeTarget.From(info, notifier.Server))
+        {
+            case NoticeTarget.Chat(var about): windows.OpenChat(about); break;
+            case NoticeTarget.Card(var project, var id): windows.OpenCard(project, id); break;
+            case NoticeTarget.Link(var url): WebWindow.OpenOutside(url); break;
+            default: windows.ShowDesktop(); break;
+        }
+    }
+
+    private async void NewSessionIn(WebWindow window)
+    {
+        if (monitor is not { Agents.Count: > 0 } from || windows is not { } to) return;
+        var front = window.Agent;
+        try
+        {
+            if (await NewSession.Ask(window, from.Agents, front) is not var (agent, name)) return;
+            try
+            {
+                var about = new SessionRef(agent, await from.Client.CreateSession(agent, name));
+                // Beside a chat in its own window, the new one gets one too.
+                if (front is not null) to.OpenChatInOwnWindow(about);
+                else to.OpenChat(about);
+            }
+            catch (Exception e) { await window.Ask("The session was not created.", Problems.Text(e), "OK"); }
+        }
+        catch (Exception e) { Log.Write($"no new session: {e.Message}"); }
     }
 
     // Server
@@ -60,7 +141,7 @@ public sealed partial class App : Application
     private async Task TellTooOld(Uri server, string? have, string need)
     {
         var key = $"{server.OriginalString} {have ?? "-"} {need}";
-        if (toldTooOld == key || windows?.Desktop is not { } window) return;
+        if (toldTooOld == key || windows?.Desktop is not WebWindow window) return;
         toldTooOld = key;
         switch (await window.Ask("Your somora server needs an update", TooOld(server, have, need), "Copy Command", "Check Again", "Close"))
         {
@@ -78,19 +159,22 @@ public sealed partial class App : Application
 
     private void Use(Uri server, string? key)
     {
+        announcer?.Stop();
         monitor?.Stop();
         monitor?.Client.Dispose();
         windows?.CloseAll();
-        var next = new WindowCoordinator(server);
         var connection = new Monitor(new ServerClient(server, key));
+        var next = new WindowCoordinator(server, Preferences.Standard, (owner, request) =>
+            new WebWindow(request, owner, Preferences.Standard, NewSessionIn, () => connection.Agents.Count > 0));
+        var announces = new Announcer(connection, notifier, next.IsInFront);
         windows = next;
         monitor = connection;
+        announcer = announces;
+        notifier.Server = server;
         next.OnRetry = connection.Connect;
-        next.OnConnect = ConnectToServer;
-        next.OnQuit = Quit;
-        next.OnClosed = EndWithoutWindows;
         connection.OnChange = () =>
         {
+            tray?.Show(TrayMenu.Symbol(connection));
             switch (connection.Current)
             {
                 case Monitor.State.Offline(var problem):
@@ -104,8 +188,11 @@ public sealed partial class App : Application
         };
         connection.OnSignedIn = next.SignedIn;
         connection.OnWrongKey = problem => ShowConnect(server, problem.Message);
-        next.ShowDesktop();
+        connection.OnEvent = announces.Handle;
+        connection.OnInboxNews = entry => notifier.Post(Notice.Inbox(entry));
+        next.Start();
         connection.Connect();
+        tray?.Show(TrayMenu.Symbol(connection));
     }
 
     private async void ConnectToServer()
@@ -152,7 +239,6 @@ public sealed partial class App : Application
         window.Closed += (_, _) =>
         {
             if (connectWindow == window) connectWindow = null;
-            EndWithoutWindows();
         };
         connectWindow = window;
         window.Activate();

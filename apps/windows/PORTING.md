@@ -59,18 +59,19 @@ Paths are below `apps/macos/Sources/Somora` and `apps/windows/src/Somora.App`.
 
 | Swift | C# | State |
 |---|---|---|
-| `main.swift`, `AppDelegate.swift` | `App.xaml`, `App.xaml.cs` | start, sign-in, server too old; tray, notices, wake: phase 3; device: phase 5 |
+| `main.swift`, `AppDelegate.swift` | `Program.cs`, `App.xaml`, `App.xaml.cs`, `Notices.cs` | `Program.cs` has the start and the one instance, `Announcer` in `Notices.cs` which reply or question becomes a notice; device: phase 5 |
 | `LaunchOptions.swift` | `LaunchOptions.cs` | `--server`, `--key-file`; `--device`: phase 5; `--self-check`: not planned yet |
-| `Preferences.swift` | `Preferences.cs`, `WindowFrame.cs` | server and place of the desktop; open windows, display settings: phase 3 |
+| `Preferences.swift` | `Preferences.cs`, `WindowFrame.cs` | complete |
 | `KeyStore.swift` | `KeyStore.cs`, `AppFolder.cs` | complete |
-| `ServerClient.swift` | `ServerClient.cs`, `Problems.cs` | sign-in, version, events; lists, history, sessions: phase 3; pairing: phase 5 |
-| `Monitor.swift` | `Monitor.cs` | connects, checks the version, connects again; activity, inbox, lists: phase 3 |
-| `WebWindow.swift` | `WebWindow.cs` | the desktop; chats, files, pages, keep on top, drafts: phase 3 |
-| `Bridge.swift` | `Bridge.cs` | no features; drafts and shared settings: phase 3 |
-| `WindowCoordinator.swift` | `WindowCoordinator.cs` | the desktop; the rest: phase 3 |
-| `Panels.swift` | `ConnectWindow.cs`, `OfflineView.cs` | complete but for "Install somora on this Mac…"; `NewSession`: phase 3 |
-| `MainMenu.swift` | `MainMenu.cs` | connect, quit, reload; the rest with what it does |
-| `MenuBarItem.swift`, `Notifier.swift` | – | phase 3 |
+| `ServerClient.swift` | `ServerClient.cs`, `Problems.cs` | all but pairing: phase 5 |
+| `Monitor.swift` | `Monitor.cs` | complete |
+| `WebWindow.swift` | `WebWindow.cs` | complete |
+| `Bridge.swift` | `Bridge.cs` | feature `windows`; terminals: phase 4; `somoraMacClient`: phase 5 |
+| `WindowCoordinator.swift` | `WindowCoordinator.cs` | complete but for terminals: phase 4 |
+| `Panels.swift` | `ConnectWindow.cs`, `OfflineView.cs`, `NewSession.cs` | complete but for "Install somora on this Mac…" |
+| `MainMenu.swift` | `MainMenu.cs` | new session, close, reload; see "The menu" |
+| `MenuBarItem.swift` | `TrayMenu.cs` (what it says), `Tray.cs` (Windows' side) | complete but for the device (phase 5) and "Open at Login" (phase 6) |
+| `Notifier.swift` | `Notices.cs` (contents, targets), `Notifier.cs` (Windows' side) | complete |
 | `TerminalService.swift` | – | phase 4 |
 | `Device.swift`, `DeviceWindows.swift`, `StopKey.swift` | – | phase 5 |
 | `Updates.swift` | – | phase 6 |
@@ -107,16 +108,37 @@ anew each time, without contents) and `WithoutMarkup.cs` (for the check on Linux
 
 ### The app
 
-- **Closing the desktop quits**, and so does closing the sign-in window when it is the
-  only one. The life without windows comes with the tray (phase 3).
-- **The menu is a row in the window.** Windows has no other place for it until there is
-  a tray, and without it nobody could change to another server.
-- **The answer to a page's message is always `false`**, "it did not happen", so that the
-  page does it itself. WebView2 has no replies; a real one needs numbered messages.
-  With no features the page sends none in normal use.
+- **Closing the last window leaves the app in the tray**, as it stays in the menu bar on
+  a Mac. "Quit somora" is in the tray's menu only.
+- **The X of a chat's window gives back what is typed.** On a Mac it only closes, and
+  the text is lost. Here a chat with something typed opens on the desktop with it, as
+  with "Back to Desktop"; without, the window just closes and the chat can be opened on
+  the desktop again. While a file is being uploaded the first X says so and the window
+  stays; a second one closes it. "Back to Desktop" always opens the chat there.
+- **Keep on Top, Back to Desktop** are buttons in the title bar, as on a Mac, and only
+  there. A third one, "More", holds what a Mac has in its menu bar.
+- **Messages from a page are numbered**, `{id, message}`, and the app answers
+  `{id, done}`: WebView2 has no replies. The page does not notice.
+- **The page tells its background colour** (`{look}`, `Bridge.cs`) for the title bar,
+  because WebView2 does not say it.
+- **Windows with a store of their own** (plain HTTP) are private profiles named
+  `window-1`, `window-2` and so on. The names are used again.
+- **A draft is kept until a page has loaded with it.** The Mac app drops it at the first
+  try, also when the server does not answer then.
+- **One instance.** A second start brings the first one forward and ends; `--server` and
+  `--key-file` of the second one have no effect.
+- **Tray.** A click opens somora, a right click the menu; on a Mac both open the menu.
+  The symbol cannot hold a number: a red dot says that an agent has something unread or
+  a question, how many is in the tooltip and the menu. Grey means not connected. The
+  menu also lists the chats in windows of their own, which are in the Mac's Window
+  menu. Windows 11 puts new symbols behind the arrow; only the person can pin them.
+- **"Open at Login" is missing** until the installer gives the app a fixed place (phase 6).
+- **Notices** go through `AppNotificationManager`, which works without a package: the
+  app registers its name and picture at each start. Not when it runs as administrator;
+  `app.log` then says so. Windows takes 5 KB for a notice, so title and text are cut at
+  200 and 600 signs and an address over 1500 is left out. macOS groups them by agent,
+  Windows only by app. Nobody is asked for permission; Windows' settings have a switch.
 - **The bridge leaves frames alone by itself**, because WebView2 runs the script there too.
-- **A page of the same server that wants a window** opens in the browser, where the
-  person may have to sign in. The app's own windows for it: phase 3.
 - **What went wrong with a connection** is said in the words macOS has for it
   (`Problems.cs`), because .NET's are others. They are written from memory, not
   copied from a Mac. A bad certificate gets the general text about SSL.
@@ -127,13 +149,28 @@ anew each time, without contents) and `WithoutMarkup.cs` (for the check on Linux
   Downloads ask where to, as on a Mac.
 - **Permissions:** the microphone is granted to the server's pages and the camera
   refused, as on a Mac. What WebKit does not offer at all, WebView2 asks about.
-- **The title bar follows Windows' light or dark**, not the page's colour, and the
-  desktop does not connect at once after sleep. Both: phase 3.
-- **A second start opens a second app.** macOS prevents that by itself; here it comes with
-  the tray (phase 3).
 - Between screens of different scale, places and sizes are kept in pixels.
 
+### The menu
+
+| Mac | Windows |
+|---|---|
+| Connect to Server…, Quit somora, Desktop (Show Desktop) | tray only; the row's "somora" menu of phase 2 is gone |
+| New Session…, Close, Reload | row at the top of the desktop; "More" in the other windows (without Close) |
+| Keep on Top, Back to Desktop | buttons in the title bar |
+| Edit, Minimize, Zoom, Hide, Bring All to Front | none: the page and Windows do it |
+| Enter Full Screen | none: maximize; a page's own full screen works |
+| About, updates | phase 6 |
+| Use This Mac with Agents…, Agent Activity on This Mac | phase 5 |
+
+There are no shortcuts of the app's own yet: keys go to the page, and a menu of WinUI does
+not hear them there.
+
 ### Different shape, same behaviour
+
+- `WindowCoordinator` sees its windows as `IWebWindow`, and `Announcer` its notices as
+  `INotices`, so that both are tested without Windows.
+- What became a notice is decided in `Announcer`, on a Mac in `AppDelegate`.
 
 - Swift's `actor DeviceHost` is a class with a lock that is never held across an
   `await`. `onDeed` is called under it, so that a begin comes before its end: it must
@@ -177,6 +214,9 @@ Changed against the Mac app, everything else is word for word the same:
 | Mac | Windows |
 |---|---|
 | Too many wrong keys from this Mac. The server asks to wait a minute. | Too many wrong keys from this PC. The server asks to wait a minute. |
+| Show Desktop | Open somora ("Show Desktop" is something else on Windows) |
+| (accessibility) somora, *n* agents with something unread or a question, … | the tooltip: "somora", "somora, not connected", or the Mac's tooltip |
+| (no counterpart) | More |
 | your server (in "… needs an update", for an address without a host) | – (there is always a host) |
 | No somora server yet? / Install somora on this Mac… / The installer runs in Terminal. … | – (no installer) |
 
@@ -220,6 +260,9 @@ files, appending, DPAPI and back, garbage, and the key file as a whole.
 
 `AppTests.cs` has what of the app needs no window. Its files are compiled into the
 tests, because the app project cannot be built on Linux. The Mac app has no tests there.
+`WindowTests.cs` has the windows (which chats are out, what the desktop is told, drafts,
+what comes back after a restart) and the bridge, `StatusTests.cs` the monitor, the tray's
+menu and what becomes a notice.
 
 New in the tests of Core: corners of addresses, limits and refusals of page messages, all kinds of
 events, messages that are none, the exact JSON of hello, state and every answer,

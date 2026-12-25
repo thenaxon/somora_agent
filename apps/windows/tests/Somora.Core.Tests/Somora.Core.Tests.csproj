@@ -26,6 +26,9 @@
     <Compile Include="../../src/Somora.App/Preferences.cs" LinkBase="App" />
     <Compile Include="../../src/Somora.App/Problems.cs" LinkBase="App" />
     <Compile Include="../../src/Somora.App/ServerClient.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/Notices.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/TrayMenu.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/WindowCoordinator.cs" LinkBase="App" />
     <Compile Include="../../src/Somora.App/WindowFrame.cs" LinkBase="App" />
   </ItemGroup>
 

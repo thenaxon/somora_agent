@@ -26,6 +26,8 @@
     <!-- LibraryImport generates pointer code for the one system call. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <UseWinUI>true</UseWinUI>
+    <!-- Program.cs has it: a second start hands over before there is an app. -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <!-- A plain folder: no package, and the Windows App SDK beside the app. -->
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
@@ -53,7 +55,7 @@
     <!-- Brings the WebView2 SDK along, in the version its control was made for. -->
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
     <ProjectReference Include="../Somora.Core/Somora.Core.csproj" />
-    <Content Update="Assets/somora.ico" CopyToOutputDirectory="PreserveNewest" />
+    <Content Update="Assets/*.ico;Assets/*.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

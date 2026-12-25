@@ -98,3 +98,31 @@ internal static class Wait
         return condition();
     }
 }
+
+/// <summary>One thread with a queue, as an app's windows have it.</summary>
+internal sealed class OneThread : SynchronizationContext
+{
+    private readonly BlockingCollection<(SendOrPostCallback Work, object? State)> queue = [];
+
+    public override void Post(SendOrPostCallback d, object? state) => queue.Add((d, state));
+
+    public static Task<T> Run<T>(Func<Task<T>> work) => Task.Factory.StartNew(() =>
+    {
+        var context = new OneThread();
+        SetSynchronizationContext(context);
+        var result = work();
+        result.ContinueWith(_ => context.Post(_ => { }, null), TaskScheduler.Default);
+        while (!result.IsCompleted)
+        {
+            var (next, state) = context.queue.Take();
+            next(state);
+        }
+        return result.GetAwaiter().GetResult();
+    }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+    public static Task Run(Func<Task> work) => Run(async () =>
+    {
+        await work();
+        return true;
+    });
+}

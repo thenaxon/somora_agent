@@ -3,9 +3,11 @@
 A Windows app for a [somora](../../README.md) server: a port of the
 [Mac app](../macos/README.md), with the same protocols, texts and behaviour.
 
-So far the app signs in and shows the server's web desktop in a window. Chats in
-windows of their own, the tray, notices, terminals and "use this PC with agents"
-follow. What was ported from where, and where it differs, is in
+The app shows the server's web desktop, and chats and files in windows of their own,
+which come back after a restart and can stay on top. It lives in the tray: the symbol
+shows whether the server answers and who has something unread, and closing the last
+window does not end it ("Quit somora" in its menu does). Notifications tell of replies,
+questions and the inbox. Terminals and "use this PC with agents" follow. What was ported from where, and where it differs, is in
 [PORTING.md](PORTING.md).
 
 ## Build
@@ -45,6 +47,9 @@ The folder can be copied to another PC that has the .NET 10 runtime.
 Keys, preferences, the web view's store and `app.log` are in
 `%LOCALAPPDATA%\ai.somora.windows`. A debug build has the developer tools (F12).
 
+The app runs once: a second start brings the first one forward, whatever its options. Quit
+it in the tray before starting a new build. As administrator it gets no notifications.
+
 A program started over SSH has no desktop to show windows on. A task starts it on the
 desktop of the person who is signed in:
 
@@ -70,7 +75,7 @@ probably refuses them; run them in a window on the PC, or as a task as above.
 
 | Folder | Holds |
 |---|---|
-| `src/Somora.App` | The app: windows, sign-in, connection |
+| `src/Somora.App` | The app: windows, tray, notices, sign-in, connection |
 | `src/Somora.Core` | Logic without a user interface |
 | `src/Somora.Core/Device` | This machine as one that agents can use |
 | `src/Somora.Core/Platform` | What the logic needs from the system, as interfaces |
