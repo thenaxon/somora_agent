@@ -17,6 +17,8 @@ internal enum TrayLook
     Online,
     /// <summary>An agent has something unread or a question.</summary>
     Waiting,
+    /// <summary>An agent uses the screen: it may move things the person sees.</summary>
+    Screen,
 }
 
 /// <summary>What the symbol in the tray and its menu say (`MenuBarItem` on a Mac): is the
@@ -40,7 +42,8 @@ internal sealed class TrayMenu
         var (look, tip) = OfServer(monitor);
         // The agents doing something on this PC right now.
         var here = device?.Deeds.Select(d => d.Agent).Distinct().ToList() ?? [];
-        return (look, here.Count == 0 ? tip : $"{tip}, {string.Join(" and ", here)} at work on this PC");
+        if (here.Count > 0) tip += $", {string.Join(" and ", here)} at work on this PC";
+        return device?.Controlling is { } agent ? (TrayLook.Screen, $"{tip}, {agent} uses the screen; Ctrl+Alt+End stops it") : (look, tip);
     }
 
     private static (TrayLook Look, string Tip) OfServer(Monitor? monitor)
@@ -106,8 +109,9 @@ internal sealed class TrayMenu
         yield return TrayEntry.Line;
         if (device.Pairing is { } pairing)
         {
-            var state = pairing.IsPaused ? "paused" : device.Status is Device.State.Connected ? AgentLevel.Title(pairing.Allows).ToLowerInvariant() : "not connected";
+            var state = pairing.IsPaused ? "paused" : device.Status is Device.State.Connected ? pairing.Level().Title().ToLowerInvariant() : "not connected";
             yield return new($"This PC for agents: {state}");
+            if (device.Controlling is { } agent) yield return new($"{agent} uses the screen  (Ctrl+Alt+End stops it)");
             foreach (var deed in device.Deeds.TakeLast(5))
             {
                 var command = deed.Command.ReplaceLineEndings(" ");

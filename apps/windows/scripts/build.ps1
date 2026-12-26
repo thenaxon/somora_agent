@@ -30,11 +30,12 @@ Invoke-Tool dotnet publish src\Somora.App\Somora.App.csproj @publish
 # Without one of these the app starts not at all, or lacks something nobody sees at once.
 $needed = 'Somora.exe', 'Somora.dll', 'Somora.pri', 'Somora.runtimeconfig.json', 'somora-terminal.exe', 'somora-terminal.dll',
     'somora-terminal.runtimeconfig.json', 'NetSparkle.dll', 'coreclr.dll', 'Microsoft.ui.xaml.dll', 'WebView2Loader.dll', 'rg.exe',
-    'ripgrep-LICENSE', 'NetSparkle-LICENSE', 'Assets\somora.ico', 'Assets\somora.png', 'Assets\tray-online.ico'
+    'ripgrep-LICENSE', 'NetSparkle-LICENSE', 'cua-driver.exe', 'cua-LICENSE', 'cua-THIRD_PARTY_NOTICES.md', 'Assets\somora.ico', 'Assets\somora.png',
+    'Assets\tray-online.ico', 'Assets\tray-screen.ico'
 $missing = @($needed | Where-Object { -not (Test-Path (Join-Path $out $_)) })
 if ($missing) { throw "missing in the build: $($missing -join ', ')" }
 
-$ours = @('Somora.exe', 'Somora.dll', 'Somora.Core.dll', 'somora-terminal.exe', 'somora-terminal.dll', 'NetSparkle.dll', 'rg.exe' | ForEach-Object { Join-Path $out $_ })
+$ours = @('Somora.exe', 'Somora.dll', 'Somora.Core.dll', 'somora-terminal.exe', 'somora-terminal.dll', 'NetSparkle.dll', 'rg.exe', 'cua-driver.exe' | ForEach-Object { Join-Path $out $_ })
 & (Join-Path $PSScriptRoot 'signing.ps1') @ours
 
 # What belongs to this version: an update takes away what the next one no longer has.

@@ -301,7 +301,7 @@ public sealed partial class App : Application
 #if DEBUG
     private static async void PairForCheck(Device device, string name)
     {
-        try { await device.Pair(name, Allows.FilesAndCommands, ""); }
+        try { await device.Pair(name, AgentLevel.FilesAndCommands, ""); }
         catch (Exception e) { Log.Write($"not paired: {e.Message}"); }
     }
 #endif

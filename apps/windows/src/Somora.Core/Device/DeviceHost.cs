@@ -508,7 +508,7 @@ public sealed class DeviceHost
         ["no-rights"] = "refused: macOS has not given the right",
         ["locked"] = "refused: locked",
         ["protected"] = "refused: only for you",
-        ["macos-asks"] = "refused: macOS is asking you",
+        ["macos-asks"] = "refused: Windows is asking you",
         ["app-files"] = "refused: belongs to somora",
         ["stopped"] = "stopped by you",
         ["no-window"] = "the window is closed",

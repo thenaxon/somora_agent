@@ -111,4 +111,29 @@
     <None Include="$(RipgrepFolder)$(RipgrepName)/LICENSE-MIT" Link="ripgrep-LICENSE" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 
+  <!-- Cua Driver, which sees and uses windows for agents, as scripts/fetch-cua.sh does it for
+       the Mac app. A newer one: version and checksum here (the release's checksums.txt), and
+       src/Somora.Core/Device/CuaDriver.cs read against it. This archive and not the
+       "-binary" one, because only this has the licences; the program is the same. -->
+  <PropertyGroup Condition="'$(IsAppBuilt)' == 'true'">
+    <CuaVersion>0.79.3</CuaVersion>
+    <CuaSha256>fc981e59473ee4027bd2bf5b723fa6d5d4933940cc7b55d49640081076b04706</CuaSha256>
+    <CuaName>cua-driver-rs-$(CuaVersion)-windows-x86_64</CuaName>
+    <CuaFolder>$(MSBuildProjectDirectory)/../../Tools/</CuaFolder>
+  </PropertyGroup>
+
+  <Target Name="FetchCua" BeforeTargets="PrepareForBuild" Condition="'$(IsAppBuilt)' == 'true' and !Exists('$(CuaFolder)$(CuaName)/cua-driver.exe')">
+    <DownloadFile SourceUrl="https://github.com/trycua/cua/releases/download/cua-driver-rs-v$(CuaVersion)/$(CuaName).zip" DestinationFolder="$(CuaFolder)" />
+    <VerifyFileHash File="$(CuaFolder)$(CuaName).zip" Algorithm="SHA256" Hash="$(CuaSha256)" />
+    <!-- The folder of this name is in the archive. -->
+    <Unzip SourceFiles="$(CuaFolder)$(CuaName).zip" DestinationFolder="$(CuaFolder)" />
+    <Delete Files="$(CuaFolder)$(CuaName).zip" />
+  </Target>
+
+  <ItemGroup Condition="'$(IsAppBuilt)' == 'true'">
+    <None Include="$(CuaFolder)$(CuaName)/cua-driver.exe" Link="cua-driver.exe" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="$(CuaFolder)$(CuaName)/LICENSE" Link="cua-LICENSE" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="$(CuaFolder)$(CuaName)/THIRD_PARTY_NOTICES.md" Link="cua-THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
 </Project>

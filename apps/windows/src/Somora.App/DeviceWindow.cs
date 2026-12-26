@@ -24,7 +24,7 @@ internal sealed partial class DeviceWindow : SmallWindow
     private readonly TextBlock state = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBox name = new() { Header = "Name", IsSpellCheckEnabled = false, Text = ThisMac.SuggestedName(ThisMac.ComputerName) };
     private readonly TextBox description = new() { Header = "Description", PlaceholderText = "What agents should know about it" };
-    private readonly Dictionary<Allows, RadioButton> levels = [];
+    private readonly Dictionary<AgentLevel, RadioButton> levels = [];
     // Always the same height, or what is below would move under the pointer.
     private readonly TextBlock explanation = Quiet(13);
     private readonly TextBlock stopKey = Quiet(12);
@@ -39,7 +39,7 @@ internal sealed partial class DeviceWindow : SmallWindow
     private readonly TextBlock problem = Problem();
 
     private Device.Left? shownLeft;
-    private Allows chosen = Allows.Nothing;
+    private AgentLevel chosen = AgentLevel.Nothing;
     private string? wrong;
     private bool isBusy;
 
@@ -49,9 +49,9 @@ internal sealed partial class DeviceWindow : SmallWindow
         this.stopKeyWorks = stopKeyWorks;
 
         var choices = new StackPanel { Children = { new TextBlock { Text = "Agents may use", FontWeight = FontWeights.SemiBold } } };
-        foreach (var level in AgentLevel.All)
+        foreach (var level in AgentLevels.All)
         {
-            var choice = new RadioButton { Content = AgentLevel.Title(level), GroupName = "level" };
+            var choice = new RadioButton { Content = level.Title(), GroupName = "level" };
             choice.Checked += (_, _) => Choose(level);
             levels[level] = choice;
             choices.Children.Add(choice);
@@ -126,10 +126,10 @@ internal sealed partial class DeviceWindow : SmallWindow
             else state.ClearValue(TextBlock.ForegroundProperty);
             state.Opacity = isOpen ? 1 : 0.7;
             pause.Content = pairing.IsPaused ? "Allow Agent Access Again" : "Pause Agent Access";
-            chosen = pairing.Allows;
+            chosen = pairing.Level();
         }
         levels[chosen].IsChecked = true;
-        explanation.Text = AgentLevel.Explanation(chosen);
+        explanation.Text = chosen.Explanation();
         Show(about, pairing is null);
         Show(state, pairing is not null);
         Show(name, pairing is null);
@@ -145,7 +145,7 @@ internal sealed partial class DeviceWindow : SmallWindow
         Show(problem, wrong ?? device.Problem);
     }
 
-    private void Choose(Allows level)
+    private void Choose(AgentLevel level)
     {
         if (level == chosen) return;
         chosen = level;
@@ -240,7 +240,7 @@ internal sealed partial class DeviceWindow : SmallWindow
             isBusy = true;
             Update();
             wrong = await device.Unpair();
-            chosen = Allows.Nothing;
+            chosen = AgentLevel.Nothing;
         }
         catch (Exception e)
         {

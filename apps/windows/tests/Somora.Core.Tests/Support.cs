@@ -33,6 +33,19 @@ public sealed class WindowsFactAttribute : FactAttribute
     }
 }
 
+/// <summary>Uses windows on the desktop of the person, with the real Cua Driver, and so only
+/// runs when asked for: SOMORA_SCREEN_TEST=1.</summary>
+public sealed class DesktopFactAttribute : FactAttribute
+{
+    public DesktopFactAttribute()
+    {
+        if (!OperatingSystem.IsWindows()) Skip = "Only on Windows";
+        else if (Environment.GetEnvironmentVariable("SOMORA_SCREEN_TEST") != "1") Skip = "Uses the desktop; SOMORA_SCREEN_TEST=1 runs it";
+        else if (WindowsScreenTests.CuaProgram is null) Skip = "No cua-driver.exe in Tools; build the app first";
+        Timeout = 120_000;
+    }
+}
+
 /// <summary>A folder of its own per test, under its real path.</summary>
 public sealed class TestFolder : IDisposable
 {

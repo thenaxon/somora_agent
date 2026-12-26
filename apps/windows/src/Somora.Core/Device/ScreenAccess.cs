@@ -1,7 +1,7 @@
 namespace Somora.Core;
 
-// Only the shapes of DeviceScreen.swift that cross the line or that the host
-// hands on. TODO(phase 7): what looks at the screen and uses it.
+// The shapes of DeviceScreen.swift that cross the line or that the host hands on. What
+// looks at the screen and uses it is DeviceScreen.cs and DeviceHands.cs.
 
 /// <summary>A window, as agents see it. The other side is `ScreenWindow` in
 /// `src/machines/client.ts`.</summary>

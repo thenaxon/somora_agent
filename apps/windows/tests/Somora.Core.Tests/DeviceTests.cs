@@ -33,12 +33,15 @@ public class AgentsHere
         /// <summary>Once paired, `clients` is only asked for the list.</summary>
         public bool Listing { get; set; }
 
-        public Device Again() => Device = new Device(new ServerClient(Server.Url, "k", Http), Folder["app"], Folder["output"], () => Hardware);
+        public Device Again() => Device = new Device(new ServerClient(Server.Url, "k", Http), Folder["app"], Folder["output"], () => Hardware, Screen);
 
-        public async Task<WebSocket> Paired(Allows allows = Allows.FilesAndCommands)
+        /// <summary>In place of the one with the real Cua.</summary>
+        public DeviceScreen? Screen { get; set; }
+
+        public async Task<WebSocket> Paired(AgentLevel level = AgentLevel.FilesAndCommands)
         {
             var accepting = Server.Accept();
-            await Device.Pair(Name, allows, "");
+            await Device.Pair(Name, level, "");
             Listing = true;
             return await Welcomed(await accepting);
         }
@@ -85,7 +88,7 @@ public class AgentsHere
         Assert.Null(device.Pairing);
         Assert.False(device.NeedsStopKey);
         var accepting = scene.Server.Accept();
-        await device.Pair(Name, Allows.Files, "my desk");
+        await device.Pair(Name, AgentLevel.Files, "my desk");
 
         var asked = Assert.Single(scene.Http.Asked);
         Assert.StartsWith("POST /clients Bearer k ", asked, StringComparison.Ordinal);
@@ -128,7 +131,7 @@ public class AgentsHere
     public Task NotPaired() => Test(async scene =>
     {
         var device = scene.Device;
-        async Task<Device.Refusal> Refused() => await Assert.ThrowsAsync<Device.Refusal>(() => device.Pair(Name, Allows.Files, ""));
+        async Task<Device.Refusal> Refused() => await Assert.ThrowsAsync<Device.Refusal>(() => device.Pair(Name, AgentLevel.Files, ""));
         scene.Answer = (409, """{"error":"The name is taken.","suggestion":"box-3"}""");
         var taken = await Refused();
         Assert.Equal(("The name is taken.", "box-3"), (taken.Message, taken.SuggestedName));
@@ -144,7 +147,7 @@ public class AgentsHere
         var before = scene.Http.Asked.Count;
         using var folder = new TestFolder();
         var open = new Device(new ServerClient(new("http://192.0.2.1:18737"), "k", scene.Http), folder.Path, folder["out"], () => "n");
-        Assert.Equal(Device.NotPrivate, (await Assert.ThrowsAsync<Device.Refusal>(() => open.Pair(Name, Allows.Files, ""))).Message);
+        Assert.Equal(Device.NotPrivate, (await Assert.ThrowsAsync<Device.Refusal>(() => open.Pair(Name, AgentLevel.Files, ""))).Message);
         Assert.Equal(before, scene.Http.Asked.Count);
     });
 
@@ -152,9 +155,9 @@ public class AgentsHere
     public Task TheSameMachineTomorrow() => Test(async scene =>
     {
         scene.Answer = (400, """{"error":"No."}""");
-        await Assert.ThrowsAsync<Device.Refusal>(() => scene.Device.Pair(Name, Allows.Files, ""));
+        await Assert.ThrowsAsync<Device.Refusal>(() => scene.Device.Pair(Name, AgentLevel.Files, ""));
         scene.Hardware = "another board";
-        await Assert.ThrowsAsync<Device.Refusal>(() => scene.Again().Pair(Name, Allows.Files, ""));
+        await Assert.ThrowsAsync<Device.Refusal>(() => scene.Again().Pair(Name, AgentLevel.Files, ""));
         Assert.All(scene.Http.Asked, a => Assert.Contains(ThisMac.Mark("number"), a, StringComparison.Ordinal));
         Assert.Equal(2, scene.Http.Asked.Count);
     });
@@ -162,7 +165,7 @@ public class AgentsHere
     [Fact]
     public Task LevelsAndPause() => Test(async scene =>
     {
-        using var socket = await scene.Paired(Allows.Files);
+        using var socket = await scene.Paired(AgentLevel.Files);
         var device = scene.Device;
         File.WriteAllText(scene.Folder["a.txt"], "content");
         var path = JsonSerializer.Serialize(scene.Folder["a.txt"]);
@@ -187,7 +190,7 @@ public class AgentsHere
         Assert.True(new PairingFile(scene.Folder[Path.Combine("app", "device.json")]).Pairing(scene.Server.Url)!.IsPaused);
 
         device.Set(isPaused: false);
-        device.Set(Allows.Nothing);
+        device.Set(AgentLevel.Nothing);
         Assert.False(device.NeedsStopKey);
         Assert.Contains("\"code\":\"nothing-allowed\"", await Asked(5, $"\"op\":\"read\",\"path\":{path},\"limit\":100"));
 
@@ -249,6 +252,62 @@ public class AgentsHere
         Assert.True(await Wait.Until(() => device.Deeds.Any(d => d.What == "sleep 31")));
         device.Quit();
         Assert.Contains(device.Activity.Latest(), l => l is { What: "sleep 31", Outcome: "the app was quit" });
+    });
+
+    /// <summary>The level with the screen, from the choice to a hand and the shortcut that ends it.</summary>
+    [DeviceFact]
+    public Task TheScreen() => Test(async scene =>
+    {
+        var script = scene.Folder["cua-driver"];
+        File.WriteAllText(script, ScreenHandsTests.FakeCua);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var person = new Platform.PersonInput { Idle = () => 100, Front = () => null, TopWindow = (_, _) => 7, LetGo = () => { } };
+        scene.Screen = new DeviceScreen(new CuaDriver(script, "ai.somora.test"), person);
+        var device = scene.Again();
+        device.Start();
+        var accepting = scene.Server.Accept();
+        await device.Pair(Name, AgentLevel.Screen, "");
+        scene.Listing = true;
+        using var socket = await accepting;
+        Assert.Contains("\"screen\":true", await SocketServer.Next(socket));
+        await SocketServer.Send(socket, """{"t":"welcome","name":"box"}""");
+        Assert.Contains("\"screen\":true", await Next(socket, "state"));
+        Assert.Equal(AgentLevel.Screen, device.Pairing!.Level());
+        async Task<string> Asked(int id, string rest)
+        {
+            await SocketServer.Send(socket, $$"""{"t":"open","id":{{id}},"agent":"ada","session":"main","turn":"t1","op":"screen",{{rest}}}""");
+            while (true)
+            {
+                var text = await SocketServer.Next(socket);
+                if (text.Contains($"\"id\":{id}", StringComparison.Ordinal) || text.Contains($"\"id\": {id}", StringComparison.Ordinal)) return text;
+            }
+        }
+        Assert.Contains("\"app\":\"Forms\"", await Asked(1, "\"action\":\"windows\""));
+        Assert.Contains("\"look\":1", await Asked(2, "\"action\":\"look\",\"window\":7,\"picture\":false"));
+        Assert.Null(device.Controlling);
+        Assert.Contains("\"outcome\":\"done\"", await Asked(3, "\"action\":\"act\",\"verb\":\"click\",\"element\":\"1.1\",\"window\":7"));
+        Assert.True(await Wait.Until(() => device.Controlling == "ada"));
+        Assert.EndsWith(", ada uses the screen; Ctrl+Alt+End stops it", TrayMenu.Symbol(null, device).Tip, StringComparison.Ordinal);
+        Assert.Equal(TrayLook.Screen, TrayMenu.Symbol(null, device).Look);
+        Assert.Contains("\nThis PC for agents: files, commands and screen\nada uses the screen  (Ctrl+Alt+End stops it)\n", string.Join('\n', new TrayMenu().Entries(null, [], device).Select(e => e.Text)));
+
+        // The shortcut ends a slow hand at once, and Cua with it.
+        await SocketServer.Send(socket, """{"t":"open","id":4,"agent":"ada","session":"main","turn":"t1","op":"screen","action":"act","verb":"click","element":"2.5","window":7}""");
+        Assert.True(await Wait.Until(() => device.Deeds.Count(d => d.Outcome is null) == 1));
+        await Task.Delay(200);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        await device.StopByKey();
+        Assert.Contains("\"code\":\"stopped\"", await Next(socket, "fail"));
+        Assert.True(await Wait.Until(() => device.Controlling is null));
+        Assert.True(clock.Elapsed.TotalSeconds < 1);
+        Assert.False(await scene.Screen.Cua.IsRunning);
+        Assert.Contains("\"code\":\"paused\"", await Asked(5, "\"action\":\"windows\""));
+        device.Set(isPaused: false);
+        device.Set(AgentLevel.FilesAndCommands);
+        Assert.Contains("\"code\":\"no-screen\"", await Asked(6, "\"action\":\"windows\""));
+
+        // Never what was in the windows, only which program.
+        Assert.True(await Wait.Until(() => device.Activity.Latest().Any(l => l.Outcome.StartsWith("done in Forms", StringComparison.Ordinal))));
     });
 
     [Fact]
@@ -315,8 +374,8 @@ public class AgentsHere
     [Fact]
     public void WhatThePersonChooses()
     {
-        Assert.Equal(["Nothing", "Files", "Files and commands"], AgentLevel.All.Select(AgentLevel.Title));
-        Assert.All(AgentLevel.All, l => Assert.StartsWith("Agents ", AgentLevel.Explanation(l), StringComparison.Ordinal));
+        Assert.Equal(["Nothing", "Files", "Files and commands", "Files, commands and screen"], AgentLevels.All.Select(AgentLevels.Title));
+        Assert.All(AgentLevels.All, l => Assert.StartsWith("Agents ", l.Explanation(), StringComparison.Ordinal));
         Assert.Equal("window.somoraMacClient = undefined", Bridge.Client(null));
         Assert.Contains("window.somoraMacClient = \"c_1\";", Bridge.Script(null, null, "c_1"));
         Assert.Equal("box", new LaunchOptions(["--device", "box"]).Device);

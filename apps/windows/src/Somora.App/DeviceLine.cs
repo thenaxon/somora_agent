@@ -49,7 +49,7 @@ internal sealed class DeviceLine
     /// <param name="server">Where it was checked that it may lead (<see cref="PrivateLine.Way"/>).</param>
     /// <param name="device">id:secret</param>
     /// <param name="handle">Called in order, on any thread. Must not wait.</param>
-    public DeviceLine(Uri server, string device, DeviceHello hello, DeviceJobs background, Action<Event> handle)
+    public DeviceLine(Uri server, string device, DeviceHello hello, DeviceJobs background, IScreenAccess screen, Action<Event> handle)
     {
         this.hello = hello;
         this.handle = handle;
@@ -67,7 +67,7 @@ internal sealed class DeviceLine
         // on a Mac, for the time after sleep.
         socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(10);
         socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(15);
-        host = new DeviceHost(hello.Allows, hello.Paused, Searcher, background, Send, deed => handle(new Event.Deed(deed)), hello.Screen);
+        host = new DeviceHost(hello.Allows, hello.Paused, Searcher, background, Send, deed => handle(new Event.Deed(deed)), hello.Screen, screen);
     }
 
     public static DeviceHello Hello(Pairing pairing, DeviceInfo info, IReadOnlyList<string> hostKeys) => new()
@@ -75,8 +75,7 @@ internal sealed class DeviceLine
         App = AppVersion.Text,
         Allows = pairing.Allows,
         Paused = pairing.IsPaused,
-        // Not before there is something that sees windows (phase 7), whatever the file says.
-        Screen = false,
+        Screen = pairing.AllowsScreen,
         Home = info.Home,
         User = info.User,
         Host = info.Host,
@@ -88,8 +87,6 @@ internal sealed class DeviceLine
     /// <summary>In force when this returns; the server hears of it afterwards.</summary>
     public void Allow(Allows allows, bool isPaused, bool screen)
     {
-        // Nothing here serves the screen (see Hello).
-        screen = false;
         state = new DeviceState(allows, isPaused, screen);
         host.Set(allows, isPaused, screen);
         if (wasConnected) _ = Tell();

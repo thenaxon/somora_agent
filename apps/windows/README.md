@@ -11,8 +11,10 @@ questions and the inbox. The terminal icon and tmux
 sessions open in Windows Terminal, connected through the somora server, so this PC needs no
 SSH access; hold Alt to open one in the web desktop instead. With "Use This PC with
 Agents…" in the tray, agents work on this PC, as far as the person allows: nothing, files,
-or files and commands. Commands run in Windows PowerShell. Ctrl+Alt+End pauses agents at
-once. What was ported from where, and where it differs, is in
+files and commands, or files, commands and screen. Commands run in Windows PowerShell.
+With the screen, agents also see and use the windows of your apps; pictures of them go to
+your server and to the model the agent uses. Windows of programs that run as administrator
+stay closed to them. Ctrl+Alt+End pauses agents at once and ends their use of the screen. What was ported from where, and where it differs, is in
 [PORTING.md](PORTING.md).
 
 ## Install
@@ -70,7 +72,8 @@ Remove-Item -Recurse "$env:LOCALAPPDATA\ai.somora.windows", "$env:LOCALAPPDATA\s
 ## Build
 
 Needs the .NET 10 SDK, nothing else; the Windows App SDK comes from NuGet, and on Windows
-the build fetches ripgrep from GitHub once, into `Tools/`.
+the build fetches ripgrep and Cua's `cua-driver` from GitHub once, into `Tools/`, pinned
+versions checked against their checksums.
 
 ```bash
 dotnet build
@@ -177,6 +180,13 @@ dotnet test
 This takes under a minute: some tests wait for time limits, one after the
 other. On Linux they start real commands, terminals and background jobs. On
 Windows others take their place (`WindowsDeviceTests.cs`), with PowerShell.
+
+One test uses the real `cua-driver` with a window that it opens on your desktop. It only runs
+when asked for, after a build, and in a window on the PC:
+
+```powershell
+$env:SOMORA_SCREEN_TEST = 1; dotnet test --filter WindowsScreenTests
+```
 
 The tests of DPAPI need a sign-in with the password. Over SSH with a key Windows
 probably refuses them; run them in a window on the PC, or as a task as above.

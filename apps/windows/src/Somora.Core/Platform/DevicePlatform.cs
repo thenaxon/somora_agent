@@ -14,7 +14,8 @@ public sealed record DevicePlatform(
     IProcessStarter Processes,
     IBackgroundProcesses Background,
     ITmux Tmux,
-    IMachineIdentity Machine)
+    IMachineIdentity Machine,
+    IScreenSystem Screen)
 {
     public static DevicePlatform Current { get; } = Make();
 
@@ -22,12 +23,12 @@ public sealed record DevicePlatform(
     {
         if (OperatingSystem.IsWindows())
         {
-            return new(new WindowsPrivateStorage(), new WindowsKeyProtection(), new WindowsFileSystem(), new WindowsShell(), new WindowsProcessStarter(), new WindowsBackgroundProcesses(), new WindowsTmux(), new WindowsMachineIdentity());
+            return new(new WindowsPrivateStorage(), new WindowsKeyProtection(), new WindowsFileSystem(), new WindowsShell(), new WindowsProcessStarter(), new WindowsBackgroundProcesses(), new WindowsTmux(), new WindowsMachineIdentity(), new WindowsScreen());
         }
         // For the tests on the build server; a Mac has its own app.
         if (OperatingSystem.IsLinux())
         {
-            return new(new PosixPrivateStorage(), new PosixKeyProtection(), new PosixFileSystem(), new PosixShell(), new PosixProcessStarter(), new PosixBackgroundProcesses(), new PosixTmux(), new PosixMachineIdentity());
+            return new(new PosixPrivateStorage(), new PosixKeyProtection(), new PosixFileSystem(), new PosixShell(), new PosixProcessStarter(), new PosixBackgroundProcesses(), new PosixTmux(), new PosixMachineIdentity(), new PosixScreen());
         }
         throw new PlatformNotSupportedException($"Somora.Core runs on Windows, and on Linux for its tests, not on {RuntimeInformation.OSDescription}.");
     }

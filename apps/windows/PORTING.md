@@ -30,13 +30,13 @@ Paths are below `apps/macos/Sources/Core` and `apps/windows/src/Somora.Core`.
 | `Device/DeviceJobs.swift` | `Device/DeviceJobs.cs`, `Platform/Posix/PosixProcesses.cs`, `Platform/Windows/WindowsProcesses.cs`, `Background.cs` in the helper | complete; Windows side not run yet |
 | `Device/DeviceHost.swift` | `Device/DeviceHost.cs`, `Device/DeviceInfo.cs` | complete |
 | `Device/ScreenWords.swift` | `Device/ScreenWords.cs` | complete, see "Screen" |
-| `Device/DeviceScreen.swift` | `Device/ScreenAccess.cs` | only the types that cross the line and the protocol `ScreenAccess`; the rest: phase 7 |
-| `Device/DeviceHands.swift` | – | phase 7 |
-| `Device/CuaDriver.swift` | – | phase 7 |
+| `Device/DeviceScreen.swift` | `Device/DeviceScreen.cs`, `Device/ScreenAccess.cs` (what crosses the line), `Platform/ScreenSystem.cs`, `Platform/Windows/WindowsScreen.cs` | complete but for macOS' rights; Windows side not run yet |
+| `Device/DeviceHands.swift` | `Device/DeviceHands.cs` | complete; not run with a real screen yet |
+| `Device/CuaDriver.swift` | `Device/CuaDriver.cs` | complete; not run with the real driver yet |
 
 New here: `Json.cs` (JSON as Swift's coders do it), `Platform/DevicePlatform.cs`
 (the interfaces, and which implementation counts), `Platform/HelperCommand.cs` (what the
-app asks its helper for) and `Device/MachineNumber.cs` (see "This PC with agents").
+app asks its helper for), `Device/Actor.cs` (Swift's `actor`, for the screen) and `Device/MachineNumber.cs` (see "This PC with agents").
 
 ## The Windows side
 
@@ -50,8 +50,9 @@ app asks its helper for) and `Device/MachineNumber.cs` (see "This PC with agents
 | `IShell` | Windows PowerShell |
 | `IProcessStarter` | pipes or ConPTY, each program in a job object |
 | `IBackgroundProcesses` | the helper around each command |
+| `IScreenSystem` | who draws a window and with which rights, the person's input, what opens a file, JPEG (`WindowsScreen.cs`, `User.cs`) |
 
-Nothing is missing but the screen (phase 7). All of this was written on Linux, where it
+Nothing is missing. All of this was written on Linux, where it
 compiles but cannot run. The tests marked `[WindowsFact]` check it; until they have passed
 on Windows none of it is proven.
 
@@ -72,11 +73,11 @@ Paths are below `apps/macos/Sources/Somora` and `apps/windows/src/Somora.App`.
 | `WindowCoordinator.swift` | `WindowCoordinator.cs` | complete |
 | `Panels.swift` | `ConnectWindow.cs`, `OfflineView.cs`, `NewSession.cs` | complete but for "Install somora on this Mac…" |
 | `MainMenu.swift` | `MainMenu.cs` | new session, close, reload; see "The menu" |
-| `MenuBarItem.swift` | `TrayMenu.cs` (what it says), `Tray.cs` (Windows' side) | complete but for the screen (phase 7) |
+| `MenuBarItem.swift` | `TrayMenu.cs` (what it says), `Tray.cs` (Windows' side) | complete |
 | `Notifier.swift` | `Notices.cs` (contents, targets), `Notifier.cs` (Windows' side) | complete |
 | `TerminalService.swift` | `TerminalService.cs`, `TerminalCommand.cs` (what is started) | complete |
-| `Device.swift` | `Device.cs`, `DeviceLine.cs` | complete but for the screen (phase 7) |
-| `DeviceWindows.swift` | `DeviceWindow.cs`, `ActivityWindow.cs`, `SmallWindow.cs`, `AgentLevel.cs`, `OpenAtLogin.cs` | complete but for the level with the screen (phase 7) and the rights of macOS (none here) |
+| `Device.swift` | `Device.cs`, `DeviceLine.cs` | complete |
+| `DeviceWindows.swift` | `DeviceWindow.cs`, `ActivityWindow.cs`, `SmallWindow.cs`, `AgentLevel.cs`, `OpenAtLogin.cs` | complete but for the rights of macOS (none here) |
 | `StopKey.swift` | `StopKey.cs`, `Tray.cs` (gets the message) | complete |
 | `Updates.swift` and what Sparkle does | `Updates.cs` (when to look and ask), `UpdateFeed.cs` (NetSparkle), `UpdateStore.cs` (what waits), `UpdateWindows.cs`, `Installing.cs` in the helper | complete; the windows and the registry not run yet |
 | `InstallHere.swift` | – | none: the server does not install on Windows |
@@ -93,7 +94,7 @@ anew each time, without contents), `WithoutMarkup.cs` (for the check on Linux),
 | `build.sh`, the packing in `notarize.sh` | `build.ps1`, `common.ps1` | also tests; the version comes from `Somora.App.csproj` |
 | `appcast.sh` | `appcast.ps1` | signs only when there is a key; else the same feed |
 | `signing.zsh`, `signing-setup.sh` | `signing.ps1` | signs when a certificate is named; there is none yet |
-| `fetch-sparkle.sh`, `fetch-rg.sh` | NuGet, `FetchRipgrep` in `Somora.App.csproj` | |
+| `fetch-sparkle.sh`, `fetch-rg.sh`, `fetch-cua.sh` | NuGet, `FetchRipgrep` and `FetchCua` in `Somora.App.csproj` | |
 | – | `installer.ps1`, `installer.iss` | a Mac app is only moved into Applications |
 
 ## Files: Terminal helper
@@ -291,8 +292,6 @@ Paths are below `apps/macos/Sources/SomoraTerminal` and `apps/windows/src/Somora
   15 seconds after a question without an answer; a Mac does so every 25 seconds. There is
   no way to ask right after sleep. When this PC then has another address on the way to the
   server, the line is ended at once.
-- **The screen** is always `false` in hello and state, also when the stored pairing says
-  otherwise, and there is no level for it.
 - **Nothing keeps Windows from slowing the app down**, as `beginActivity` does on a Mac.
 - **`--device <name>`** works in debug builds only, as on a Mac.
 
@@ -433,6 +432,17 @@ Changed against the Mac app, everything else is word for word the same:
 | Show Desktop | Open somora ("Show Desktop" is something else on Windows) |
 | (accessibility) somora, *n* agents with something unread or a question, … | the tooltip: "somora", "somora, not connected", or the Mac's tooltip |
 | (no counterpart) | More |
+| the Mac was locked / macOS asks the person something (why there is no look after a hand) | the PC was locked / Windows asks the person something |
+| macOS gave none (*why*). (in place of a picture) | Windows gave none (*why*). |
+| refused: macOS is asking you (in the log) | refused: Windows is asking you |
+| No program on this Mac opens that. | No program on this PC opens that. |
+| set does not work in Finder; click and type there. | set does not work in File Explorer; click and type there. |
+| press needs keys like "return" or "cmd+s". | press needs keys like "return" or "ctrl+s". |
+| *agent* uses the screen  (⌃⌥⌘. stops it) | *agent* uses the screen  (Ctrl+Alt+End stops it) |
+| (accessibility) *agent* uses the screen; Control-Option-Command-Period stops it | (tooltip) *agent* uses the screen; Ctrl+Alt+End stops it |
+| (no counterpart) | That window belongs to a program that runs as administrator, and Windows lets no program without those rights use it. Only the person can. Nothing was sent. |
+| (no counterpart) | the program runs as administrator, and Windows shows little of it to others and lets none use it (why a look is incomplete) |
+| Accessibility, Screen Recording and what is said about them | – |
 | About somora (the version in its window) | somora *version* |
 | (Sparkle) … from the somora menu. | the same, and it is the tray's menu |
 | (Sparkle's "The update could not be …" and macOS' own reasons) | The update could not be installed: … |
@@ -478,11 +488,89 @@ In the project that means removing `WindowsPackageType` and adding a manifest.
 
 ## Screen
 
-Without something that implements `IScreenAccess`, a `screen` request is answered as
-the Mac app answers it when the level is not there: `paused`, `nothing-allowed`,
-`files-only` or `no-screen`, checked in the same order. Refused requests are written
-into the log, which names the hand, so `ScreenWords` is here already. The host also
-passes requests on to an `IScreenAccess`, because that is part of `DeviceHost.swift`.
+The level "Files, commands and screen" works through Cua Driver 0.79.3, the version of the Mac
+app, in its build for Windows. The rules are the Mac's, and so are the requests, answers,
+limits and time limits. What Windows and Cua's Windows build make different is below. **None of
+it has run on Windows yet**: "read" means read in Cua's source at this version, "assumed" that
+only a try can tell.
+
+**The driver**
+
+- **`cua-driver.exe` is fetched by the build** (`FetchCua` in `Somora.App.csproj`; version and
+  checksum stand there and nowhere else) into `Tools/` and lies beside the app with
+  `cua-LICENSE` and `cua-THIRD_PARTY_NOTICES.md`. It is the archive
+  `…-windows-x86_64.zip` and not `…-windows-x86_64-binary.zip`, because the second has no
+  licences; `cua-driver.exe` is the same file in both (compared). The other programs in it are not
+  shipped: `cua-driver-uia.exe` would need a signature and a place under `Program Files`.
+- **It is a child of the app**, spoken to over its pipes, as on a Mac. Nothing goes to
+  Cua's makers: telemetry and the look for updates are switched off.
+- **"Quit somora" waits up to 1.5 seconds for it to end**, so that an update finds its file free.
+- **Cua refuses a request with a name it does not know**, so `screenshot_format`, which only its
+  Mac build has, is not sent. Its pictures are PNG here; the app makes JPEG of them with GDI+,
+  a part of Windows, at quality 85 (Cua's own on a Mac is not known here). If that fails the
+  PNG goes, with its own `mime`.
+- **Kinds of elements** are those of UI Automation. The app gives them the names a Mac has for them
+  (`Edit` is `AXTextField`, `ComboBox` is `AXPopUpButton`), because its rules and the server's
+  words go by those. The marks of check boxes come from `selected`.
+- **Refusals** come in other shapes: a code beside the text, or only a sentence. What is not clear
+  counts as sent, as on a Mac.
+
+**Rights**
+
+- **There are none to give.** Windows has no counterpart of Accessibility and Screen Recording, so
+  nothing is asked for, `no-rights` never comes, and the window has no such rows.
+- **Programs that run as administrator are out of reach.** Windows (UIPI) drops what a program with
+  fewer rights sends there, without a word. So the app compares the integrity levels
+  before each hand and refuses it with a text of its own (below) before Cua is asked. A
+  refusal of that kind from Cua gets the same text. A look is tried and says that it is incomplete;
+  if it fails, the text is the same. Running somora itself as administrator would lift that, for
+  the agents too; it is not meant to be used so.
+- **User Account Control and Ctrl+Alt+Del** have a desktop of their own that no program sees. While it is
+  there everything is refused at once with `macos-asks`, not tried. If User Account Control is set not
+  to dim the desktop, its window (`consent.exe`) is on the usual one; it is never shown to
+  agents.
+- **Never shown to agents** besides: somora's own windows wherever it was started from, WebView2's
+  below it, all programs in its folder, and `CredentialUIBroker`, `smartscreen`,
+  `LogonUI` and `LockApp`. A Mac has a list of its own programs there. Windows Hello and
+  passwords are asked for in `CredentialUIBroker` (assumed to be all of them).
+
+**The person**
+
+- **Whether the person is busy** comes from `GetLastInputInfo`. Unlike on a Mac it counts what programs
+  send, so after a hand in front the next one that needs quiet waits up to 3 seconds more.
+  Raw input would tell them apart, but touchpads are not always told apart there, and then an
+  agent would type while the person does.
+- **Clicks**, which only decide whether the focus is given back, do come from raw input, for the mouse
+  only and never for keys. It is listened to from the first hand on.
+- **What opened a program and took the focus** is not always the program that Windows names, so after
+  `open` any other window in front gives the focus back, unless it asks the person something.
+
+**Names, keys and programs**
+
+- **Programs are named after their files** (`notepad`), because Windows has no other name for them at hand.
+  Apps from the Store share one program for their windows (`ApplicationFrameHost`); they are named by the
+  window's title.
+- **`cmd` is Ctrl**, because the server tells agents to press "cmd+s". `option` is Alt. The Windows key is
+  `win`. `fn` is refused. `delete` deletes forward, as the key here does; on a Mac it is
+  Backspace, which is `backspace` here.
+- **`open`** takes a name, the path of a program, or the id of an app from the Store. A file for a
+  program is handed to it as its argument. An address in place of a program (`ms-settings:`) is refused as
+  other addresses are.
+- **`set` in File Explorer** is refused as it is in Finder, and **emoji in Chrome** go to the front, as on
+  a Mac. Neither was measured on Windows.
+
+**Several screens and scaling**
+
+- Read: Cua is aware of each screen's scale. Windows, elements and pictures are in real pixels, across all
+  screens, with places left of or above the main one below zero. A picture is made smaller only by
+  `maxEdge`.
+- The app does the same sum as on a Mac, from the picture's size and the window's place, and asks Windows in
+  real pixels which window is on top at a point. That was checked with numbers on Linux and with
+  no real screen. To be tried: a second screen at another scale, and a window across both.
+- A minimized window has no picture ("Windows gave none (minimized)."); `front` restores it.
+
+**The tray** has a symbol for it, a pointer with lines, as the Mac's menu bar has; its tooltip and menu
+name the agent and the shortcut.
 
 ## Tests
 
@@ -509,15 +597,17 @@ events, messages that are none, the exact JSON of hello, state and every answer,
 path rules (`Settling`), what `stat` says, resizing, files left open, the limit for
 large files, host keys, uptime, and a search with ripgrep where it is installed.
 
-TODO(phase 7), not ported:
+The screen: `ScreenHandsTests.swift` is `ScreenHandsTests.cs`, and `CuaParts` of
+`DeviceTests.swift` is `CuaParts` in `CuaDriverTests.cs`, with those of the hands' tests that
+need no driver. All of them are ported and run on Linux against the same stand-ins for
+Cua, in Python. New are: a hand cancelled in the middle, who uses the screen, opening files, a
+program that runs as administrator, a locked PC and a question of Windows, Windows' kinds of
+elements and answers, and, in `DeviceTests.cs`, the whole way from the choice of the level over
+the line to a hand and the stop shortcut.
 
-- from `CuaParts` in `DeviceTests.swift`: `degradedCodes`, `hiddenWindows`,
-  `shownTextAfterItsElement`, `speaksMCP`, `stuckAtTheStart`
-- all of `ScreenHandsTests.swift`: `oneAtATime`, `addressesAfterAHand`,
-  `othersHandsMakeLooksOld`, `refusedLeavesAddresses`, `longText`, `unknownCount`,
-  `webSelect`, `select`, `personBusy`, `stopInTheMiddle`, `points`, `notOurs`,
-  `elementOrPoint`, `noLookNoProof`, `setShowsOrNot`, `focusGivenBack`,
-  `samePersonWaits`, `twoAlike`, `stopBeforeCua`, `keys`, `changes`
+`WindowsScreenTests.cs` is for Windows only: programs, what opens a file, the person's input,
+JPEG. One test there (`[DesktopFact]`) uses the real Cua Driver with a window of its own. It moves
+things on the desktop, so it only runs with `SOMORA_SCREEN_TEST=1` and not in a build.
 
 Tests marked `[DeviceFact]` use a POSIX shell and are skipped on Windows. Their
 counterparts are in `WindowsDeviceTests.cs`: files, the closed folder, commands, ending
@@ -547,7 +637,8 @@ the app replacing itself are not tested.
   the core package, without its windows. It is built for .NET 10 and brings one small package,
   `NetSparkleUpdater.Chaos.NaCl`, for Ed25519, which .NET itself does not have. The tests use it too.
 
-Only for building, fetched into `Tools/` and never committed: ripgrep; Inno Setup 6.7.4, the
+Fetched into `Tools/` by the build and never committed: ripgrep and Cua Driver, which are handed out
+with the app, and, only for building, Inno Setup 6.7.4, the
 version checked by its SHA-256 (there is a 7, but 6 is still kept up and its scripts are the known
 ones); and, once there is a key, `NetSparkleUpdater.Tools.AppCastGenerator` 2.9.0, which signs,
 because PowerShell cannot.
@@ -567,6 +658,9 @@ Windows' paths. What was read there and does not yet:
 - `src/machines/person-shell.ts` and `src/tmux/remote-sessions.ts` build commands for
   a POSIX shell, so a terminal on this PC from the web client fails under PowerShell.
 - What agents are told about a machine speaks of a Mac, not of PowerShell.
+- The same goes for the screen (`src/tools/computer/tools.ts`, `explainScreen` in `src/machines/client.ts`):
+  a question of Windows is told as "macOS is asking the person something", keys are "cmd+s".
+  Nothing fails by it. Pictures are stored as `.jpg` also in the rare case that they are PNG.
 - There is nothing yet at `/api/windows/appcast.xml` and `/download/windows` on somora.ai. Until
   there is, looking for updates fails: without a word by itself, with a message by hand.
 - `readOwnMachine` in `src/server/routes/clients.ts` knows only macOS, so a server on

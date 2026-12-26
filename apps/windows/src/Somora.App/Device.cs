@@ -41,6 +41,8 @@ internal sealed class Device
     public IReadOnlyList<DeviceDeed> Deeds => deeds;
     /// <summary>What the person has to know about the pairing on this PC.</summary>
     public string? Problem { get; private set; }
+    /// <summary>The agent whose turn uses the screen here now.</summary>
+    public string? Controlling { get; private set; }
     /// <summary>What agents left running here: it goes on when access is paused.</summary>
     public Left Remaining { get; private set; } = new([], []);
 
@@ -59,6 +61,8 @@ internal sealed class Device
     private readonly MachineNumber number;
     private readonly Journal journal;
     private readonly DeviceJobs background;
+    /// <summary>The one place that sees windows for agents, whichever line asks.</summary>
+    private readonly DeviceScreen screen;
     private readonly SynchronizationContext? home = SynchronizationContext.Current;
     private readonly List<DeviceDeed> deeds = [];
     /// <summary>Repeated ones that may be over before they are worth showing.</summary>
@@ -74,7 +78,8 @@ internal sealed class Device
     /// <param name="folder">The app's own, closed to agents.</param>
     /// <param name="output">What background commands write, for agents to read.</param>
     /// <param name="hardwareNumber">Asks the machine, for tests.</param>
-    public Device(ServerClient client, string folder, string output, Func<string>? hardwareNumber = null)
+    /// <param name="screen">With a stand-in for Cua, for tests.</param>
+    public Device(ServerClient client, string folder, string output, Func<string>? hardwareNumber = null, DeviceScreen? screen = null)
     {
         this.client = client;
         file = new PairingFile(Path.Combine(folder, "device.json"));
@@ -82,11 +87,21 @@ internal sealed class Device
         Activity = new DeviceLog(Path.Combine(folder, "Activity"));
         journal = new Journal(Activity);
         background = new DeviceJobs(Path.Combine(folder, "Background"), output);
+        this.screen = screen ?? new DeviceScreen(new CuaDriver(CuaProgram, DeviceFiles.Own));
         Pairing = file.Pairing(client.Url);
     }
 
+    /// <summary>Cua Driver, which the build puts beside the app.</summary>
+    private static string CuaProgram { get; } = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "cua-driver.exe" : "cua-driver");
+
     public void Start()
     {
+        _ = screen.Watch(agent => Post(() =>
+        {
+            if (Controlling == agent) return;
+            Controlling = agent;
+            Changed();
+        }));
         NetworkChange.NetworkAddressChanged += NetworkChanged;
         Connect();
     }
@@ -96,6 +111,7 @@ internal sealed class Device
         isStopped = true;
         NetworkChange.NetworkAddressChanged -= NetworkChanged;
         Disconnect();
+        StopScreen();
         journal.Close();
     }
 
@@ -106,6 +122,12 @@ internal sealed class Device
         // ended by itself.
         Stop();
         DeviceCommand.StopAll();
+        // Cua ends by itself with the app; an update right after it needs its file free.
+        Task.Run(async () =>
+        {
+            await screen.Stop();
+            await screen.Cua.Gone();
+        }).Wait(TimeSpan.FromSeconds(1.5));
         foreach (var deed in deeds.Where(d => d.Outcome is null)) journal.Add(deed with { Outcome = "the app was quit" });
     }
 
@@ -134,7 +156,7 @@ internal sealed class Device
     // What the person decides
 
     /// <summary>Throws a <see cref="Refusal"/>.</summary>
-    public async Task Pair(string name, Allows allows, string description)
+    public async Task Pair(string name, AgentLevel level, string description)
     {
         if (!await Task.Run(() => PrivateLine.Leads(client.Url))) throw new Refusal(NotPrivate);
         ServerClient.Paired made;
@@ -145,7 +167,7 @@ internal sealed class Device
         }
         catch (ServerClient.PairingProblem e) { throw new Refusal(e.Message, e.Suggestion); }
         catch (Exception e) { throw new Refusal(Problems.Text(e)); }
-        var pairing = new Pairing { Id = made.Id, Secret = made.Secret, Name = made.Name, Allows = allows };
+        var pairing = new Pairing { Id = made.Id, Secret = made.Secret, Name = made.Name, Allows = level.Allows(), Screen = level == AgentLevel.Screen };
         try { file.Set(pairing, client.Url); }
         catch (Exception e)
         {
@@ -159,11 +181,11 @@ internal sealed class Device
         Changed();
     }
 
-    public void Set(Allows allows) => Change(p => p with { Allows = allows });
+    public void Set(AgentLevel level) => Change(p => p with { Allows = level.Allows(), Screen = level == AgentLevel.Screen });
     public void Set(bool isPaused) => Change(p => p with { IsPaused = isPaused });
 
     /// <summary>The shortcut is taken from other programs only while agents can do something
-    /// here. On a Mac that is the level with the screen, which there is none of yet.</summary>
+    /// here. On a Mac that is only with the screen.</summary>
     public bool NeedsStopKey => Pairing is { Allows: not Allows.Nothing };
 
     /// <summary>The shortcut: like Pause Agent Access, and then what runs on. It only ever
@@ -182,9 +204,14 @@ internal sealed class Device
         // In force at once, whatever happens to the file.
         Pairing = edit(before);
         line?.Allow(Pairing.Allows, Pairing.IsPaused, Pairing.AllowsScreen);
+        // Without a line, too: Cua does not wait for the next connection to end. With one,
+        // the line stops it in order with the changes.
+        if (line is null && (Pairing.IsPaused || !Pairing.AllowsScreen)) StopScreen();
         Store();
         Changed();
     }
+
+    private void StopScreen() => _ = screen.Stop();
 
     private void Store()
     {
@@ -208,6 +235,7 @@ internal sealed class Device
         if (Pairing is not { } pairing) return null;
         var wasRemoved = Status is State.Removed;
         Disconnect();
+        StopScreen();
         Pairing = null;
         otherNames = [];
         Store();
@@ -255,7 +283,7 @@ internal sealed class Device
                 }
                 else
                 {
-                    var next = new DeviceLine(way, $"{id}:{secret}", DeviceLine.Hello(pairing, info, keys), background, happened => Post(() =>
+                    var next = new DeviceLine(way, $"{id}:{secret}", DeviceLine.Hello(pairing, info, keys), background, screen, happened => Post(() =>
                     {
                         // Written down also when the person has moved on to another
                         // server meanwhile.
@@ -272,6 +300,7 @@ internal sealed class Device
                     {
                         case DeviceLine.End.Removed:
                             Show(new State.Removed());
+                            StopScreen();
                             return;
                         case DeviceLine.End.Replaced:
                             Show(new State.Waiting("This PC is connected from another copy of the app."));
