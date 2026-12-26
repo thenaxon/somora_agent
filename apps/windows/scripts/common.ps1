@@ -23,6 +23,7 @@ function Get-AppVersion([string] $file) {
 # do not understand.
 function Compress-Folder([string] $folder, [string] $zip) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Add-Type -AssemblyName System.IO.Compression # ZipArchiveMode, on 5.1
     if (Test-Path $zip) { Remove-Item $zip }
     $root = (Get-Item $folder)
     $archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
