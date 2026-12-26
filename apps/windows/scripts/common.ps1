@@ -17,11 +17,21 @@ function Get-AppVersion([string] $file) {
     return $version.Split('+')[0]
 }
 
-# With the folder itself in it, as the Mac's zip holds somora.app.
+# With the folder itself in it, as the Mac's zip holds somora.app. Entry
+# names use /: the zip format wants it, and CreateFromDirectory on
+# PowerShell 5.1 would write \, which appcast.ps1 and other unpackers
+# do not understand.
 function Compress-Folder([string] $folder, [string] $zip) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     if (Test-Path $zip) { Remove-Item $zip }
-    [IO.Compression.ZipFile]::CreateFromDirectory($folder, $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
+    $root = (Get-Item $folder)
+    $archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($file in Get-ChildItem $folder -Recurse -File) {
+            $name = $root.Name + '/' + $file.FullName.Substring($root.FullName.Length + 1).Replace('\', '/')
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, $name, [IO.Compression.CompressionLevel]::Optimal) | Out-Null
+        }
+    } finally { $archive.Dispose() }
 }
 
 # A fixed version, checked against its checksum.
