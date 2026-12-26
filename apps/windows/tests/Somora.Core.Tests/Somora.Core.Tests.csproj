@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="NetSparkleUpdater.SparkleUpdater" Version="3.1.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <!-- The app itself cannot be built here on Linux. What of it needs no window is
+       compiled into the tests, so that it is checked there too. -->
+  <ItemGroup>
+    <Compile Include="../../src/Somora.App/AgentLevel.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/AppFolder.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/AppVersion.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/Bridge.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/Device.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/DeviceLine.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/LaunchOptions.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/Log.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/Monitor.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/Preferences.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/Problems.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/ServerClient.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/Notices.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/TerminalCommand.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/TerminalService.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/TrayMenu.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/UpdateFeed.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/UpdateStore.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/Updates.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/WindowCoordinator.cs" LinkBase="App" />
+    <Compile Include="../../src/Somora.App/WindowFrame.cs" LinkBase="App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Somora.Core/Somora.Core.csproj" />
+    <ProjectReference Include="../../src/Somora.Terminal/Somora.Terminal.csproj" />
+  </ItemGroup>
+
+</Project>
