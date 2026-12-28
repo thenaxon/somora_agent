@@ -197,14 +197,16 @@ public sealed class ScreenHandsTests : IDisposable
         Assert.Equal("done", (await Do(Act("click", "1.1"))).Outcome);
     }
 
-    /// <summary>Long text goes in pieces; all of it counted.</summary>
+    /// <summary>Long text into an element goes at once: Cua writes it through UI Automation and
+    /// the field's cursor is at its start afterwards, where a second piece would land. The
+    /// agent is told so.</summary>
     [DeviceFact]
     public async Task LongText()
     {
         await Look(ada);
         var typed = await Do(Act("type", "1.2", text: string.Concat(Enumerable.Repeat("äbc🐨 ", 50))));
-        Assert.Equal(("done", 250, 250), (typed.Outcome, typed.Arrived, typed.Of));
-        Assert.Equal(3, Times("""
+        Assert.Equal(("done", 250, 250, true), (typed.Outcome, typed.Arrived, typed.Of, typed.CursorAtStart));
+        Assert.Equal(1, Times("""
             "name":"type_text"
             """));
     }
@@ -219,8 +221,8 @@ public sealed class ScreenHandsTests : IDisposable
         Assert.Equal(("done", 12, 12), (brief.Outcome, brief.Arrived, brief.Of));
         var look = await Look(ada);
         var typed = await Do(Act("type", $"{look.Look}.6", text: string.Concat(Enumerable.Repeat("xyz ", 150))));
-        // Only the first piece had an element: how many went is not known.
-        Assert.Equal(("done", null, 600), (typed.Outcome, typed.Arrived, typed.Of));
+        // Into an element at once; the field shows it: done, all of it.
+        Assert.Equal(("done", 600, 600), (typed.Outcome, typed.Arrived, typed.Of));
     }
 
     /// <summary>A web page's dropdown: one batch in front, with the look's session; refused as a

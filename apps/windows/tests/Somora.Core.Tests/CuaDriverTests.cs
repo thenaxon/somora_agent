@@ -192,8 +192,8 @@ public sealed class CuaParts : IDisposable
         Assert.Contains("\"query\":\"Title\"", asked);
         Assert.Contains("\"max_image_dimension\":640", asked);
         Assert.Contains("env:false,false,false", asked);
-        // Windows' Cua refuses a request with this in it.
-        Assert.DoesNotContain("screenshot_format", asked);
+        // JPEG: since 0.87.0 Windows' Cua takes the format (0.79.3 refused a request with it).
+        Assert.Contains("\"screenshot_format\":\"jpeg\"", asked);
         Assert.True(await cua.IsRunning);
         await cua.Stop();
         Assert.False(await cua.IsRunning);

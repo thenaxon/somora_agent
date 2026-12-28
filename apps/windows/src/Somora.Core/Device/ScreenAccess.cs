@@ -95,6 +95,9 @@ public sealed record ScreenActed
     /// <summary>set: the element does not show the value afterwards; `shows`
     /// says what it shows.</summary>
     public bool? NotShown { get; init; }
+    /// <summary>type into an element: Cua writes the element's whole value through UI
+    /// Automation, which puts its cursor at the start (Notepad, measured with 0.87.0).</summary>
+    public bool? CursorAtStart { get; init; }
     /// <summary>A hand in the background after which the program had the keyboard
     /// focus: "back" when the person's window got it back, "kept" when
     /// that failed.</summary>

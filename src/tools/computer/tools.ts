@@ -240,6 +240,7 @@ export function actedText(a: ScreenActed, target: string, picturePath: string | 
     lines.push(`Sent to ${a.app}${a.front ? ' (in front)' : ''}, not confirmed.${failed} Look before you repeat it.`);
   }
   if (a.arrived !== undefined && a.of !== undefined && a.arrived !== a.of) lines.push(`${a.arrived} of ${a.of} characters arrived.`);
+  if (a.cursorAtStart && a.outcome === 'done') lines.push("The field's whole value was written, so its cursor may be at the start now: text typed next without an element lands there. Click where it goes first, or type it all in one call.");
   if (a.unfinished) lines.push('The field shows the text but may take it as its value only when editing ends (Return, Tab or another field).');
   if (a.notShown) {
     const shows = a.shows ? `; it shows ${quote(a.shows)}` : '; it shows nothing';
@@ -256,7 +257,10 @@ export function actedText(a: ScreenActed, target: string, picturePath: string | 
       lines.push(`Look ${a.look} after it${picture}; what is new or different:`, ...changed.map((e) => elementLine(a.look!, e)));
       if (a.removed) lines.push(`${a.removed} element${a.removed === 1 ? ' is' : 's are'} gone.`);
     } else {
-      lines.push(`Look ${a.look} after it${picture}: nothing in the window changed${a.outcome === 'sent' ? ' so far' : ''}.`);
+      // A selection or the cursor is not among the elements: a click that only
+      // moved them reads as no change (2026-12-28, TextEdit).
+      const see = a.picture ? 'the picture shows them' : 'look with picture: true to see them';
+      lines.push(`Look ${a.look} after it${picture}: no element in the window changed${a.outcome === 'sent' ? ' so far' : ''}. A selection or the cursor is not among the elements; ${see}.`);
     }
     lines.push(`Addresses of look ${a.look} and of your looks before stay good for what is still there.`);
   }

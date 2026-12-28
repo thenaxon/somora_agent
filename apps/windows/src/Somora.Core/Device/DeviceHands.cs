@@ -392,7 +392,8 @@ internal sealed partial class DeviceScreen
             arrived = outcome.Effect == CuaDriver.Effect.Confirmed ? of : outcome.Effect == CuaDriver.Effect.Refused ? arrived ?? 0 : arrived;
         }
         var result = ScreenRules.Result(outcome, window.App, arrived, of);
-        return (result with { Front = plan.Front || result.Front, TookFocus = tookFocus }, outcome.Effect is CuaDriver.Effect.Unverifiable or CuaDriver.Effect.SuspectedNoop);
+        var cursorAtStart = act.Verb == "type" && plan.Token is not null && outcome.Effect != CuaDriver.Effect.Refused ? true : (bool?)null;
+        return (result with { Front = plan.Front || result.Front, TookFocus = tookFocus, CursorAtStart = cursorAtStart }, outcome.Effect is CuaDriver.Effect.Unverifiable or CuaDriver.Effect.SuspectedNoop);
     }
 
     /// <summary>A web page's dropdown: looked at again now that it is in front, then clicked, its
@@ -498,9 +499,12 @@ internal sealed partial class DeviceScreen
         long? arrived = 0;
         var sent = 0;
         var last = new CuaDriver.Outcome(CuaDriver.Effect.Refused, "refused");
+        // Into an element Cua writes through UI Automation, at once, and the field's cursor is
+        // at its start afterwards: a second piece without the element would land there.
+        var piece = token is null ? Piece : Math.Max(characters.Count, 1);
         while (sent < characters.Count)
         {
-            var part = characters.GetRange(sent, Math.Min(Piece, characters.Count - sent));
+            var part = characters.GetRange(sent, Math.Min(piece, characters.Count - sent));
             // After the first piece the field has the focus; the element is not needed again.
             var isFirst = sent == 0;
             var outcome = await Guarded(stops, stopped, false, () => Cua.Type(window, isFirst ? token : null, isFirst ? point : null, string.Concat(part), front));

@@ -485,6 +485,9 @@ export interface ScreenActed {
   /** set: the element does not show the value afterwards; `shows` says
    *  what it shows. */
   notShown?: boolean;
+  /** Windows: typed into an element, whose cursor is at its start when the
+   *  write went through (said only with outcome done). */
+  cursorAtStart?: boolean;
   /** A hand in the background after which the program had the keyboard
    *  focus: back (the person's window got it again) or kept. */
   tookFocus?: 'back' | 'kept';
