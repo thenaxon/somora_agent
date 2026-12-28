@@ -76,6 +76,8 @@
     <AssemblyMetadata Include="UpdateFeed" Value="$(UpdateFeed)" />
     <AssemblyMetadata Include="UpdatePublicKey" Value="$(UpdatePublicKey)" />
     <None Include="Licenses/*" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)" Visible="false" />
+    <!-- "Install somora on this PC…" runs it in a window of its own. -->
+    <None Include="install-somora.ps1" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- A program of its own: this puts it beside the app. Not in a release with .NET in it:

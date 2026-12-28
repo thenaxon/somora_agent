@@ -29,6 +29,9 @@ internal sealed class TrayMenu
     public Action<SessionRef> OnSession { get; set; } = _ => { };
     public Action OnDesktop { get; set; } = () => { };
     public Action OnConnect { get; set; } = () => { };
+    public Action OnRemoveHere { get; set; } = () => { };
+    /// <summary>Whether "Install somora on this PC…" has put a server here.</summary>
+    public Func<bool> HasServerHere { get; set; } = () => false;
     public Action OnQuit { get; set; } = () => { };
     public Action OnDevice { get; set; } = () => { };
     public Action OnActivity { get; set; } = () => { };
@@ -95,6 +98,7 @@ internal sealed class TrayMenu
         entries.Add(new("Open at Login", Action: () => OnLogin(), IsOn: OpensAtLogin()));
         entries.Add(new("Open somora", Action: () => OnDesktop()));
         entries.Add(new("Connect to Server…", Action: () => OnConnect()));
+        if (HasServerHere()) entries.Add(new("Remove somora from this PC…", Action: () => OnRemoveHere()));
         entries.Add(TrayEntry.Line);
         entries.Add(new($"somora {AppVersion.Text}"));
         entries.Add(new("Check for Updates…", Action: Updates is { CanCheck: true } updates ? () => _ = updates.Check() : null));

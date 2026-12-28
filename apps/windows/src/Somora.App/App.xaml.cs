@@ -57,6 +57,8 @@ public sealed partial class App : Application
         menu.OnSession = about => windows?.OpenChat(about);
         menu.OnDesktop = ShowDesktop;
         menu.OnConnect = ConnectToServer;
+        menu.OnRemoveHere = () => new RemoveHereWindow().Activate();
+        menu.HasServerHere = () => InstallHere.IsInstalled;
         menu.OnQuit = Quit;
         menu.OnDevice = UseThisPC;
         menu.OnActivity = ShowActivity;
@@ -329,7 +331,9 @@ public sealed partial class App : Application
     private void ShowConnect(Uri? server, string? problem)
     {
         connectWindow?.Close();
-        var window = new ConnectWindow(server?.OriginalString ?? "", problem, async (address, key) =>
+        // Closing the window ends the wait for an installer.
+        var closed = new CancellationTokenSource();
+        async Task<string?> SignIn(Uri address, string key)
         {
             try
             {
@@ -346,9 +350,18 @@ public sealed partial class App : Application
             Use(address, key.Length == 0 ? null : key);
             connectWindow?.Close();
             return null;
+        }
+        var window = new ConnectWindow(server?.OriginalString ?? "", problem, SignIn, async () =>
+        {
+            using var installer = InstallHere.Start();
+            if (installer is null) return "The installer did not open.";
+            var waited = await InstallHere.WaitForServer(installer, closed.Token);
+            if (waited is { Server: { } local, Key: { } key }) return await SignIn(local, key);
+            return waited.Ended ? "The installer ended before somora ran. Choose Install somora on this PC… again to finish; what is done is kept." : null;
         });
         window.Closed += (_, _) =>
         {
+            closed.Cancel();
             if (connectWindow == window) connectWindow = null;
         };
         connectWindow = window;

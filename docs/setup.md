@@ -80,6 +80,9 @@ somora runs on Windows inside WSL2, a Linux that comes with Windows.
 The server runs in it as on any Linux; Windows reaches it at
 `http://localhost:18737`.
 
+The optional [Windows app](windows-app.md#a-server-on-this-pc) does all
+of this with **Install somora on this PC…**. By hand:
+
 1. **Install WSL with Ubuntu.** In PowerShell as administrator:
 
    ```powershell
@@ -116,7 +119,8 @@ The server runs in it as on any Linux; Windows reaches it at
    ```powershell
    $a = New-ScheduledTaskAction -Execute wsl.exe -Argument '-d Ubuntu-24.04 --exec dbus-launch true'
    $t = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-   Register-ScheduledTask -TaskName 'somora WSL' -Action $a -Trigger $t
+   $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+   Register-ScheduledTask -TaskName 'somora WSL' -Action $a -Trigger $t -Settings $s
    Start-ScheduledTask 'somora WSL'
    ```
 

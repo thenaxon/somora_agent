@@ -3,7 +3,7 @@
 The somora app for Windows shows the web desktop of a somora server in a
 Windows window and adds what a browser cannot do. It does the same as the
 [Mac app](mac-app.md). The server runs on another machine, or in WSL on
-the same PC ([Setup](setup.md#on-windows)).
+the same PC ([A server on this PC](#a-server-on-this-pc)).
 
 The app is optional. Everything works without it, in the web client, the
 phone app and the terminal client, as before; nothing changes for
@@ -56,6 +56,40 @@ encrypted for your Windows user, in `%LOCALAPPDATA%\ai.somora.windows`.
 Use HTTPS if you can ([Setup](setup.md#https-via-tailscale)). Over plain
 HTTP the desktop window shares six connections among all its chats, as
 in any browser.
+
+### A server on this PC
+
+**Install somora on this PC…** in the same window sets somora up in
+WSL, in a Linux distribution of its own named `somora`. A window shows
+each step:
+
+1. Without WSL, Windows asks for administrator rights to install it.
+   Restart Windows, then choose **Install somora on this PC…** again.
+2. Ubuntu is downloaded, about 400 MB, with a Linux user named after
+   your Windows user. It has no password and no `sudo`: the app does the
+   system part itself.
+3. A task named `somora WSL (app)` keeps WSL running from every sign-in
+   on. Windows would otherwise stop it some seconds after its last
+   window closes.
+4. The official installer puts in somora, about 1.6 GB, and the setup
+   assistant asks which models to use.
+
+The app waits meanwhile. As soon as somora runs, it reads the key and
+connects by itself. When the assistant ends without starting somora,
+because no model was chosen yet, run `wsl -d somora` and then
+`somora setup`. Choosing **Install somora on this PC…** again keeps
+what is done and finishes the rest.
+
+Agents in this distribution see neither Windows' programs nor its
+drives. To let them use the PC, choose
+[Use This PC with Agents](#use-this-pc-with-agents); the levels there
+decide. Only this PC reaches the server, at `http://localhost:18737`.
+
+**Remove somora from this PC…** in the tray's menu stops the server,
+removes the task and lets WSL end the distribution. Its files stay,
+with your agents' memory and sessions; installing again brings it back
+as it was. To delete everything, run `wsl --unregister somora` in
+PowerShell afterwards. That cannot be undone.
 
 ## Use this PC with agents
 
