@@ -131,8 +131,9 @@ Open `http://localhost:18737` in a Windows browser, or sign the optional
 [Windows app](windows-app.md) in to that address with the key from
 `somora key`. Only this PC reaches the server this way.
 
-The agents work in Ubuntu's files; Windows' drives are under `/mnt/c`
-and so on. To let them use Windows itself, its programs and its screen,
+The agents work in Ubuntu's files; in this install by hand Windows'
+drives are under `/mnt/c` and so on (the app's own distribution has no
+Windows drives and no Windows programs). To let them use Windows itself, its programs and its screen,
 pair the PC through the Windows app.
 
 ## The setup assistant

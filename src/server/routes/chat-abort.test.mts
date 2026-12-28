@@ -51,6 +51,16 @@ for (const [query, body] of [
 assert.equal(t.main.signal.aborted, false);
 assert.equal(t.other.signal.aborted, false);
 
+// a JSON body sent as a form, as `curl -d` does: read all the same
+t = running();
+r = await post('', JSON.stringify({ agent: 'second', session: 'work' }), 'application/x-www-form-urlencoded');
+assert.equal(r.status, 200);
+assert.equal(t.other.signal.aborted, true);
+assert.equal(t.main.signal.aborted, false);
+t.main.release();
+t.other.release();
+t = running();
+
 // nothing named: the first agent's main turn, as before
 r = await post('', undefined, '');
 assert.equal((await r.json()).aborted, true);

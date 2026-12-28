@@ -32,7 +32,10 @@ Links to other sites open in your browser.
 ## Install
 
 The app needs Windows 10 (version 2004) or later on x64, with the
-WebView2 runtime, which Windows 11 has. It brings its own .NET.
+WebView2 runtime, which Windows 11 has. On Windows 10 without it, get
+the Evergreen runtime from
+[Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/).
+The app brings its own .NET.
 
 1. Download the installer from `https://somora.ai/download/windows`.
 2. Run it. It installs for you alone, without administrator rights,
@@ -99,7 +102,9 @@ PowerShell afterwards. That cannot be undone.
 **Use This PC with Agents…** in the tray's menu pairs the PC with the
 server. Agents then see it as a [resource](resources.md) under the name
 you give it, beside the SSH resources, and use the same tools. It needs
-no SSH access to the PC and works while the app runs.
+no SSH access to the PC and works while the app runs. Pairing needs a
+server of version 2026.1229.1 or later. Once the PC is paired, the entry
+is called **This PC…** and opens the same window.
 
 You decide in that window what agents may use, for all of them at once:
 
@@ -114,12 +119,14 @@ A command can do whatever you can do in PowerShell, so the last two
 levels give your agents your user account. With the screen, pictures of
 your windows go to your server and to the model the agent uses. Windows
 of programs that run as administrator stay closed to agents.
-Ctrl+Alt+End stops agents at once, whatever app is in front.
+Ctrl+Alt+End pauses agent access at once, as **Pause Agent Access**
+does, whatever app is in front.
 
 - **Pause Agent Access** in the tray's menu stops what is running and refuses
   everything else until you allow it again. Background commands go on;
   the same window lists them, each with a button to stop it.
-- **Agent Activity on This PC** lists who did what and when. Contents
+- **Activity…** in the tray's menu opens Agent Activity on This PC,
+  which lists who did what and when. Contents
   of files and output are not kept.
 - The level is kept on the PC and the app checks it, not the server.
 - The connection has to be encrypted: HTTPS or Tailscale. Over plain
@@ -131,7 +138,7 @@ Ctrl+Alt+End stops agents at once, whatever app is in front.
 - There is no tmux on Windows. What background commands write is in
   `%LOCALAPPDATA%\somora\Logs`.
 
-**Stop Using This PC** in the same window ends the pairing on both
+**Stop Using This PC…** in the same window ends the pairing on both
 sides.
 
 ## Updates
@@ -151,7 +158,11 @@ somora.ai keeps of it.
 
 ## Remove
 
-Stop using the PC with agents first, or the server lists it until you
+If the app installed somora on this PC, choose **Remove somora from this
+PC…** first ([A server on this PC](#a-server-on-this-pc)): uninstalling
+the app leaves that server and its sign-in task running.
+
+Stop using the PC with agents too, or the server lists it until you
 remove the resource there. Quit the app in the tray, then uninstall it
 in **Settings > Apps > Installed apps**. Your settings stay, in case you
 install it again; to remove them too, delete

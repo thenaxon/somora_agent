@@ -493,7 +493,9 @@ WINDOWS_APP_URL="https://somora.ai/download/windows"
 # that Macs and Windows PCs can join through the apps.
 mac_app() {
   if [ "$OS" != "darwin" ]; then
-    if grep -qi microsoft /proc/version 2>/dev/null; then
+    if [ "${SOMORA_INSTALLED_BY:-}" = "windows-app" ]; then
+      info "The somora Windows app signs in to this server by itself."
+    elif grep -qi microsoft /proc/version 2>/dev/null; then
       info "Optional: the somora Windows app shows your agents in Windows windows and can let them use this PC: $WINDOWS_APP_URL"
       info "Sign it in to http://localhost:18737 (unless you changed the port) with the key from 'somora key'."
     else

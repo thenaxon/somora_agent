@@ -130,7 +130,7 @@ try {
 # 5. somora itself: the official installer, then the setup assistant.
 Say 'Running the somora installer...'
 $track = if ($noTrack) { 'DO_NOT_TRACK=1 ' } else { '' }
-& wsl.exe -d $distribution --cd '~' -- bash -lc "curl -fsSL https://somora.ai/install.sh -o /tmp/somora-install.sh && ${track}bash /tmp/somora-install.sh --no-sudo $InstallerArguments"
+& wsl.exe -d $distribution --cd '~' -- bash -lc "curl -fsSL https://somora.ai/install.sh -o /tmp/somora-install.sh && ${track}SOMORA_INSTALLED_BY=windows-app bash /tmp/somora-install.sh --no-sudo $InstallerArguments"
 $installed = $LASTEXITCODE -eq 0
 
 # 6. Is it running?

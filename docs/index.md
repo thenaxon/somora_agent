@@ -140,7 +140,7 @@ on the agent's engine, with the same tools on every engine.
 | [Web client](web.md) | Browser client | The desktop in the browser, window by window |
 | [Mobile app](mobile.md) | Mobile PWA | Installing on the phone, sessions and model, what it can and cannot do |
 | [Mac app](mac-app.md) | Mac app | Chats in Mac windows, notifications, installing somora from the app, the Mac as a machine for agents, updates |
-| [Windows app](windows-app.md) | Windows app | Chats in Windows windows, notifications, the PC as a machine for agents, updates |
+| [Windows app](windows-app.md) | Windows app | Chats in Windows windows, notifications, installing somora on the PC (in WSL), the PC as a machine for agents, updates |
 | [TUI display](display.md) | Terminal client | What the terminal client shows, and every slash command |
 | [Voice](voice.md) | Dictation and spoken replies | The microphone in web and mobile, optional spoken answers |
 | [Realtime voice](realtime-voice.md) | Talking to an agent | A standing call you can interrupt: the voice talks, the agent knows |

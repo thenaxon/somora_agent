@@ -35,7 +35,7 @@ internal static class AgentLevels
     public static string Explanation(this AgentLevel level) => level switch
     {
         AgentLevel.Files => "Agents read, search and write files that your user can reach.",
-        AgentLevel.FilesAndCommands => "Agents also run commands. A command can do whatever you can do in Terminal.",
+        AgentLevel.FilesAndCommands => "Agents also run commands. A command can do whatever you can do in PowerShell.",
         AgentLevel.Screen => "Agents also see and use the windows of your apps. Pictures of them go to your server and to the model the agent uses.",
         _ => "Agents see this PC but cannot do anything on it.",
     };

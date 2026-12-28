@@ -761,7 +761,7 @@ its session. Neither is part of the stored `text`.
 ### `POST /chat/abort`
 
 Stops the turn that is running on a session, whatever started it.
-Agent and session go in the query string.
+Agent, session and turnId go in the query string or in a JSON body.
 
 ```bash
 curl -H "Authorization: Bearer $KEY" -X POST "$BASE/chat/abort?agent=<your-agent>&session=main"
@@ -773,8 +773,8 @@ curl -H "Authorization: Bearer $KEY" -X POST "$BASE/chat/abort?agent=<your-agent
 | `session` | `main` | Session reference. |
 | `turnId` | none | Stop only this turn, the `turnId` from `POST /chat/send`. Another turn running on the session is left alone. |
 
-The fields go in the query or in a JSON body, as for `POST /chat/send`;
-the query wins where both name one. Name the agent: without it the first
+A body is read as JSON when `Content-Type` is `application/json` or the
+body starts with `{`; the query wins where both name a field. Name the agent: without it the first
 agent's turn stops.
 
 Returns `{agent, session, aborted: true, ms_running}`, or

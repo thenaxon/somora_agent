@@ -14,7 +14,7 @@ internal sealed class UpdateWindows : IUpdateWindows
     public async Task<(bool Checks, bool Downloads)?> MayCheck()
     {
         var (button, isTicked) = await Ask(new(Title, "Check for updates automatically?",
-            "Should somora automatically check for updates? You can always check for updates manually from the somora menu.",
+            "Should somora automatically check for updates? You can always check for updates manually from the menu of somora's icon in the notification area.",
             ["Check Automatically", "Don’t Check"], "Automatically download and install updates", false));
         return button < 0 ? null : (button == 0, isTicked);
     }

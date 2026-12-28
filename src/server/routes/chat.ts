@@ -697,19 +697,19 @@ export function registerChatRoutes(app: Hono, routeDeps: ChatRoutesDeps): void {
   // /chat/send takes them: a body was ignored before 2026-12-28, so a stop
   // meant for one session ended the first agent's main turn.
   app.post('/chat/abort', async (c) => {
+    // JSON by its header, or by its look: /chat/send reads a body whatever
+    // the header says, and `curl -d '{…}'` sends a form type.
     let body: Record<string, unknown> = {};
-    if ((c.req.header('content-type') ?? '').includes('application/json')) {
-      const text = await c.req.text();
-      if (text.trim()) {
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(text);
-        } catch {
-          return c.json({ error: 'body is not JSON' }, 400);
-        }
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return c.json({ error: 'body must be a JSON object' }, 400);
-        body = parsed as Record<string, unknown>;
+    const text = await c.req.text();
+    if (text.trim() && ((c.req.header('content-type') ?? '').includes('application/json') || text.trimStart().startsWith('{'))) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        return c.json({ error: 'body is not JSON' }, 400);
       }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return c.json({ error: 'body must be a JSON object' }, 400);
+      body = parsed as Record<string, unknown>;
     }
     // A field that is given must name something: a wrong one must not stop
     // the default turn instead.

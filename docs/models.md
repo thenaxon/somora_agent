@@ -611,7 +611,8 @@ come first. The [thinking guide](thinking.md) lists the order.
 
 ## What works on which engine
 
-Every engine gets the same features; the last three rows differ.
+Every engine gets the same features; the multimodal row and the last
+three rows differ.
 
 | Capability | claude-cli | codex-cli | grok-cli | agy-cli | openai-compatible |
 |---|:-:|:-:|:-:|:-:|:-:|
