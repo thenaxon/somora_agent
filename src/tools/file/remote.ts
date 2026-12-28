@@ -113,6 +113,34 @@ export async function remoteFetch(args: {
   return { remotePath, buf };
 }
 
+/** `/C:/x` (as Windows' SFTP server takes it) as `C:/x`: the form a shell
+ *  there and an agent's next call both take. */
+function shownWindowsPath(path: string): string {
+  return path.replace(/^\/([A-Za-z]:)(?=\/|$)/, '$1');
+}
+
+function shownPaths(value: unknown, key?: string): unknown {
+  if (typeof value === 'string') return key === 'path' || key === 'root' || key === 'files' ? shownWindowsPath(value) : value;
+  if (Array.isArray(value)) return value.map((v) => shownPaths(v, key));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, k === 'content' ? v : shownPaths(v, k)]));
+  }
+  return value;
+}
+
+/** A remote file tool's result and errors with Windows paths shown as
+ *  `C:/x` (PowerShell does not take `/C:/x`). Unix ones stay. */
+export async function shownOn<T>(machine: Machine, run: () => Promise<T>): Promise<T> {
+  const windows = machine.platform ? await machine.home().then(isWindowsHome, () => false) : false;
+  try {
+    const result = await run();
+    return windows ? (shownPaths(result) as T) : result;
+  } catch (err) {
+    if (windows && err instanceof Error) err.message = err.message.replace(/(^|[\s'"`(])\/([A-Za-z]:)(?=\/|$|[\s'"`)])/g, '$1$2');
+    throw err;
+  }
+}
+
 /** A downloaded remote text file, shaped like localRead's result. */
 export function remoteTextResult(remotePath: string, buf: Buffer, offset?: number, limit?: number): ReadResult {
   return {

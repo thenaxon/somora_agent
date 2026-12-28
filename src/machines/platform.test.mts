@@ -198,3 +198,13 @@ test('where a Windows symlink leads, from what its SFTP server says', () => {
   assert.equal(linkTarget(link, '/C:/Users/ada/x', '../Desktop'), '/C:/Users/ada/x/../Desktop');
   assert.throws(() => linkTarget(link, '/C:/Users/ada/x', '///server/share/x'), /network path/);
 });
+
+test('remote file tools show Windows paths as C:/x, Unix ones as they are', async () => {
+  const { shownOn } = await import('../tools/file/remote.ts');
+  const win = { platform: async () => ({ os: 'windows', shell: 'powershell' }), home: async () => '/C:/Users/ada' } as unknown as Machine;
+  const nix = { platform: async () => ({ os: 'unix', shell: 'sh' }), home: async () => '/home/ada' } as unknown as Machine;
+  const result = { path: '/C:/Users/ada/x.txt', content: '1: /C:/stays', hits: [{ path: '/D:/y', text: '/C:/z' }], files: ['/C:/a'], root: '/C:' };
+  assert.deepEqual(await shownOn(win, async () => result), { path: 'C:/Users/ada/x.txt', content: '1: /C:/stays', hits: [{ path: 'D:/y', text: '/C:/z' }], files: ['C:/a'], root: 'C:' });
+  assert.deepEqual(await shownOn(nix, async () => result), result);
+  await assert.rejects(shownOn(win, async () => { throw new Error("read blocked: '/C:/Users/ada/SSH~1/k' is short"); }), { message: "read blocked: 'C:/Users/ada/SSH~1/k' is short" });
+});

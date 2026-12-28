@@ -23,7 +23,8 @@ import type { MultimodalToolResult, ToolContext, ToolDefinition } from '../types
 import { localList, localPatch, localRead, localSearch, localWrite } from './local.ts';
 import { lspAfterWrite, lspTouch } from './lsp-hook.ts';
 import { WRITE_SCOPE_QUESTION_TIMEOUT_MS } from './write-scope.ts';
-import { remoteFetch, remoteList, remotePatch, remoteSearch, remoteTextResult, remoteWrite } from './remote.ts';
+import { isWindowsHome } from '../../machines/platform.ts';
+import { remoteFetch, remoteList, remotePatch, remoteSearch, remoteTextResult, remoteWrite, shownOn } from './remote.ts';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -295,7 +296,19 @@ export const fileRead: ToolDefinition<z.infer<typeof ReadInput>> = {
     // text — hundreds of thousands of characters of noise in the model's
     // context, and a vision model that could not see it (2026-10-06).
     const there = await resolveTarget({ ctx, target: input.target });
-    const { remotePath, buf } = await remoteFetch({ ...there, path: input.path });
+    return shownOn(there.machine, () => remoteReadAs(there, input, ctx));
+  },
+};
+
+async function remoteReadAs(
+  there: Awaited<ReturnType<typeof resolveTarget>>,
+  input: { target?: string; path: string; offset?: number; limit?: number },
+  ctx: Parameters<typeof readImageAsContentBlock>[2],
+): Promise<unknown> {
+  {
+    const { remotePath: sftpPath, buf } = await remoteFetch({ ...there, path: input.path });
+    // In labels and texts as Windows' shells take it (C:/x, not /C:/x).
+    const remotePath = isWindowsHome(await there.machine.home().catch(() => '')) ? sftpPath.slice(1) : sftpPath;
     const { detectMimeFromBuffer } = await import('../../multimodal/mime.ts');
     const mime = detectMimeFromBuffer(buf);
     const label = `${input.target}:${remotePath}`;
@@ -319,8 +332,8 @@ export const fileRead: ToolDefinition<z.infer<typeof ReadInput>> = {
       );
     }
     return remoteTextResult(remotePath, buf, input.offset, input.limit);
-  },
-};
+  }
+}
 
 /** file_read shows text, images and PDFs; video and audio have no form
  *  a model reads from a file_read result. */
@@ -401,12 +414,12 @@ export const fileWrite: ToolDefinition<z.infer<typeof WriteInput>> = {
       return { ...result, ...(lsp ?? {}), ...configCheckAfterWrite(result.path) };
     }
     const there = await resolveTarget({ ctx, target: input.target });
-    return remoteWrite({
+    return shownOn(there.machine, () => remoteWrite({
       ...there,
       path: input.path,
       content: input.content,
       mode: input.mode,
-    });
+    }));
   },
 };
 
@@ -500,13 +513,13 @@ export const filePatch: ToolDefinition<z.infer<typeof PatchInput>> = {
       return { ...result, ...(lsp ?? {}), ...configCheckAfterWrite(result.path) };
     }
     const there = await resolveTarget({ ctx, target: input.target });
-    return remotePatch({
+    return shownOn(there.machine, () => remotePatch({
       ...there,
       path: input.path,
       oldString: input.old_string,
       newString: input.new_string,
       replaceAll: input.replace_all,
-    });
+    }));
   },
 };
 
@@ -608,13 +621,13 @@ export const fileSearch: ToolDefinition<z.infer<typeof SearchInput>> = {
       });
     }
     const there = await resolveTarget({ ctx, target: input.target });
-    return remoteSearch({
+    return shownOn(there.machine, () => remoteSearch({
       ...there,
       pattern: input.pattern,
       path: input.path,
       limit: input.limit,
       ...opts,
-    });
+    }));
   },
 };
 
@@ -714,7 +727,7 @@ export const fileList: ToolDefinition<z.infer<typeof ListInput>> = {
       });
     }
     const there = await resolveTarget({ ctx, target: input.target });
-    return remoteList({
+    return shownOn(there.machine, () => remoteList({
       ...there,
       path: input.path,
       recursive: input.recursive,
@@ -722,7 +735,7 @@ export const fileList: ToolDefinition<z.infer<typeof ListInput>> = {
       limit: input.limit,
       respectGitignore: input.respect_gitignore,
       ...(input.glob ? { glob: input.glob } : {}),
-    });
+    }));
   },
 };
 
