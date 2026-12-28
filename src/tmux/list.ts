@@ -7,6 +7,7 @@ import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
 import { listTmuxOrigins, type TmuxOrigin } from './origin-store.ts';
 import { logger } from '../server/logger.ts';
+import { isNoTmuxServer } from './no-server.ts';
 
 const execP = promisify(exec);
 
@@ -73,7 +74,8 @@ export function parseTmuxList(raw: string, origins: Map<string, TmuxOrigin>): Tm
  * List local tmux sessions, joined with origin metadata.
  *
  * Returns [] when no tmux server is running (tmux ls exits non-zero
- * with "no server running" — not an error condition for us).
+ * with "no server running" or, without a socket file, "error connecting
+ * to … (No such file or directory)" — not an error condition for us).
  */
 export async function listTmuxSessions(): Promise<TmuxSessionInfo[]> {
   // Format string fields are tab-separated to survive session names
@@ -99,7 +101,8 @@ export async function listTmuxSessions(): Promise<TmuxSessionInfo[]> {
     // Either source is fine; tmux prints to stderr but child_process
     // sometimes folds it into err.message ("Command failed: … no server
     // running").
-    if (/no server running/i.test(stderr) || /no server running/i.test(message)) return [];
+    // No server (also with its socket file gone after a restart) is no sessions.
+    if (isNoTmuxServer(stderr) || isNoTmuxServer(message)) return [];
     logger.warn({ msg: 'tmux.list_failed', err: message, stderr: stderr.slice(0, 200) });
     return [];
   }

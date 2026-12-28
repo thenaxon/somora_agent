@@ -58,6 +58,31 @@ test('no tmux server there is an empty list, not an error; tmux missing is', asy
   removeTmuxOrigin('y', 'bare');
 });
 
+test('after a restart (socket file gone) a resource has no sessions, no warning, and its sessions count as gone', async () => {
+  clearRemoteListCache();
+  recordTmuxOrigin({ name: 'r', target: 'rebooted', agent: 'ada' });
+  let calls = 0;
+  const run: RemoteRun = async () => {
+    calls += 1;
+    return { ok: false, stdout: '', stderr: 'error connecting to /private/tmp/tmux-501/default (No such file or directory)\n' };
+  };
+  assert.deepEqual(await listRemoteTmuxSessions({ run }), { sessions: [], unreachable: [] });
+  assert.equal(calls, 1);
+  // Its only somora session is gone, so the resource is not asked again.
+  await listRemoteTmuxSessions({ run, fresh: true });
+  assert.equal(calls, 1);
+  removeTmuxOrigin('r', 'rebooted');
+});
+
+test('a socket that cannot be opened for another reason stays a warning', async () => {
+  clearRemoteListCache();
+  recordTmuxOrigin({ name: 'p', target: 'locked', agent: 'ada' });
+  const run: RemoteRun = async () => ({ ok: false, stdout: '', stderr: 'error connecting to /tmp/tmux-501/default (Permission denied)\n' });
+  const r = await listRemoteTmuxSessions({ run });
+  assert.deepEqual(r.unreachable, [{ target: 'locked', error: 'error connecting to /tmp/tmux-501/default (Permission denied)' }]);
+  removeTmuxOrigin('p', 'locked');
+});
+
 test('a resource is asked at most every few seconds, unless a fresh look is wanted', async () => {
   clearRemoteListCache();
   recordTmuxOrigin({ name: 'c', target: 'box', agent: 'ada' });

@@ -47,6 +47,7 @@ import { agentStateOf, observePane, type AgentStateField, type Runner } from '..
 import { programOfCommand, removeTapCommand } from '../../tmux/program-status.ts';
 import { newConversation, promptAgent, startAgent, waitSettled, type DriveResult } from '../../tmux/drive.ts';
 import { explainAgentState, resolveAgent } from '../../tmux/detection/manifests.ts';
+import { isNoTmuxServer } from '../../tmux/no-server.ts';
 
 // One or more tmux key tokens separated by whitespace. Each token is
 // `[A-Za-z0-9_-]+` — covers tmux's full key-name vocabulary (Escape,
@@ -963,7 +964,7 @@ async function handle(input: z.infer<typeof TmuxInput>, ctx: { agent: string; se
     }
     // kill-session on a name that is gone: was_running false, not an error.
     if (!r.ok) {
-      const wasMissing = r.stderr.includes("can't find session") || r.stderr.includes('no server running') || r.stderr.includes('session not found');
+      const wasMissing = r.stderr.includes("can't find session") || r.stderr.includes('session not found') || isNoTmuxServer(r.stderr);
       if (wasMissing) return { action: 'kill', ok: true, target, name, was_running: false };
     }
     return { action: 'kill', ok: r.ok, target, name, was_running: r.ok };
