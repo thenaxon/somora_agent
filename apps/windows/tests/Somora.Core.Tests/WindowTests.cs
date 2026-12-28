@@ -96,8 +96,10 @@ public class OwnWindows
         public void Dispose() => folder.Dispose();
     }
 
-    private static string Chats(params string[] chats) =>
-        $$"""{"type":"windows","chats":[{{string.Join(',', chats.Select(c => $$"""{"agent":"{{c.Split('/')[0]}}","session":"{{c.Split('/')[1]}}"}"""))}}]}""";
+    private static string Chats(params string[] chats) => Windows(chats, []);
+
+    private static string Windows(string[] chats, string[] panels) =>
+        $$"""{"type":"windows","chats":[{{string.Join(',', chats.Select(c => $$"""{"agent":"{{c.Split('/')[0]}}","session":"{{c.Split('/')[1]}}"}"""))}}],"panels":[{{string.Join(',', panels.Select(p => $"\"{p}\""))}}]}""";
 
     [Fact]
     public void AChatIsOpenOnce()
@@ -206,6 +208,33 @@ public class OwnWindows
         var empty = desk.Detach("ada", "plan");
         await desk.Windows.GoesBack(empty);
         Assert.Equal("""{"type":"openChat","agent":"ada","session":"plan"}""", desk.Desktop.Told[^1]);
+    }
+
+    /// <summary>Sessions, Media and Projects go out of the desktop and back as chats do, with
+    /// what they show; one that cannot go now says why and stays.</summary>
+    [Fact]
+    public async Task APanelGoesBackWithWhatItShows()
+    {
+        using var desk = new Desk().Ready();
+        Assert.True(desk.Ask(desk.Desktop, """{"type":"openWindow","view":{"view":"panel","panel":"media"},"title":"Media","draft":"{\"tab\":\"video\"}"}"""));
+        var media = desk.Other();
+        Assert.Equal(("Media", "{\"tab\":\"video\"}"), (media.Request.Title, media.Request.Draft));
+        Assert.Equal(Windows([], ["media"]), desk.Desktop.Told[^1]);
+        // Open once: the tile brings it forward.
+        Assert.True(desk.Ask(desk.Desktop, """{"type":"openWindow","view":{"view":"panel","panel":"media"},"title":"Media"}"""));
+        Assert.Single(desk.Windows.Others);
+
+        media.Draft = new("""{"tab":"image"}""", false, "Media is making something; it stays until that is done.");
+        await desk.Windows.GoesBack(media);
+        Assert.False(media.IsClosed);
+        Assert.Equal(["Media is making something; it stays until that is done."], media.Person);
+
+        media.Draft = new("""{"tab":"image"}""", false);
+        await desk.Windows.GoesBack(media);
+        Assert.True(media.IsClosed);
+        Assert.Equal("""{"type":"openPanel","panel":"media","draft":"{\u0022tab\u0022:\u0022image\u0022}"}""", desk.Desktop.Told[^1]);
+        Assert.Same(desk.Desktop, desk.Front);
+        Assert.Equal(Windows([], []), desk.Desktop.Told[^2]);
     }
 
     [Fact]
@@ -464,13 +493,13 @@ public class TheBridge
     public void Scripts()
     {
         var plain = Bridge.Script(null, null);
-        Assert.Contains("features: Object.freeze(['windows', 'terminal', 'terminal-target']), draft: undefined", plain);
+        Assert.Contains("features: Object.freeze(['windows', 'terminal', 'terminal-target', 'panels']), draft: undefined", plain);
         Assert.DoesNotContain("Storage.prototype", plain);
         var full = Bridge.Script(new Dictionary<string, string> { ["somora.a"] = "</script>'\"\u2028" }, "it's \"typed\"\n");
         Assert.Contains("""draft: "it\u0027s \u0022typed\u0022\n" """.TrimEnd(), full);
         Assert.Contains("""{"somora.a":"\u003C/script\u003E\u0027\u0022\u2028"}""", full);
         Assert.Contains("value: null", Bridge.Preference("somora.a", null));
-        Assert.Equal("""window.dispatchEvent(new CustomEvent('somora:mac', { detail: {"type":"windows","chats":[]} }))""", Bridge.Event(PageEvent.Windows([])));
+        Assert.Equal("""window.dispatchEvent(new CustomEvent('somora:mac', { detail: {"type":"windows","chats":[],"panels":[]} }))""", Bridge.Event(PageEvent.Windows([])));
     }
 
     [Fact]
@@ -479,6 +508,9 @@ public class TheBridge
         Assert.Equal(new TypedDraft("x", true), Bridge.ReadDraft("""{"draft":"x","uploading":true}"""));
         Assert.Equal(new TypedDraft(null, false), Bridge.ReadDraft("""{"draft":null,"uploading":false}"""));
         foreach (var none in new[] { null, "null", "", "[]", "5" }) Assert.Equal(default, Bridge.ReadDraft(none));
+        Assert.Equal(new TypedDraft("{}", false, "unsaved"), Bridge.ReadDraft("""{"draft":"{}","uploading":false,"blocked":"unsaved"}"""));
+        Assert.Null(Bridge.ReadDraft("""{"draft":null,"blocked":""}""").Blocked);
+        Assert.Equal(300, Bridge.ReadDraft($$"""{"blocked":"{{new string('x', 900)}}"}""").Blocked!.Length);
     }
 
     [Fact]

@@ -282,4 +282,22 @@ public sealed class CuaParts : IDisposable
             print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
 
         """";
+
+    /// <summary>Cua says why it refused in two places: menus in `refusal`, input in the
+    /// background beside the effect. Both reach the agent, as on a Mac (2026-12-26: type into
+    /// a background WhatsApp and Chrome came back as a bare "refused").</summary>
+    [Fact]
+    public void RefusalCodes()
+    {
+        static string Beside(string code) => $$$"""{"isError":true,"structuredContent":{"code":"{{{code}}}","effect":"refused","pid":1,"window_id":2,"reason":"…"}}""";
+        Assert.Equal((CuaDriver.Effect.Refused, "needs-front"), (Outcome(Beside("background_unavailable")).Effect, Outcome(Beside("background_unavailable")).Code));
+        Assert.Equal("needs-front", Outcome(Beside("browser_field_needs_keystrokes")).Code);
+        Assert.Equal("no-focus", Outcome(Beside("target_focus_unconfirmed")).Code);
+        Assert.Equal("element_disabled", Outcome(Beside("element_disabled")).Code);
+        Assert.Equal("no-focus", Outcome("""{"structuredContent":{"code":"target_focus_unconfirmed","effect":"refused"}}""").Code);
+        Assert.Equal("no-menu-item", Outcome("""{"isError":true,"structuredContent":{"refusal":{"code":"menu_item_disabled","message":"x"}}}""").Code);
+        Assert.Equal("refused", Outcome("""{"structuredContent":{"effect":"refused"}}""").Code);
+        // A code beside an effect that is no refusal is not taken as a reason.
+        Assert.Null(Outcome("""{"structuredContent":{"effect":"partial","code":"type_text_incomplete"}}""").Code);
+    }
 }

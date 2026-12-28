@@ -16,9 +16,9 @@
     <Version>0.1.0</Version>
     <!-- Where the app looks for new versions. -->
     <UpdateFeed>https://somora.ai/api/windows/appcast.xml</UpdateFeed>
-    <!-- Ed25519, base64: the key every update must be signed with (scripts/appcast.ps1).
-         None yet; with one, the app takes nothing unsigned any more. -->
-    <UpdatePublicKey></UpdatePublicKey>
+    <!-- Ed25519, base64: the key every update and the feed must be signed with
+         (scripts/appcast.ps1). The app takes nothing unsigned. -->
+    <UpdatePublicKey>orI68FZCiJuRTyQp32H2tWUyQ0hPwrAgycWYjakt5yE=</UpdatePublicKey>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(IsAppBuilt)' != 'true' and '$(CheckApp)' != 'true'">

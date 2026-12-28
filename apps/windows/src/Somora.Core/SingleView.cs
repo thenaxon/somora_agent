@@ -4,17 +4,24 @@ using System.Text.RegularExpressions;
 
 namespace Somora.Core;
 
-/// <summary>What a window of its own shows. The web client has the same two
+/// <summary>What a window of its own shows. The web client has the same
 /// (web/src/lib/mac-app.ts in somora).</summary>
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "view")]
 [JsonDerivedType(typeof(Chat), "chat")]
 [JsonDerivedType(typeof(File), "file")]
-public abstract record SingleView
+[JsonDerivedType(typeof(Panel), "panel")]
+public abstract partial record SingleView
 {
     private SingleView() { }
 
     public sealed record Chat([property: JsonPropertyName("agent")] string Agent, [property: JsonPropertyName("session")] string Session) : SingleView;
     public sealed record File([property: JsonPropertyName("path")] string Path) : SingleView;
+    /// <summary>One of the desktop's windows, by its name ("sessions", "media", "projects").
+    /// The page decides which it has; a new one needs no new app.</summary>
+    public sealed record Panel([property: JsonPropertyName("panel")] string Name) : SingleView;
+
+    [GeneratedRegex(@"\A[a-z][a-z-]{0,39}\z")]
+    private static partial Regex PanelName { get; }
 
     /// <summary>From a page's message.</summary>
     public static SingleView? FromMessage(JsonElement message) =>
@@ -24,6 +31,7 @@ public abstract record SingleView
     {
         "chat" => field("agent") is { Length: > 0 } agent && field("session") is { Length: > 0 } session ? new Chat(agent, session) : null,
         "file" => field("path") is { Length: > 0 } path ? new File(path) : null,
+        "panel" => field("panel") is { } name && PanelName.IsMatch(name) ? new Panel(name) : null,
         _ => null,
     };
 
@@ -44,6 +52,7 @@ public abstract record SingleView
         {
             Chat chat => page.Asking(("view", "chat"), ("agent", chat.Agent), ("session", chat.Session)),
             File file => page.Asking(("view", "file"), ("path", file.Path)),
+            Panel panel => page.Asking(("view", "panel"), ("panel", panel.Name)),
             _ => page,
         }).ToUri()!;
     }
@@ -53,6 +62,7 @@ public abstract record SingleView
     {
         (Chat a, Chat b) => a.Agent == b.Agent && Core.Session.IsSame(a.Session, b.Session),
         (File a, File b) => a.Path == b.Path,
+        (Panel a, Panel b) => a.Name == b.Name,
         _ => false,
     };
 }

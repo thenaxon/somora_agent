@@ -113,6 +113,7 @@ internal sealed class WindowCoordinator(Uri server, Preferences preferences, Fun
     public static string Title(SingleView view) => view switch
     {
         SingleView.Chat(var agent, var session) => $"{agent} · {Session.Name(session)}",
+        SingleView.Panel(var name) => char.ToUpperInvariant(name[0]) + name[1..],
         SingleView.File(var path) => LastPart(path),
         _ => "somora",
     };
@@ -209,6 +210,9 @@ internal sealed class WindowCoordinator(Uri server, Preferences preferences, Fun
     /// <summary>The chats in windows of their own.</summary>
     public IEnumerable<SingleView.Chat> Chats => others.Select(View).OfType<SingleView.Chat>();
 
+    /// <summary>The desktop's windows in windows of their own.</summary>
+    public IEnumerable<SingleView.Panel> Panels => others.Select(View).OfType<SingleView.Panel>();
+
     // The desktop page
 
     private void TellDesktop(string json)
@@ -239,7 +243,7 @@ internal sealed class WindowCoordinator(Uri server, Preferences preferences, Fun
 
     private void TellDesktopWindows()
     {
-        if (desktopListens) Desktop?.Tell(PageEvent.Windows(Chats));
+        if (desktopListens) Desktop?.Tell(PageEvent.Windows(Chats, Panels));
     }
 
     // What a window asks for
@@ -318,6 +322,11 @@ internal sealed class WindowCoordinator(Uri server, Preferences preferences, Fun
 
     private async Task Leaves(IWebWindow window, bool alwaysOpens)
     {
+        if (alwaysOpens && View(window) is SingleView.Panel)
+        {
+            await PanelGoesBack(window);
+            return;
+        }
         if (View(window) is not SingleView.Chat)
         {
             if (!alwaysOpens) window.Close();
@@ -339,6 +348,25 @@ internal sealed class WindowCoordinator(Uri server, Preferences preferences, Fun
         var about = new SessionRef(chat.Agent, chat.Session);
         if (alwaysOpens) OpenChat(about, typed.Draft);
         else if (typed.Draft is not null) HandSilently(PageEvent.OpenChat(about, typed.Draft));
+    }
+
+    /// <summary>A desktop window back on the desktop: what it shows (selection, filters,
+    /// search) goes along, as a chat's draft does. One with unsaved changes, or one that is
+    /// making something, says why it stays.</summary>
+    private async Task PanelGoesBack(IWebWindow window)
+    {
+        if (!leaving.Add(window)) return;
+        TypedDraft shown;
+        try { shown = await window.Typed(); }
+        finally { leaving.Remove(window); }
+        if (!others.Contains(window) || View(window) is not SingleView.Panel panel) return;
+        if (shown.Blocked is { } blocked)
+        {
+            await window.TellPerson(blocked);
+            return;
+        }
+        window.Close();
+        TellDesktop(PageEvent.OpenPanel(panel.Name, shown.Draft));
     }
 
     public void Closed(IWebWindow window)

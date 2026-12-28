@@ -107,7 +107,8 @@ internal sealed partial class WebWindow : Window, IWebWindow
                 };
                 buttons.Children.Add(pin);
             }
-            if (View is SingleView.Chat)
+            // A chat and a desktop window go back; a file has no place there.
+            if (View is SingleView.Chat or SingleView.Panel)
             {
                 var back = new Button { Content = Symbol("\uE73F") };
                 Dress(back, "Back to Desktop");

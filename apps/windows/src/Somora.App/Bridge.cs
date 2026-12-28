@@ -8,7 +8,8 @@ namespace Somora.App;
 /// <summary>What is typed in a window but not sent.</summary>
 /// <param name="Draft">As the page packed it.</param>
 /// <param name="IsUploading">A file is still on its way to the server.</param>
-internal readonly record struct TypedDraft(string? Draft, bool IsUploading);
+/// <param name="Blocked">Why a desktop window cannot go back now, in the page's words.</param>
+internal readonly record struct TypedDraft(string? Draft, bool IsUploading, string? Blocked = null);
 
 /// <summary>The scripts for the pages (web/src/lib/mac-app.ts in somora has the other
 /// side). Everything put into one is JSON that also escapes what is special in scripts.</summary>
@@ -26,7 +27,7 @@ internal static partial class Bridge
     public static string Script(IReadOnlyDictionary<string, string>? sharing, string? draft, string? client = null) => $$"""
         (() => {
           if (window !== window.top) return;
-          window.somoraMac = Object.freeze({ features: Object.freeze(['windows', 'terminal', 'terminal-target']), draft: {{(draft is null ? "undefined" : JsonSerializer.Serialize(draft))}} });
+          window.somoraMac = Object.freeze({ features: Object.freeze(['windows', 'terminal', 'terminal-target', 'panels']), draft: {{(draft is null ? "undefined" : JsonSerializer.Serialize(draft))}} });
           {{Client(client)}};
           const app = window.chrome.webview;
           const waiting = new Map();
@@ -101,7 +102,8 @@ internal static partial class Bridge
             using var answer = JsonDocument.Parse(json ?? "null");
             var body = answer.RootElement;
             if (body.ValueKind != JsonValueKind.Object) return default;
-            return new(Json.Text(body, "draft"), body.TryGetProperty("uploading", out var uploading) && uploading.ValueKind == JsonValueKind.True);
+            var blocked = Json.Text(body, "blocked") is { Length: > 0 } why ? why[..Math.Min(why.Length, 300)] : null;
+            return new(Json.Text(body, "draft"), body.TryGetProperty("uploading", out var uploading) && uploading.ValueKind == JsonValueKind.True, blocked);
         }
         catch (JsonException) { return default; }
     }
@@ -146,7 +148,16 @@ internal static partial class Bridge
 /// web/src/lib/mac-app.ts).</summary>
 internal static class PageEvent
 {
-    public static string Windows(IEnumerable<SingleView.Chat> chats) => JsonSerializer.Serialize(new { type = "windows", chats = chats.Select(c => new { agent = c.Agent, session = c.Session }) });
+    public static string Windows(IEnumerable<SingleView.Chat> chats, IEnumerable<SingleView.Panel>? panels = null) =>
+        JsonSerializer.Serialize(new { type = "windows", chats = chats.Select(c => new { agent = c.Agent, session = c.Session }), panels = (panels ?? []).Select(p => p.Name) });
+
+    /// <summary>A desktop window back from a window of its own, with what it showed.</summary>
+    public static string OpenPanel(string panel, string? draft)
+    {
+        var fields = new Dictionary<string, string> { ["type"] = "openPanel", ["panel"] = panel };
+        if (draft is not null) fields["draft"] = draft;
+        return JsonSerializer.Serialize(fields);
+    }
 
     public static string OpenChat(SessionRef about, string? draft)
     {

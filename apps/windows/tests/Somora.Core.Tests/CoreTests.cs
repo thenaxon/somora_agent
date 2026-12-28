@@ -56,7 +56,7 @@ public class Views
     public void AddressThereAndBack()
     {
         var server = new Uri("http://127.0.0.1:18737");
-        foreach (var view in new SingleView[] { new SingleView.Chat("ada", "20260923-130655_plan"), new SingleView.File("/home/ada/a+b & c/Übersicht #1?.md") })
+        foreach (var view in new SingleView[] { new SingleView.Chat("ada", "20260923-130655_plan"), new SingleView.File("/home/ada/a+b & c/Übersicht #1?.md"), new SingleView.Panel("media") })
         {
             var url = view.Url(server);
             Assert.Equal("/web/", url.AbsolutePath);
@@ -67,6 +67,15 @@ public class Views
         Assert.Equal(new SingleView.Chat("ada", "main"), SingleView.FromUrl(new Uri("http://h/web/?view=chat&agent=ada")));
         Assert.Null(SingleView.FromUrl(new Uri("http://h/web/?view=chat&agent=ada&session=")));
         Assert.Equal("http://127.0.0.1:18737/web/?view=file&path=/a%20b", new SingleView.File("/a b").Url(server).OriginalString);
+        // A desktop window by its name; nothing else gets through as one.
+        using (var ok = JsonDocument.Parse("""{"view":"panel","panel":"projects"}""")) Assert.Equal(new SingleView.Panel("projects"), SingleView.FromMessage(ok.RootElement));
+        foreach (var bad in new[] { "", "Media", "../x", "a b", "media?x=1", new string('a', 41), "media\n" })
+        {
+            using var message = JsonDocument.Parse(JsonSerializer.Serialize(new { view = "panel", panel = bad }));
+            Assert.Null(SingleView.FromMessage(message.RootElement));
+        }
+        Assert.True(new SingleView.Panel("media").IsSame(new SingleView.Panel("media")));
+        Assert.False(new SingleView.Panel("media").IsSame(new SingleView.Panel("sessions")));
     }
 
     /// <summary>As windows are remembered.</summary>

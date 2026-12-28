@@ -390,7 +390,7 @@ internal sealed partial class CuaDriver
     public static string Why(string? code) => code switch
     {
         null or "" => "refused",
-        "background_unavailable" or "background_occluded" or "select_menu_would_raise_window" or "popup_menu_would_raise_window" or "context_menu_would_raise_window" or "foreground_required" => "needs-front",
+        "background_unavailable" or "background_occluded" or "select_menu_would_raise_window" or "popup_menu_would_raise_window" or "context_menu_would_raise_window" or "foreground_required" or "browser_field_needs_keystrokes" => "needs-front",
         "background_uipi_blocked" => OutOfReach,
         "user_busy" => "person-busy",
         "target_focus_unconfirmed" => "no-focus",
@@ -437,8 +437,9 @@ internal sealed partial class CuaDriver
             "none" when isError => Effect.Refused,
             _ => null,
         };
-        // Beside `error` on Windows also at the top.
-        var code = state is { } c ? (Part(c, "error") is { } error ? Json.Text(error, "code") : null) ?? (isError ? Json.Text(c, "code") : null) : null;
+        // Beside `error`, and at the top: on Windows with an error, and for a refusal of
+        // input in the background ("background_unavailable", "target_focus_unconfirmed").
+        var code = state is { } c ? (Part(c, "error") is { } error ? Json.Text(error, "code") : null) ?? (isError || effect == Effect.Refused ? Json.Text(c, "code") : null) : null;
         if (code is not null || effect == Effect.Refused) code = Why(code);
         if (effect is not { } known) return new Outcome(Effect.Unverifiable, code, IsFront: isFront);
         var delivered = delivery is { } count ? Whole(count, "delivered_count") : null;
