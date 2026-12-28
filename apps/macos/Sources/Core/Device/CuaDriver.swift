@@ -355,7 +355,7 @@ actor CuaDriver {
     /// is none for it.
     static func why(_ code: String?) -> String {
         switch code ?? "" {
-        case "background_unavailable", "select_menu_would_raise_window", "popup_menu_would_raise_window", "context_menu_would_raise_window", "foreground_required": "needs-front"
+        case "background_unavailable", "select_menu_would_raise_window", "popup_menu_would_raise_window", "context_menu_would_raise_window", "foreground_required", "browser_field_needs_keystrokes": "needs-front"
         case "user_busy": "person-busy"
         case "target_focus_unconfirmed": "no-focus"
         case "menu_path_unavailable", "menu_item_disabled", "menu_path_ambiguous": "no-menu-item"
@@ -387,8 +387,12 @@ actor CuaDriver {
             return Outcome(effect: .refused, code: why(refusal["code"] as? String), isFront: isFront)
         }
         let effect = (state["effect"] as? String).flatMap(Outcome.Effect.init(rawValue:))
-        var code = ((state["error"] as? [String: Any])?["code"] as? String).map(why)
-        if effect == .refused { code = why(code) }
+        let errorCode = (state["error"] as? [String: Any])?["code"] as? String
+        var code = errorCode.map(why)
+        // A refusal of input in the background (type_text, a field without
+        // focus, a disabled control) has its code beside the effect, not in
+        // `refusal` (0.79.3): "background_unavailable", "target_focus_unconfirmed".
+        if effect == .refused { code = why(errorCode ?? state["code"] as? String) }
         guard let effect else { return Outcome(effect: .unverifiable, code: code, isFront: isFront) }
         // An error beside a confirmation is no confirmation.
         if effect == .confirmed, result["isError"] as? Bool == true { return Outcome(effect: .unverifiable, code: code, delivered: int(delivery?["delivered_count"]), isFront: isFront) }

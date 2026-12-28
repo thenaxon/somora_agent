@@ -703,6 +703,19 @@ test('which addresses are private', () => {
   assert.ok(new ClientHub(hub.store));
 });
 
+test('a refused type names the ways on: set (with the warning about a draft) and front', () => {
+  const bare = actedText({ outcome: 'refused', front: false, app: 'WhatsApp', why: 'refused', arrived: 0, of: 150 }, 'laptop', null, 'type');
+  assert.match(bare, /^Refused in WhatsApp: the program refused it without saying why\. Nothing was sent\.\nFor a text field, set writes the value without keys; it replaces all that is in the field, so look first whether the person has a draft there\. An address bar takes it only with press return after it\. Or repeat the type with front: true\.\n0 of 150 characters arrived\.$/);
+  assert.match(actedText({ outcome: 'refused', front: false, app: 'Chrome', why: 'needs-front' }, 'laptop', null, 'type'), /Repeat it with front: true\.[^]*set writes the value/);
+  // In front already: front is no way on.
+  assert.doesNotMatch(actedText({ outcome: 'refused', front: true, app: 'Chrome', why: 'refused' }, 'laptop', null, 'type'), /front: true\.$/);
+  // Reasons that set would not get past, and other hands, get no such line.
+  for (const why of ['locked', 'person-busy', 'stale', 'no-focus']) {
+    assert.doesNotMatch(actedText({ outcome: 'refused', front: false, app: 'Notes', why }, 'laptop', null, 'type'), /set writes/);
+  }
+  assert.doesNotMatch(actedText({ outcome: 'refused', front: false, app: 'Notes', why: 'needs-front' }, 'laptop', null, 'click'), /set writes/);
+});
+
 test('a set the element does not show, and a program that took the focus, are said', () => {
   const said = actedText({ outcome: 'sent', front: false, app: 'BBEdit', notShown: true, shows: '', tookFocus: 'back' }, 'laptop', null);
   assert.equal(

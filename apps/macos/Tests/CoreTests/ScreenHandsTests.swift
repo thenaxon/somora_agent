@@ -400,6 +400,26 @@ import Testing
         #expect(ScreenRules.keys("cmd+") == nil && ScreenRules.keys("hyper+x") == nil && ScreenRules.keys("cmd") == nil)
     }
 
+    /// Cua says why it refused in two places: menus in `refusal`, input in
+    /// the background beside the effect. Both reach the agent (2026-12-26:
+    /// type into a background WhatsApp and Chrome came back as a bare "refused").
+    @Test func refusalCodes() {
+        func refusedBeside(_ code: String) -> [String: Any] {
+            ["isError": true, "structuredContent": ["code": code, "effect": "refused", "pid": 1, "window_id": 2, "reason": "…", "escalation": ["recommended": "px", "reason": "…"]]]
+        }
+        #expect(CuaDriver.outcome(refusedBeside("background_unavailable"), front: false) == CuaDriver.Outcome(effect: .refused, code: "needs-front"))
+        #expect(CuaDriver.outcome(refusedBeside("browser_field_needs_keystrokes"), front: false).code == "needs-front")
+        #expect(CuaDriver.outcome(refusedBeside("target_focus_unconfirmed"), front: false).code == "no-focus")
+        #expect(CuaDriver.outcome(refusedBeside("element_disabled"), front: false).code == "element_disabled")
+        let inRefusal: [String: Any] = ["isError": true, "structuredContent": ["refusal": ["code": "menu_item_disabled", "message": "x"]]]
+        #expect(CuaDriver.outcome(inRefusal, front: false).code == "no-menu-item")
+        let bare: [String: Any] = ["structuredContent": ["effect": "refused"]]
+        #expect(CuaDriver.outcome(bare, front: false).code == "refused")
+        // A code beside an effect that is no refusal is not taken as a reason.
+        let partial: [String: Any] = ["structuredContent": ["effect": "partial", "code": "type_text_incomplete"]]
+        #expect(CuaDriver.outcome(partial, front: false).code == nil)
+    }
+
     @Test func changes() {
         func e(_ i: Int, _ label: String, _ value: String? = nil) -> CuaDriver.Element {
             CuaDriver.Element(index: i, role: "AXTextField", label: label, value: value, isEnabled: true, depth: 1, parent: 0, isShown: false, top: 0, left: 0)

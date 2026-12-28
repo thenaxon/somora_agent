@@ -204,8 +204,18 @@ const WHY: Record<string, string> = {
   locked: 'the Mac is locked',
   'not-here': 'that is not done this way here. Click and type instead',
   failed: 'the hand failed on the way',
-  refused: 'the program refused it',
+  refused: 'the program refused it without saying why',
 };
+
+/** Ways on after a refused type, for the reasons where they help. Never
+ *  done by itself: set replaces what is in the field, which may be a
+ *  draft of the person's (2026-12-26: type refused in a background
+ *  WhatsApp and Chrome's address bar, set worked). */
+function typeWayOn(a: ScreenActed): string | undefined {
+  if (a.why && a.why !== 'refused' && a.why !== 'needs-front') return undefined;
+  const set = 'For a text field, set writes the value without keys; it replaces all that is in the field, so look first whether the person has a draft there. An address bar takes it only with press return after it.';
+  return a.front ? set : `${set} Or repeat the type with front: true.`;
+}
 
 const why = (code: string | undefined): string => (code ? (WHY[code] ?? code.replace(/[-_]/g, ' ')) : 'refused');
 
@@ -217,10 +227,12 @@ function focusLine(took: 'back' | 'kept' | undefined, app: string): string | und
 }
 
 /** What became of a hand, for the agent. */
-export function actedText(a: ScreenActed, target: string, picturePath: string | null): string {
+export function actedText(a: ScreenActed, target: string, picturePath: string | null, verb?: string): string {
   const lines: string[] = [];
   if (a.outcome === 'refused') {
     lines.push(`Refused in ${a.app}: ${why(a.why)}. Nothing was sent.`);
+    const wayOn = verb === 'type' ? typeWayOn(a) : undefined;
+    if (wayOn) lines.push(wayOn);
   } else if (a.outcome === 'done') {
     lines.push(`Done in ${a.app}${a.front ? ' (brought to the front for it, then given back)' : ''}.`);
   } else {
@@ -350,7 +362,7 @@ async function run(input: ComputerInputT, ctx: ToolContext): Promise<MultimodalT
         unkept = `\nThe picture after it could not be saved: ${(err as Error).message}`;
       }
     }
-    return withPicture(ctx, actedText(acted, input.target, path) + unkept, path ? acted.pictureBytes : undefined, acted.picture?.mime);
+    return withPicture(ctx, actedText(acted, input.target, path, hand.verb) + unkept, path ? acted.pictureBytes : undefined, acted.picture?.mime);
   }
 
   if (!input.window) throw new Error('look needs window (from op "windows")');
