@@ -26,7 +26,9 @@ export function isMissingSocket(text: string): boolean {
 /** The tmux servers of this user, by pid, after `tmux-servers:`. Servers
  *  only, not clients or other programs: "tmux: server" on Linux, a "tmux"
  *  whose parent is 1 on macOS (both measured 2026-12-28). */
-export const TMUX_SERVERS = `p=$(pgrep -u "$(id -u)" -x 'tmux: server' || pgrep -u "$(id -u)" -P 1 -x tmux); echo "tmux-servers:$(echo $p)"`;
+//  pgrep exits 1 for no match and 2 or more (127: none there) when it
+//  failed: then nothing is printed, and the check counts as unanswered.
+export const TMUX_SERVERS = `p=$(pgrep -u "$(id -u)" -x 'tmux: server'); a=$?; if [ $a -eq 1 ]; then p=$(pgrep -u "$(id -u)" -P 1 -x tmux); a=$?; fi; if [ $a -le 1 ]; then echo "tmux-servers:$(echo $p)"; fi`;
 
 /** The pids, [] for none, null when the check did not answer. */
 export function parseTmuxServers(stdout: string): number[] | null {
@@ -38,6 +40,6 @@ export function parseTmuxServers(stdout: string): number[] | null {
 /** Why the sessions are not counted gone, for the person or the agent. */
 export function socketGoneText(servers: number[] | null): string {
   if (servers === null) return 'the tmux socket file is missing, and whether tmux still runs could not be checked';
-  const pids = servers.join(', ');
-  return `the tmux socket file is missing, but a tmux server runs (pid ${pids}): either it uses another socket, or a cleaner of /tmp removed this one, and then \`kill -USR1 ${servers[0]}\` makes it again`;
+  if (servers.length === 1) return `the tmux socket file is missing, but a tmux server runs (pid ${servers[0]}): either it uses another socket, or a cleaner of /tmp removed this one, and then \`kill -USR1 ${servers[0]}\` makes it again`;
+  return `the tmux socket file is missing, but tmux servers run (pids ${servers.join(', ')}): either they use other sockets, or a cleaner of /tmp removed this one, and then \`kill -USR1 <pid>\` with the pid of the server that used it makes it again`;
 }

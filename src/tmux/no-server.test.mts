@@ -22,6 +22,7 @@ test('the server check: pids, none, or no answer', () => {
   assert.equal(parseTmuxServers('zsh: command not found: pgrep'), null);
   assert.match(socketGoneText([31437]), /pid 31437\).*kill -USR1 31437/);
   assert.match(socketGoneText(null), /could not be checked/);
+  assert.match(socketGoneText([1, 22]), /pids 1, 22\).*kill -USR1 <pid>` with the pid of the server that used it/);
 });
 
 test('other failures stay errors', () => {
