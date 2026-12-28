@@ -50,19 +50,39 @@ interface Kind {
 const MAC: Kind = { machine: 'Mac', system: 'macOS' };
 const PC: Kind = { machine: 'PC', system: 'Windows' };
 
-/** Mac or PC, by what the app said its system is; a Mac when unknown. */
+/** What each machine was found to be, so that a refusal need not ask. */
+const kinds = new Map<string, Kind>();
+
+/** Mac or PC, by what the app said its system is; a Mac when unknown.
+ *  Asked of the server at most 1.5 s: a refusal must not wait on it. */
 async function kindOf(name: string): Promise<Kind> {
+  const known = kinds.get(name);
+  if (known) return known;
+  const asked = clientInfos().then(
+    (infos) => {
+      const os = infos.find((c) => c.name === name)?.os;
+      if (!os) return MAC;
+      const kind = os.startsWith('Windows') ? PC : MAC;
+      kinds.set(name, kind);
+      return kind;
+    },
+    () => MAC,
+  );
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<Kind>((resolve) => (timer = setTimeout(() => resolve(MAC), 1_500)));
   try {
-    const os = (await clientInfos()).find((c) => c.name === name)?.os ?? '';
-    return os.startsWith('Windows') ? PC : MAC;
-  } catch {
-    return MAC;
+    return await Promise.race([asked, late]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
+/** The refusals whose words name the machine or its system. */
+const NAMES_THE_MACHINE = new Set(['paused', 'files-only', 'nothing-allowed']);
+
 /** The refusal in words. `during`: what was going on when it ended. */
 async function explain(err: LinkError, name: string, caller: Caller, request: Request): Promise<Error> {
-  const kind = await kindOf(name);
+  const kind = request.op === 'screen' || NAMES_THE_MACHINE.has(err.code) ? await kindOf(name) : MAC;
   if (request.op === 'screen') {
     const screen = explainScreen(err, name, request, kind);
     if (screen) return screen;
@@ -316,6 +336,7 @@ export function clientMachine(name: string, resource: ClientResource, caller: Ca
   const getInfo = () =>
     (info ??= one<MachineInfo>('info', {}).then((i) => {
       known = isNativeWindowsPath(i.home) ? WINDOWS_APP : UNIX;
+      kinds.set(name, known === WINDOWS_APP ? PC : MAC);
       return i;
     }));
   const onWindows = async () => (await getInfo(), known === WINDOWS_APP);
