@@ -116,8 +116,8 @@
        src/Somora.Core/Device/CuaDriver.cs read against it. This archive and not the
        "-binary" one, because only this has the licences; the program is the same. -->
   <PropertyGroup Condition="'$(IsAppBuilt)' == 'true'">
-    <CuaVersion>0.79.3</CuaVersion>
-    <CuaSha256>fc981e59473ee4027bd2bf5b723fa6d5d4933940cc7b55d49640081076b04706</CuaSha256>
+    <CuaVersion>0.87.0</CuaVersion>
+    <CuaSha256>bb8848127a1712ce7dba7a259a274a4aa01d6d0bcec3b62d6ab1cd298b29194d</CuaSha256>
     <CuaName>cua-driver-rs-$(CuaVersion)-windows-x86_64</CuaName>
     <CuaFolder>$(MSBuildProjectDirectory)/../../Tools/</CuaFolder>
   </PropertyGroup>

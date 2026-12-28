@@ -196,11 +196,12 @@ internal sealed partial class CuaDriver
     /// from another's.</summary>
     public async Task<Look> LookAt(Window window, string? find, bool picture, long maxEdge, string session, CancellationToken stopped = default)
     {
-        // No `screenshot_format` as on a Mac: Cua knows it there only, and refuses what it does not know.
+        // JPEG from Cua, as on a Mac (on Windows since Cua 0.86). A PNG, from an older one, is
+        // still made JPEG here.
         var arguments = new Dictionary<string, object?>
         {
             ["pid"] = window.Pid, ["window_id"] = window.Id, ["tree_format"] = "elements", ["max_elements"] = 250,
-            ["include_screenshot"] = picture, ["max_image_dimension"] = Math.Max(0, maxEdge), ["session"] = session,
+            ["include_screenshot"] = picture, ["screenshot_format"] = "jpeg", ["max_image_dimension"] = Math.Max(0, maxEdge), ["session"] = session,
         };
         if (!string.IsNullOrEmpty(find)) arguments["query"] = find;
         var (result, run) = await Called("get_window_state", arguments, false, stopped).ConfigureAwait(false);
@@ -255,8 +256,14 @@ internal sealed partial class CuaDriver
 
     /// <summary>A press with a mouse button, once or twice, on an element or at a point.
     /// `front`: the window comes forward for it and goes back.</summary>
-    public Task<Outcome> Press(Window window, Token? element, Point? point, string button = "left", int count = 1, bool front = false) =>
-        Hand(button == "right" ? "right_click" : count == 2 ? "double_click" : "click", Target(window, element, point, front), front);
+    public Task<Outcome> Press(Window window, Token? element, Point? point, string button = "left", int count = 1, bool front = false)
+    {
+        var arguments = Target(window, element, point, front);
+        // One tool for every press since Cua 0.86.
+        if (button != "left") arguments["button"] = button;
+        if (count != 1) arguments["count"] = count;
+        return Hand("click", arguments, front);
+    }
 
     /// <summary>Text where the element is, or where the window has its focus.</summary>
     public Task<Outcome> Type(Window window, Token? element, Point? point, string text, bool front)
@@ -277,13 +284,10 @@ internal sealed partial class CuaDriver
     public Task<Outcome> Key(Window window, Token? element, string key, IReadOnlyList<string> modifiers, bool front)
     {
         var arguments = Target(window, element, null, front);
-        if (modifiers.Count == 0)
-        {
-            arguments["key"] = key;
-            return Hand("press_key", arguments, front);
-        }
-        arguments["keys"] = modifiers.Append(key).ToList();
-        return Hand("hotkey", arguments, front);
+        arguments["key"] = key;
+        // Chords too since Cua 0.86, which has no `hotkey` any more.
+        if (modifiers.Count > 0) arguments["modifiers"] = modifiers.ToList();
+        return Hand("press_key", arguments, front);
     }
 
     /// <summary>A web page's dropdown, in front and in one call so that the window stays there:
@@ -393,7 +397,8 @@ internal sealed partial class CuaDriver
         "background_unavailable" or "background_occluded" or "select_menu_would_raise_window" or "popup_menu_would_raise_window" or "context_menu_would_raise_window" or "foreground_required" or "browser_field_needs_keystrokes" => "needs-front",
         "background_uipi_blocked" => OutOfReach,
         "user_busy" => "person-busy",
-        "target_focus_unconfirmed" => "no-focus",
+        // Cua 0.85 and later, for text with no element in a window without one field in focus.
+        "target_focus_unconfirmed" or "unfocused_no_text_control" or "unfocused_multiple_text_controls" or "unfocused_chromium_host" => "no-focus",
         "menu_path_unavailable" or "menu_item_disabled" or "menu_path_ambiguous" => "no-menu-item",
         "invalid_element_token" or "stale_element_token" or "stale_revision" => "stale",
         "screen_locked" => "locked",

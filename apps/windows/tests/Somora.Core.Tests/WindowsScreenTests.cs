@@ -19,10 +19,14 @@ public class WindowsScreenTests
         for (var folder = new DirectoryInfo(AppContext.BaseDirectory); folder is not null; folder = folder.Parent)
         {
             var tools = Path.Combine(folder.FullName, "Tools");
-            if (File.Exists(Path.Combine(folder.FullName, "Somora.slnx"))) return Directory.Exists(tools) ? Directory.EnumerateFiles(tools, "cua-driver.exe", SearchOption.AllDirectories).FirstOrDefault() : null;
+            // The newest, when an older one is still there from before.
+            if (File.Exists(Path.Combine(folder.FullName, "Somora.slnx"))) return Directory.Exists(tools) ? Directory.EnumerateFiles(tools, "cua-driver.exe", SearchOption.AllDirectories).OrderByDescending(VersionOf).FirstOrDefault() : null;
         }
         return null;
     }
+
+    private static Version VersionOf(string program) =>
+        Version.TryParse(System.Text.RegularExpressions.Regex.Match(program, @"cua-driver-rs-(\d+\.\d+\.\d+)").Groups[1].Value, out var version) ? version : new Version(0, 0);
 
     [WindowsFact]
     public void Programs()

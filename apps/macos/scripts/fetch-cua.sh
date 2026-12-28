@@ -4,8 +4,8 @@
 # rest of the archive. Not in the repository.
 set -e
 cd "${0:A:h}/.."
-version=0.79.3
-sum=9c9e7b97acdd25d3a5f524146fe13177899cff19b5ffe034ea03d8dc87cb585f
+version=0.87.0
+sum=41ecbd3418a905c92624c11514ace06728181fbd5d5fde3b46d3e68d311a435a
 name=cua-driver-rs-$version-darwin-arm64
 [[ -x Tools/cua-driver && "$(<Tools/cua-version 2>/dev/null)" == $version ]] && exit 0
 work=$(mktemp -d)

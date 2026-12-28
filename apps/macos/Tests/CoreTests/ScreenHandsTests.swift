@@ -3,7 +3,7 @@ import Testing
 @testable import SomoraCore
 
 /// The hands of agents on the screen, against a stand-in for cua-driver
-/// that answers as 0.79.3 does: snapshots, stale addresses, outcomes.
+/// that answers as 0.87.0 does: snapshots, stale addresses, outcomes.
 @Suite(.timeLimit(.minutes(1))) struct ScreenHands {
     /// The person, as the tests need them.
     final class Person: @unchecked Sendable {
@@ -101,7 +101,9 @@ import Testing
         await #expect(throws: DeviceFailure("stopped")) { try await screen.act(act("press", keys: "return"), who: ada) }
         let (pressed, _) = try await screen.act(act("press", keys: "cmd+s"), who: bob)
         #expect(pressed.outcome == "sent" && pressed.app == "Forms")
-        #expect(asked(root).contains(#""keys":["cmd","s"]"#))
+        // A chord through press_key: Cua 0.86 has no `hotkey` any more.
+        #expect(asked(root).contains(#""modifiers":["cmd"]"#) && asked(root).contains(#""key":"s""#))
+        #expect(!asked(root).contains(#""name":"hotkey""#))
         await screen.stop()
     }
 

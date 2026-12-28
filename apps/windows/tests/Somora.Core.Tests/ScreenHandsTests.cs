@@ -123,8 +123,15 @@ public sealed class ScreenHandsTests : IDisposable
         await Refused("stopped", null, () => Do(Act("press", keys: "return")));
         var pressed = await Do(Act("press", keys: "cmd+s"), bob);
         Assert.Equal(("sent", "Forms"), (pressed.Outcome, pressed.App));
+        // A chord through press_key: Cua 0.86 has no `hotkey` any more.
         Assert.Contains("""
-            "keys":["ctrl","s"]
+            "modifiers":["ctrl"]
+            """, Asked);
+        Assert.Contains("""
+            "key":"s"
+            """, Asked);
+        Assert.DoesNotContain("""
+            "name":"hotkey"
             """, Asked);
     }
 

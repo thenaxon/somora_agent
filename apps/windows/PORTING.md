@@ -488,11 +488,12 @@ In the project that means removing `WindowsPackageType` and adding a manifest.
 
 ## Screen
 
-The level "Files, commands and screen" works through Cua Driver 0.79.3, the version of the Mac
+The level "Files, commands and screen" works through Cua Driver 0.87.0, the version of the Mac
 app, in its build for Windows. The rules are the Mac's, and so are the requests, answers,
-limits and time limits. What Windows and Cua's Windows build make different is below. **None of
-it has run on Windows yet**: "read" means read in Cua's source at this version, "assumed" that
-only a try can tell.
+limits and time limits. What Windows and Cua's Windows build make different is below. It has
+run on Windows 11 (x64) with this version, through the desktop tests in
+`WindowsScreenTests` and by an agent in Notepad. Where a point below says "read", it was read
+in Cua's source at this version; "assumed" means only a try can tell.
 
 **The driver**
 
@@ -505,10 +506,9 @@ only a try can tell.
 - **It is a child of the app**, spoken to over its pipes, as on a Mac. Nothing goes to
   Cua's makers: telemetry and the look for updates are switched off.
 - **"Quit somora" waits up to 1.5 seconds for it to end**, so that an update finds its file free.
-- **Cua refuses a request with a name it does not know**, so `screenshot_format`, which only its
-  Mac build has, is not sent. Its pictures are PNG here; the app makes JPEG of them with GDI+,
-  a part of Windows, at quality 85 (Cua's own on a Mac is not known here). If that fails the
-  PNG goes, with its own `mime`.
+- **Pictures are asked for as JPEG** (`screenshot_format`, which Cua's Windows build knows since
+  0.86), as on a Mac. A PNG that still comes is made JPEG by the app with GDI+, a part of
+  Windows, at quality 85; if that fails the PNG goes, with its own `mime`.
 - **Kinds of elements** are those of UI Automation. The app gives them the names a Mac has for them
   (`Edit` is `AXTextField`, `ComboBox` is `AXPopUpButton`), because its rules and the server's
   words go by those. The marks of check boxes come from `selected`.

@@ -213,10 +213,12 @@ actor CuaDriver {
     /// A press with a mouse button, once or twice, on an element or at a
     /// point. `front`: the window comes forward for it and goes back.
     func press(_ window: Window, element: Token?, at point: Point?, button: String = "left", count: Int = 1, modifiers: [String] = [], front: Bool) async throws -> Outcome {
-        let tool = button == "right" ? "right_click" : count == 2 ? "double_click" : "click"
         var arguments = target(window, element, point, front)
+        // One tool for every press since Cua 0.86.
+        if button != "left" { arguments["button"] = button }
+        if count != 1 { arguments["count"] = count }
         if !modifiers.isEmpty { arguments["modifier"] = modifiers }
-        return try await hand(tool, arguments, front: front)
+        return try await hand("click", arguments, front: front)
     }
 
     /// Text where the element is, or where the window has its focus.
@@ -237,12 +239,10 @@ actor CuaDriver {
     /// One key, with modifiers or without: "return", "cmd+s".
     func key(_ window: Window, element: Token?, key: String, modifiers: [String], front: Bool) async throws -> Outcome {
         var arguments = target(window, element, nil, front)
-        if modifiers.isEmpty {
-            arguments["key"] = key
-            return try await hand("press_key", arguments, front: front)
-        }
-        arguments["keys"] = modifiers + [key]
-        return try await hand("hotkey", arguments, front: front)
+        arguments["key"] = key
+        // Chords too since Cua 0.86, which has no `hotkey` any more.
+        if !modifiers.isEmpty { arguments["modifiers"] = modifiers }
+        return try await hand("press_key", arguments, front: front)
     }
 
     /// A web page's dropdown, in front and in one call so that the window
