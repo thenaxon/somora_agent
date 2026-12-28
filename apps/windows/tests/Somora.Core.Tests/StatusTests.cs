@@ -37,7 +37,7 @@ public class Status
             Stand = new Stand(path => path switch
             {
                 "/auth/status" => (200, """{"auth":"off"}"""),
-                "/version" => (200, """{"version":"2026.1224.2"}"""),
+                "/version" => (200, """{"version":"2026.1229.1"}"""),
                 "/activity/stream" => (200, "event: status\ndata: {}\n\n" + Events),
                 "/sessions" => (200, Sessions),
                 "/agents" => (200, Agents),

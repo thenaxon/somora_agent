@@ -127,7 +127,7 @@ public class Connecting
     {
         "/auth/status" => (200, """{"auth":"key","signedIn":false}"""),
         "/auth/login" => (200, """{"ok":true}"""),
-        "/version" => (200, """{"version":"2026.1224.2"}"""),
+        "/version" => (200, """{"version":"2026.1229.1"}"""),
         "/activity/stream" => (200, "event: status\ndata: {}\n\n"),
         _ => (404, ""),
     };
@@ -139,7 +139,7 @@ public class Connecting
         using var client = new ServerClient(server, "abc-123", stand);
         Assert.Equal("token", (await client.SignIn())!.Value);
         Assert.Equal(["GET /auth/status Bearer abc-123", """POST /auth/login Bearer abc-123 {"key":"abc-123"}"""], stand.Asked);
-        Assert.Equal("2026.1224.2", await client.Version());
+        Assert.Equal("2026.1229.1", await client.Version());
     }
 
     [Fact]
@@ -227,7 +227,7 @@ public class Connecting
     [Fact]
     public async Task ServerTooOld()
     {
-        Assert.Equal(["2026.1201.1 < 2026.1221.4"], await Follow(new Stand(path => path == "/version" ? (200, """{"version":"2026.1201.1"}""") : Usual(path)), t => t.Count > 0));
-        Assert.Equal(["- < 2026.1221.4"], await Follow(new Stand(path => path == "/version" ? (404, "") : Usual(path)), t => t.Count > 0));
+        Assert.Equal(["2026.1201.1 < 2026.1229.1"], await Follow(new Stand(path => path == "/version" ? (200, """{"version":"2026.1201.1"}""") : Usual(path)), t => t.Count > 0));
+        Assert.Equal(["- < 2026.1229.1"], await Follow(new Stand(path => path == "/version" ? (404, "") : Usual(path)), t => t.Count > 0));
     }
 }

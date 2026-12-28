@@ -53,7 +53,7 @@ installer offers the same.
 
 ## Sign in
 
-The app needs a somora server of version 2026.1221.4 or later. It asks
+The app needs a somora server of version 2026.1229.1 or later. It asks
 for the server's address and its key. On the server, `somora key` shows
 the key. The link from `somora key link` can be pasted as the address;
 it carries the key. The key is kept in a file only you can read,
@@ -102,9 +102,8 @@ PowerShell afterwards. That cannot be undone.
 **Use This PC with Agents…** in the tray's menu pairs the PC with the
 server. Agents then see it as a [resource](resources.md) under the name
 you give it, beside the SSH resources, and use the same tools. It needs
-no SSH access to the PC and works while the app runs. Pairing needs a
-server of version 2026.1229.1 or later. Once the PC is paired, the entry
-is called **This PC…** and opens the same window.
+no SSH access to the PC and works while the app runs. Once the PC is
+paired, the entry is called **This PC…** and opens the same window.
 
 You decide in that window what agents may use, for all of them at once:
 

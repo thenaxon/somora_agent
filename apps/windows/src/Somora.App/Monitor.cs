@@ -18,7 +18,7 @@ internal sealed class Monitor(ServerClient client)
 
     /// <summary>The oldest server this app works with. Raised only when the app starts to
     /// use something a server must have.</summary>
-    public const string MinimumServer = "2026.1221.4";
+    public const string MinimumServer = "2026.1229.1";
 
     private State current = new State.Connecting();
     public State Current
