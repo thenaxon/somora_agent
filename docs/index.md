@@ -33,7 +33,7 @@ takes about ten minutes. [Setup](setup.md) explains each step.
 
 | I want to … | Open |
 |---|---|
-| chat from the browser or the phone | [Setup](setup.md#https-via-tailscale) for HTTPS, or run `somora setup access`. Then [Web client](web.md), [Mobile app](mobile.md) and [Mac app](mac-app.md). |
+| chat from the browser or the phone | [Setup](setup.md#https-via-tailscale) for HTTPS, or run `somora setup access`. Then [Web client](web.md), [Mobile app](mobile.md), [Mac app](mac-app.md) and [Windows app](windows-app.md). |
 | add a provider or a model | [Setup](setup.md#connect-models) and [Models](models.md) |
 | create another agent | [Agents](agents.md) |
 | have my agents know who is who | [Team](team.md) |
@@ -98,6 +98,7 @@ takes about ten minutes. [Setup](setup.md) explains each step.
 | [Web client](web.md) | Browser client | The desktop in the browser, window by window |
 | [Mobile app](mobile.md) | Mobile PWA | Installing on the phone, sessions and model, what it can and cannot do |
 | [Mac app](mac-app.md) | Mac app | Chats in Mac windows, notifications, installing somora from the app, the Mac as a machine for agents, updates |
+| [Windows app](windows-app.md) | Windows app | Chats in Windows windows, notifications, the PC as a machine for agents, updates |
 | [TUI display](display.md) | Terminal client | What the terminal client shows, and every slash command |
 | [Voice](voice.md) | Dictation and spoken replies | The microphone in web and mobile, optional spoken answers |
 | [Realtime voice](realtime-voice.md) | Talking to an agent | A standing call you can interrupt: the voice talks, the agent knows |

@@ -73,7 +73,7 @@ holds until the connection closes.
 
 | | On Windows |
 |---|---|
-| Paths | `C:/Users/karl/x`, `C:\Users\karl\x` and paths relative to the home or `workspace` all work; `/x` is on the drive of the home. Results show paths as `/C:/Users/karl/x`. Symbolic links are followed. A path through a junction (a folder link such as `C:\Documents and Settings`) is refused, because its file server does not say where it leads: use the folder it points to. Network paths (`\\server\share`) are not reached. |
+| Paths | `C:/Users/karl/x`, `C:\Users\karl\x` and paths relative to the home or `workspace` all work; `/x` is on the drive of the home. Results show paths as `C:/Users/karl/x`. Symbolic links are followed. A path through a junction (a folder link such as `C:\Documents and Settings`) is refused, because its file server does not say where it leads: use the folder it points to. Network paths (`\\server\share`) are not reached. |
 | `exec` | runs in the shell set there. Write PowerShell, not sh: `&&` and `\|\|` do not exist in Windows PowerShell 5.1. Output comes as UTF-8. When a command fails, the result says which shell it ran in. |
 | `exec` in cmd with `cwd` | `%CD%` in the command still names the folder cmd started in: cmd replaces variables before the folder changes. |
 | `exec` with `background: true` | not available. Start a long job there yourself, e.g. with `Start-Process`. |
@@ -120,6 +120,12 @@ all access at once and keeps a log of what agents did.
 | The line breaks | A running command is stopped, and the error says that it may have run partly. Background jobs and tmux sessions run on. |
 | The same Mac over SSH too | Both are separate resources. `resource_list` says so with `same_machine_as`. |
 | `allowBlocked` | Does not exist here: the blocked commands stay blocked. |
+
+**A Windows PC** pairs the same way, with **Use This PC with Agents…**
+in the [Windows app](windows-app.md). Commands run in Windows
+PowerShell 5.1, also in the background; paths and closed places are as
+on a [Windows machine](#a-windows-machine), and there is no tmux.
+`resource_list` shows its `system` and a `note` on what differs.
 
 **"On my Mac".** A message you write in the app on a paired Mac carries a
 short line for the agent, for example `Sent from the person's Mac,

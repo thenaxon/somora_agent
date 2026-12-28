@@ -64,6 +64,14 @@ export class ClientStore {
     return Object.keys(this.clients);
   }
 
+  /** How many are paired, Macs and Windows PCs apart (the update check
+   *  sends both). One whose system is not known counts as a Mac. */
+  counts(): { macs: number; windows: number } {
+    const ids = this.ids();
+    const windows = ids.filter((id) => this.get(id)?.os?.startsWith('Windows')).length;
+    return { macs: ids.length - windows, windows };
+  }
+
   get(id: string): ClientRecord | undefined {
     return Object.hasOwn(this.clients, id) ? this.clients[id] : undefined;
   }

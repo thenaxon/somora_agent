@@ -219,6 +219,14 @@ there with the rights of the person who is logged in.
 | The line | Only over `https://`, Tailscale, or on the same machine. The pairing's secret opens this line and nothing else. |
 | The log | The app writes down which agent did what, without file contents or output. |
 
+A Windows PC paired through the [Windows app](windows-app.md) has the
+same protections. Pause there is Ctrl+Alt+End, commands run in Windows
+PowerShell, and the closed paths hold in every spelling Windows accepts,
+as on a [Windows resource](resources.md#a-windows-machine). What follows
+about a Mac holds for the PC too: Windows' own security prompts take the
+place of macOS's, and windows of programs that run as administrator stay
+closed to agents.
+
 **Files and commands means everything that person can do on the Mac.**
 Blocked commands and closed paths prevent accidents there as they do on
 the host. The name of the agent in the log is what the server says: it is

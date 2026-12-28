@@ -407,8 +407,9 @@ log as `update.available`. `somora update` itself asks npm.
 The request is a plain `GET https://somora.ai/api/latest-version`. It
 has no body and no identifier. Its `User-Agent` names the somora
 version, the operating system, the Node.js version, the CPU type and
-how many Macs are paired through the somora app, for example
-`somora/2026.1221.4 (linux; node/22.23.5; x64; server; clients=1)`.
+how many Macs and Windows PCs are paired through the somora app, for
+example
+`somora/2026.1221.4 (linux; node/22.23.5; x64; server; clients=1; windows=0)`.
 
 The answer is `{"version": "…", "note": "…"}`. The note is an optional
 sentence to all installs, 500 characters at most. It appears in the
@@ -433,6 +434,9 @@ https://somora.ai/api/mac/appcast.xml`, with a `User-Agent` such as
 counts app installations from it the same way. The app asks once
 whether to look by itself; **somora > Check for Updates Automatically**
 turns it on or off later. **Check for Updates…** looks once, now.
+The [Windows app](windows-app.md) does the same with `GET
+https://somora.ai/api/windows/appcast.xml` and a `User-Agent` such as
+`somora-windows/0.1.0 (Windows 10.0.26300; x64)`.
 
 `somora telemetry show` prints the request as it would be sent, why the
 check is on or off, and when it last ran. `updateCheck.endpoint` points

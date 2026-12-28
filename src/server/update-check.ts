@@ -61,11 +61,19 @@ export function resolveUpdateCheckReason(configEnabled: boolean, env: NodeJS.Pro
   return 'enabled';
 }
 
-/** `somora/2026.1221.4 (linux; node/22.23.5; x64; server; clients=2)`.
- *  `clients` (Macs paired through the app) only for the server, always
- *  last: somora.ai parses this exact shape. */
-export function buildUserAgent(version: string, surface: UpdateSurface, p: { platform: string; node: string; arch: string } = { platform: process.platform, node: process.versions.node, arch: process.arch }, clients?: number): string {
-  const paired = surface === 'server' && clients !== undefined ? `; clients=${Math.max(0, Math.trunc(clients))}` : '';
+/** Machines paired through the somora app, by kind. */
+export interface PairedCount {
+  macs: number;
+  windows: number;
+}
+
+/** `somora/2026.1221.4 (linux; node/22.23.5; x64; server; clients=2; windows=1)`.
+ *  `clients` (Macs paired through the app) and `windows` (Windows PCs)
+ *  only for the server, both always and in this order, at the end:
+ *  somora.ai parses this exact shape. */
+export function buildUserAgent(version: string, surface: UpdateSurface, p: { platform: string; node: string; arch: string } = { platform: process.platform, node: process.versions.node, arch: process.arch }, clients?: PairedCount): string {
+  const n = (x: number) => Math.max(0, Math.trunc(x));
+  const paired = surface === 'server' && clients !== undefined ? `; clients=${n(clients.macs)}; windows=${n(clients.windows)}` : '';
   return `somora/${version} (${p.platform}; node/${p.node}; ${p.arch}; ${surface}${paired})`;
 }
 
@@ -103,7 +111,7 @@ export function isDue(state: UpdateCheckState, now: number = Date.now()): boolea
   return true;
 }
 
-export function statusFrom(args: { version: string; configEnabled: boolean; endpoint: string; surface: UpdateSurface; state: UpdateCheckState; env?: NodeJS.ProcessEnv; clients?: () => number }): UpdateCheckStatus {
+export function statusFrom(args: { version: string; configEnabled: boolean; endpoint: string; surface: UpdateSurface; state: UpdateCheckState; env?: NodeJS.ProcessEnv; clients?: () => PairedCount }): UpdateCheckStatus {
   const reason = resolveUpdateCheckReason(args.configEnabled, args.env);
   const latest = args.state.latestVersion ?? null;
   return {
@@ -124,8 +132,9 @@ export interface UpdateCheckerOpts {
   statePath: string;
   configEnabled: boolean;
   surface: UpdateSurface;
-  /** Macs paired through the app, sent as `clients=` (server only). */
-  clients?: () => number;
+  /** Machines paired through the app, sent as `clients=` (Macs) and
+   *  `windows=` (server only). */
+  clients?: () => PairedCount;
   log: { info(o: Record<string, unknown>): void; warn(o: Record<string, unknown>): void };
   fetchImpl?: typeof fetch;
   env?: NodeJS.ProcessEnv;

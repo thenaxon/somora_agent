@@ -666,8 +666,8 @@ function updateStatus(): UpdateCheckStatus {
   } catch {
     /* no config yet — defaults */
   }
-  // The server sends the request: show its line, with the paired Macs.
-  const clients = () => { try { return new ClientStore(join(SOMORA_HOME, 'clients.json')).ids().length; } catch { return 0; } };
+  // The server sends the request: show its line, with the paired Macs and PCs.
+  const clients = () => { try { return new ClientStore(join(SOMORA_HOME, 'clients.json')).counts(); } catch { return { macs: 0, windows: 0 }; } };
   return statusFrom({ version: SOMORA_VERSION, configEnabled: enabled, endpoint, surface: 'server', clients, state: readState(join(SOMORA_HOME, 'update-check.json')) });
 }
 
