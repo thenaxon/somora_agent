@@ -23,12 +23,13 @@ done
 if [[ ${SIGN:-} == developer-id ]]; then
   [[ -f $DEVID_KEYCHAIN ]] || { echo "no Developer ID keychain: $DEVID_KEYCHAIN" >&2; exit 1; }
   security unlock-keychain -p "$(<"$DEVID_PASSWORD")" "$DEVID_KEYCHAIN"
-  # codesign builds the chain to Apple's root from the search list only:
-  # the keychain joins it for this build and the list is put back after.
-  # No --keychain: since macOS 27.3.1 codesign then fails (errSecInternalComponent).
+  # codesign builds the chain to Apple's root from the search list only,
+  # and fails (errSecInternalComponent) when a locked keychain is in it, as
+  # the login keychain can be in an SSH session: for this build the
+  # list is this keychain alone, and it is put back after.
   saved=("${(@f)$(security list-keychains -d user | sed -e 's/^ *"//' -e 's/"$//')}")
   trap 'security list-keychains -d user -s "${saved[@]}"' EXIT
-  security list-keychains -d user -s "${saved[@]}" "$DEVID_KEYCHAIN"
+  security list-keychains -d user -s "$DEVID_KEYCHAIN"
   sign=(codesign --force --options runtime --timestamp --sign "$DEVID_NAME")
 elif [[ -f $SIGN_KEYCHAIN ]]; then
   security unlock-keychain -p "$(<"$SIGN_PASSWORD")" "$SIGN_KEYCHAIN"

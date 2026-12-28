@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         menuBar.onSession = { [weak self] ref in self?.windows?.openChat(ref) }
         menuBar.onDesktop = { [weak self] in self?.showDesktop(nil) }
         menuBar.onConnect = { [weak self] in self?.connectToServer(nil) }
+        menuBar.onRemoveHere = { Task { await InstallHere.confirmAndRemove() } }
         menuBar.onDevice = { [weak self] in self?.useThisMac(nil) }
         menuBar.onActivity = { [weak self] in self?.showActivity(nil) }
         self.menuBar = menuBar

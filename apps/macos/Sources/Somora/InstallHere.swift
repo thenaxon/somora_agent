@@ -62,4 +62,57 @@ enum InstallHere {
         }
         return nil
     }
+
+    // MARK: Remove
+
+    /// The LaunchAgent the installer (`somora init`) wrote: somora is set up on this Mac.
+    static let service = URL.homeDirectory.appending(path: "Library/LaunchAgents/ai.somora.server.plist")
+    static var isInstalled: Bool { FileManager.default.fileExists(atPath: service.path(percentEncoded: false)) }
+
+    /// "Remove somora from this Mac": the server stops and no longer starts at login (its
+    /// LaunchAgent goes; `somora init` writes it again). Its files stay, the agents' data
+    /// among them: deleting them is the person's step. Returns what went wrong, or nil.
+    static func remove() async -> String? {
+        let job = "gui/\(getuid())/ai.somora.server"
+        if launchctl(["print", job]) == 0 {
+            _ = launchctl(["bootout", job])
+            // bootout returns before the job is gone.
+            for _ in 0..<40 where launchctl(["print", job]) == 0 { try? await Task.sleep(for: .milliseconds(250)) }
+            if launchctl(["print", job]) == 0 { return "The server did not stop. Try somora server stop in Terminal." }
+        }
+        do { try FileManager.default.removeItem(at: service) } catch { return "The server stopped, but its LaunchAgent stays: \(error.localizedDescription)" }
+        return nil
+    }
+
+    private static func launchctl(_ arguments: [String]) -> Int32 {
+        let process = Process()
+        process.executableURL = URL(filePath: "/bin/launchctl")
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return -1 }
+        process.waitUntilExit()
+        return process.terminationStatus
+    }
+
+    /// Asks first, and says what went wrong.
+    static func confirmAndRemove() async {
+        let alert = NSAlert()
+        alert.messageText = "Remove somora from this Mac?"
+        alert.informativeText = """
+            The somora server on this Mac stops and no longer starts when you log in. Its files stay, with your agents' memory and sessions: Install somora on this Mac… brings it back as it was.
+
+            To delete everything, remove ~/.somora and run npm uninstall -g somora in Terminal afterwards. That cannot be undone.
+            """
+        alert.addButton(withTitle: "Remove")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard let problem = await remove() else { return }
+        log.error("not removed: \(problem, privacy: .public)")
+        let failed = NSAlert()
+        failed.messageText = "somora was not removed"
+        failed.informativeText = problem
+        failed.runModal()
+    }
 }

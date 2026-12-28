@@ -9,6 +9,7 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
     var onSession: (SessionRef) -> Void = { _ in }
     var onDesktop: () -> Void = {}
     var onConnect: () -> Void = {}
+    var onRemoveHere: () -> Void = {}
     var onDevice: () -> Void = {}
     var onActivity: () -> Void = {}
 
@@ -113,6 +114,8 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
         menu.items.last?.state = OpenAtLogin.isOn ? .on : .off
         add(to: menu, "Show Desktop", #selector(showDesktop))
         add(to: menu, "Connect to Server…", #selector(connect))
+        // Only where somora is set up on this Mac.
+        if InstallHere.isInstalled { add(to: menu, "Remove somora from this Mac…", #selector(removeHere)) }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit somora", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
     }
@@ -158,6 +161,7 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
     @objc private func openSession(_ sender: NSMenuItem) { (sender.representedObject as? SessionRef).map(onSession) }
     @objc private func showDesktop() { onDesktop() }
     @objc private func connect() { onConnect() }
+    @objc private func removeHere() { onRemoveHere() }
     @objc private func showDevice() { onDevice() }
     @objc private func showActivity() { onActivity() }
     @objc private func toggleLogin() { OpenAtLogin.toggle() }

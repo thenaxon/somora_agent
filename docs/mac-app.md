@@ -70,6 +70,13 @@ the key from `~/.somora/server.key` and connects by itself. When the
 assistant ends without starting somora, because no model was chosen
 yet, run `somora setup` in Terminal again.
 
+**Remove somora from this Mac…** in the menu bar's menu, shown when
+somora is set up on this Mac, stops the server and keeps it from
+starting at login. Its files stay, with your agents' memory and
+sessions; installing again brings it back as it was. To delete
+everything, remove `~/.somora` and run `npm uninstall -g somora`
+afterwards. That cannot be undone.
+
 ## Use this Mac with agents
 
 **somora > Use This Mac with Agents…** pairs the Mac with the server.
