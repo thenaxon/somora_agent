@@ -16,10 +16,13 @@ import { join, posix } from 'node:path';
 import { Client, type ConnectConfig, type SFTPWrapper } from 'ssh2';
 import type { SshResource } from '../config/types.ts';
 import { logger } from '../server/logger.ts';
+import { isWindowsHome, type Platform, SHELL_PROBE, UNIX, windowsFromProbe } from '../machines/platform.ts';
+import { remoteExec } from './exec.ts';
 import { verifyHostKey } from './known-hosts.ts';
 
 const READY_TIMEOUT_MS = 15_000;
 const KEEPALIVE_INTERVAL_MS = 30_000;
+const HOME_TIMEOUT_MS = 10_000;
 let IDLE_TIMEOUT_MS = 5 * 60_000;
 export function setIdleTimeoutForTests(ms: number): void {
   IDLE_TIMEOUT_MS = ms;
@@ -45,6 +48,16 @@ interface PooledConnection {
   home?: string;
   /** In-flight home-resolution promise, dedupe concurrent callers. */
   homeP?: Promise<string>;
+  /** Which system and shell are there (getResourcePlatform), with its
+   *  in-flight promise. */
+  platform?: Platform;
+  platformP?: Promise<Platform>;
+  /** SFTP failed when the platform was asked; logged once. */
+  platformUnknownLogged?: boolean;
+  /** SFTP did not answer in time: until then it is not asked again on
+   *  this connection, so no stalled channels pile up on it. */
+  homeQuietUntil?: number;
+  homeError?: Error;
   /** Who is using it right now (a running command, an open terminal, an
    *  external agent's ACP channel): while any hold is out, the idle timer
    *  does not close the connection. */
@@ -302,13 +315,42 @@ export async function getResourceHome(
   const entry = pool.get(resourceName);
   if (!entry) throw new Error(`ssh: connection vanished for '${resourceName}'`);
   if (entry.home) return entry.home;
+  if (entry.homeError && Date.now() < (entry.homeQuietUntil ?? 0)) throw entry.homeError;
   if (entry.homeP) return entry.homeP;
   entry.homeP = new Promise<string>((resolve, reject) => {
+    // A server that takes the connection but never answers for SFTP must
+    // not hold every command up (getResourcePlatform asks this first). The
+    // connection stays (terminals and commands on it go on); SFTP is not
+    // asked again on it for a minute, and a channel that opens late is
+    // closed then.
+    let open: SFTPWrapper | null = null;
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      open?.end();
+      entry.homeError = new Error(`ssh: '${resourceName}' did not answer for SFTP within ${HOME_TIMEOUT_MS / 1000} s`);
+      entry.homeQuietUntil = Date.now() + 60_000;
+      reject(entry.homeError);
+    }, HOME_TIMEOUT_MS);
+    // A server without SFTP (or one failing now) is not asked again on
+    // this connection for a minute: each try may leave a channel open.
+    const failed = (err: Error) => {
+      entry.homeError = err;
+      entry.homeQuietUntil = Date.now() + 60_000;
+      reject(err);
+    };
     client.sftp((err, sftp: SFTPWrapper) => {
-      if (err) return reject(err);
+      if (err) {
+        clearTimeout(timer);
+        return failed(err);
+      }
+      if (late) return sftp.end();
+      open = sftp;
       sftp.realpath('.', (rpErr, abs) => {
+        clearTimeout(timer);
         sftp.end();
-        if (rpErr) return reject(rpErr);
+        if (late) return;
+        if (rpErr) return failed(rpErr);
         const home = posix.normalize(String(abs));
         entry.home = home;
         logger.info({ msg: 'ssh.home_resolved', resource: resourceName, home });
@@ -319,6 +361,51 @@ export async function getResourceHome(
     entry.homeP = undefined;
   });
   return entry.homeP;
+}
+
+/** The system the resource was found to be on its open connection, if it
+ *  was asked already: for hints that must not connect again. */
+export function knownResourcePlatform(resourceName: string): Platform | null {
+  return pool.get(resourceName)?.platform ?? null;
+}
+
+/**
+ * Which system the resource is, once per connection: Windows when its
+ * SFTP server names the home `/C:/…`, and then which shell runs commands
+ * there (machines/platform.ts).
+ */
+export async function getResourcePlatform(resourceName: string, resource: SshResource): Promise<Platform> {
+  // Without SFTP there (a server with the subsystem off, or it failing
+  // this once) there is no home to tell by: commands go as on Unix, as
+  // before Windows was known, and the next call asks again.
+  const home = await getResourceHome(resourceName, resource).catch((err: Error) => {
+    const entry = pool.get(resourceName);
+    if (!entry || entry.closed) throw err;
+    if (!entry.platformUnknownLogged) logger.warn({ msg: 'ssh.platform_unknown', resource: resourceName, err: err.message });
+    entry.platformUnknownLogged = true;
+    return null;
+  });
+  if (home === null) return UNIX;
+  const entry = pool.get(resourceName);
+  if (!entry) throw new Error(`ssh: connection vanished for '${resourceName}'`);
+  if (entry.platform) return entry.platform;
+  if (!isWindowsHome(home)) return (entry.platform = UNIX);
+  if (entry.platformP) return entry.platformP;
+  entry.platformP = entry.readyP
+    .then((client) => remoteExec(client, SHELL_PROBE, { timeoutMs: 15_000 }))
+    .then((r) => {
+      // Only an answer that names the shell is kept; a slow or failed one
+      // is asked again with the next call.
+      const platform = r.code === 0 ? windowsFromProbe(r.stdout) : null;
+      if (!platform) throw new Error(`ssh: '${resourceName}' is Windows, but its shell did not say which it is (exit ${r.code}: ${(r.stdout + r.stderr).trim().slice(0, 200)})`);
+      entry.platform = platform;
+      logger.info({ msg: 'ssh.platform_resolved', resource: resourceName, ...platform });
+      return platform;
+    })
+    .finally(() => {
+      entry.platformP = undefined;
+    });
+  return entry.platformP;
 }
 
 /**

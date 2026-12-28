@@ -12,7 +12,7 @@
 // daemon over short ssh connections. Network blip between calls
 // = no problem; the session keeps running on the remote.
 
-import { agentMachine, expandPath, type Machine } from '../../machines/index.ts';
+import { agentMachine, expandPath, type Machine, platformOf } from '../../machines/index.ts';
 import { logger } from '../../server/logger.ts';
 import { AGENT_PANE_SIZE, fixWindowSize } from './local.ts';
 import { REMOTE_PATH_PREFIX } from '../../tmux/remote-sessions.ts';
@@ -74,6 +74,9 @@ async function runRemoteTmux(
       `tmux: target '${target}' is not a configured resource (or denied for this agent). ` +
         `Use resource_list to see available targets.`,
     );
+  }
+  if ((await platformOf(there.machine)).os === 'windows') {
+    return { ok: false, exit_code: null, stdout: '', stderr: `'${target}' is Windows: there is no tmux there. Use exec for commands.` };
   }
   const r = await there.machine.run(REMOTE_PATH_PREFIX + (typeof command === 'string' ? command : await command(there.machine)), { timeoutMs });
   // 127: the shell did not find it.

@@ -245,6 +245,8 @@ const HARD_BLACKLIST: ReadonlyArray<BlacklistEntry> = [
 
   // ── Obvious credential exfiltration ──
   { pattern: /\bcat\s+[^|;&]*\.ssh\/id_(rsa|ed25519|ecdsa|dsa)(?!\.pub)\b/, reason: 'reading private SSH key' },
+  // The same on Windows (cmd, PowerShell): any case, either slash.
+  { pattern: /(^|[\s;&|(])(type|gc|cat|get-content)\s+[^|;&]*\.ssh[\\/]+id_(rsa|ed25519|ecdsa|dsa)(?!\.pub)\b/i, reason: 'reading private SSH key' },
 
   // ── Untrusted remote-fetch + execute ──
   { pattern: /\bcurl\s+[^|]*\|\s*(bash|sh|zsh|ksh|dash)\b/, reason: 'curl | sh (untrusted remote exec)' },

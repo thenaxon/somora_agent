@@ -9,7 +9,8 @@ import type { ClientInfo } from '../../clients/hub.ts';
 import { clientInfos } from '../../clients/relay.ts';
 import type { ClientResource } from '../../config/types.ts';
 import { clientMachine, type Caller } from '../../machines/client.ts';
-import { machineOf } from '../../machines/index.ts';
+import { machineOf, platformOf } from '../../machines/index.ts';
+import { platformNote, probeCommand } from '../../machines/platform.ts';
 import type { ToolDefinition } from '../types.ts';
 import { resolveVisibleResourceFresh, visibleResourcesForAgentFresh } from './visibility.ts';
 
@@ -128,6 +129,8 @@ interface TestOutput {
   whoami?: string;
   hostnameRemote?: string;
   uname?: string;
+  /** Only when it is not Unix: what to write there. */
+  system?: string;
   ms: number;
   error?: string;
 }
@@ -137,7 +140,7 @@ export const resourceTest: ToolDefinition<z.infer<typeof TestInput>> = {
   toolset: 'memory',
   description:
     'Probe a remote resource for reachability. Over SSH it connects (cached if previously open) and ' +
-    'runs a tiny diagnostic command (`whoami; hostname; uname -srm; uptime -p`); a paired machine ' +
+    'runs a tiny diagnostic command (`whoami; hostname; uname -srm; uptime -p`; on Windows `system` says which shell exec runs in there); a paired machine ' +
     'tells the same about itself, and what agents may do there. Use before running file_* / exec tools against an unfamiliar target — surfaces ' +
     'auth/network errors with a clear message instead of letting the actual workload tool fail.',
   inputSchema: TestInput,
@@ -165,12 +168,12 @@ export const resourceTest: ToolDefinition<z.infer<typeof TestInput>> = {
     const caller = { agent: ctx.agent, ...(ctx.session ? { session: ctx.session } : {}) };
     if (resource.type === 'client') return testClient(input.name, resource, caller, start);
     try {
-      const result = await machineOf(input.name, resource, caller).run(
-        // POSIX-portable. uptime -p is GNU-specific; we ignore non-zero
-        // for the uptime line since some BSDs don't have -p.
-        'whoami && hostname && uname -srm && (uptime -p 2>/dev/null || uptime)',
-        { timeoutMs: 10_000 },
-      );
+      const machine = machineOf(input.name, resource, caller);
+      const platform = await platformOf(machine);
+      // On Unix POSIX-portable: uptime -p is GNU-specific, without it the
+      // plain one. Windows has neither uname nor uptime.
+      const result = await machine.run(probeCommand(platform), { timeoutMs: 10_000 });
+      const system = platformNote(platform);
       const lines = result.stdout.split('\n').map((l) => l.trim()).filter(Boolean);
       logger.info({
         msg: 'tool.resource_test',
@@ -187,7 +190,8 @@ export const resourceTest: ToolDefinition<z.infer<typeof TestInput>> = {
         whoami: lines[0],
         hostnameRemote: lines[1],
         uname: lines[2],
-        uptime: lines.slice(3).join(' '),
+        ...(lines.length > 3 ? { uptime: lines.slice(3).join(' ') } : {}),
+        ...(system ? { system } : {}),
         ms: Date.now() - start,
         ...(result.code === 0
           ? {}

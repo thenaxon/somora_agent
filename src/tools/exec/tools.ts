@@ -598,7 +598,7 @@ export const exec: ToolDefinition<z.infer<typeof ExecInput>, ExecResult> = {
     });
     const rfitted = fitExecOutput(rr.stdout, rr.stderr);
     const rsaved = await saveShortenedStreams(ctx.agent, rr, rfitted.shortened);
-    const rhint = [rfitted.hint, rsaved.hint].filter(Boolean).join(' ');
+    const rhint = [rr.note, rfitted.hint, rsaved.hint].filter(Boolean).join(' ');
     return {
       ok: rr.exit_code === 0,
       background: false,

@@ -4,6 +4,7 @@
 // agent may do there is decided above this: visibility, blocked commands
 // and protected paths are the tools' part and the same for every kind.
 
+import type { Platform } from './platform.ts';
 import type { RemoteExecOptions, RemoteExecResult } from '../ssh/exec.ts';
 
 export type RunOptions = RemoteExecOptions;
@@ -109,11 +110,17 @@ export interface Machine {
   readonly name: string;
   /** The person's home folder there, absolute. */
   home(): Promise<string>;
+  /** Which system and shell are there; absent: Unix with sh. */
+  platform?(): Promise<Platform>;
+  /** The same if already known, without asking the machine. */
+  knownPlatform?(): Platform | null;
   run(command: string, opts?: RunOptions): Promise<RunResult>;
   /** ripgrep there; its output as it comes. */
   search(query: SearchQuery, opts?: Pick<RunOptions, 'timeoutMs' | 'maxOutputBytes'>): Promise<RunResult>;
-  /** `what`: the command's name for the exit reason. */
-  openTerminal(command: string, what: string, handlers: TerminalHandlers): Promise<MachineTerminal>;
+  /** `what`: the command's name for the exit reason. `null`: the shell
+   *  the machine itself starts for a login (Windows: no sh to run a
+   *  command line in). */
+  openTerminal(command: string | null, what: string, handlers: TerminalHandlers): Promise<MachineTerminal>;
   /** Several file operations in one go. */
   files<T>(fn: (files: MachineFiles) => Promise<T>): Promise<T>;
   readonly jobs: MachineJobs;

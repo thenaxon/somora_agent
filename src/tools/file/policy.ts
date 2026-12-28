@@ -30,6 +30,7 @@
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, normalize, resolve, sep } from 'node:path';
+import { isWindowsHome, normalizeRemote, toSftpPath, withoutAliases } from '../../machines/platform.ts';
 import type { Config } from '../../config/types.ts';
 import { loadPersona } from '../../persona/loader.ts';
 import { effectiveWorkspace } from '../../server/workspace.ts';
@@ -205,6 +206,7 @@ export function checkRemoteWriteAllowed(absolute: string, remoteHome: string): P
  * the local-vs-remote asymmetry.
  */
 export function checkRemoteReadAllowed(absolute: string, remoteHome: string): PolicyResult {
+  if (isWindowsHome(remoteHome)) return checkWindowsReadAllowed(absolute, remoteHome);
   const home = remoteHome.replace(/\/+$/, '');
   const blocks = [
     ...SYSTEM_BLOCK,
@@ -217,6 +219,54 @@ export function checkRemoteReadAllowed(absolute: string, remoteHome: string): Po
         reason: `read blocked: '${absolute}' is under '${blocked}' on the remote host`,
       };
     }
+  }
+  return { ok: true };
+}
+
+// The SSH server's keys (with administrators_authorized_keys, which lets
+// anyone named there in as an administrator) and the registry hives with
+// the password hashes, as paths below a drive.
+const WINDOWS_SYSTEM_BLOCK = ['/ProgramData/ssh', '/Windows/System32/config'];
+
+// A Windows name in DOS form: `SSH~1` is `.ssh`, `PROGRA~3` ProgramData.
+// Its SFTP server takes them and keeps them in realpath, so the long name
+// cannot be told from it: such a path is not taken at all.
+const SHORT_NAME = /^[^~]{1,6}~\d{1,6}(\.[^.~]{0,3})?$/;
+
+/** One name as Windows opens it: a `:stream` after it and its trailing
+ *  dots and spaces dropped — `.SSH. ::$INDEX_ALLOCATION` opens `.SSH`
+ *  (tried on Windows 11, 26H2). */
+function windowsName(seg: string): string {
+  return /^[A-Za-z]:$/.test(seg) || /^\.+$/.test(seg) ? seg : seg.replace(/:.*$/s, '').replace(/[. ]+$/, '');
+}
+
+/** A Windows path as its file system reads it, to compare: no case, each
+ *  name as windowsName, the names Windows keeps from XP replaced. */
+function windowsComparable(path: string): string {
+  const parts = toSftpPath(path).split('/').map(windowsName);
+  return withoutAliases(normalizeRemote(parts.join('/'))).toLowerCase().replace(/\/+$/, '');
+}
+
+/**
+ * checkRemoteReadAllowed for a Windows machine: the same stores under its
+ * home and WINDOWS_SYSTEM_BLOCK.
+ */
+function checkWindowsReadAllowed(absolute: string, remoteHome: string): PolicyResult {
+  if (toSftpPath(absolute).split('/').some((seg) => SHORT_NAME.test(windowsName(seg)))) {
+    return { ok: false, reason: `read blocked: '${absolute}' has a short (8.3) name in it; write the full names of the folders` };
+  }
+  const home = remoteHome.replace(/\/+$/, '');
+  // `/x` without a drive is on the drive somora is on there: the home's.
+  const given = toSftpPath(absolute);
+  const path = windowsComparable(/^\/[A-Za-z]:(\/|$)/.test(given) ? given : `${home.slice(0, 3)}${given.startsWith('/') ? '' : '/'}${given}`);
+  const under = (root: string) => path === root || path.startsWith(`${root}/`);
+  for (const blocked of HOME_RELATIVE_BLOCK.map((p) => `${home}/${p}`)) {
+    if (under(windowsComparable(blocked))) return { ok: false, reason: `read blocked: '${absolute}' is under '${blocked}' on the remote host` };
+  }
+  // Windows may sit on another drive than the home: these on every drive.
+  const drive = /^\/[a-z]:/.exec(path)?.[0];
+  for (const blocked of WINDOWS_SYSTEM_BLOCK) {
+    if (drive && under(`${drive}${blocked.toLowerCase()}`)) return { ok: false, reason: `read blocked: '${absolute}' is under '${blocked}' on the remote host` };
   }
   return { ok: true };
 }

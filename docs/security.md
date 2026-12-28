@@ -192,7 +192,7 @@ local machine and on resources alike:
 | Stopping the machine | `shutdown`, `reboot`, `poweroff`, `halt` |
 | Fork bomb | the classic `:(){ :|:& };:` |
 | Opening system folders | `chmod 777`, `666` or `a+w` on `/etc`, `/usr`, `/bin` and similar |
-| Reading a private SSH key | `cat ~/.ssh/id_ed25519` |
+| Reading a private SSH key | `cat ~/.ssh/id_ed25519`; on Windows also `type` and `Get-Content` |
 | Running a download | `curl ... | sh`, `wget -O- ... | sh` |
 
 An SSH resource can allow chosen blocked commands with
@@ -284,7 +284,10 @@ running ([Sentinel](sentinel.md#check-triggers)).
 | Never written | `~/.somora/known_hosts.json`, every agent's `sessions/` folder |
 
 Symbolic links are resolved before the check. On an SSH resource the
-first row applies, relative to the remote user's home.
+first row applies, relative to the remote user's home. On a Windows
+resource it also covers `C:\ProgramData\ssh` and
+`C:\Windows\System32\config`, in every spelling Windows accepts
+([Resources](resources.md#a-windows-machine)).
 
 Everything else is open on purpose. An agent can edit `config.yaml`, its
 own persona files and those of other agents. Before a persona file is

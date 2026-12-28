@@ -3,7 +3,8 @@
 
 import { posix } from 'node:path';
 import type { Resource } from '../../config/types.ts';
-import { expandPath } from '../../machines/index.ts';
+import { expandPath, machinePath, normalizeOn } from '../../machines/index.ts';
+import { isWindowsHome, NOT_THERE, toSftpPath } from '../../machines/platform.ts';
 import { isNoSuchFile, type FileStat, type Machine, type MachineFiles, type WriteContext } from '../../machines/types.ts';
 import { logger } from '../../server/logger.ts';
 import {
@@ -26,7 +27,8 @@ import { applyTextBudget, parseRgJson } from './search-window.ts';
  * expand `~` (unlike a login shell), so we resolve the SSH user's
  * home via `realpath('.')` once per connection (cached) and join
  * relative inputs onto it. Same goes for `resource.workspace` if it's
- * tilde-prefixed. Posix-only — remote is assumed unix-y.
+ * tilde-prefixed. On Windows `C:\\x` and `C:/x` first become `/C:/x`,
+ * the form its SFTP server takes (machines/platform.ts).
  *
  * Path resolution order:
  *  1. Absolute (`/foo/bar`) — normalize and return.
@@ -44,16 +46,19 @@ import { applyTextBudget, parseRgJson } from './search-window.ts';
  *    (literal `~` dir under workspace) for file_write/file_patch.
  *    Fixed by branching on tilde BEFORE the workspace branch.
  */
-async function resolveRemotePath(rawPath: string, machine: Machine, resource: Resource): Promise<string> {
-  if (posix.isAbsolute(rawPath)) return posix.normalize(rawPath);
+async function resolveRemotePath(given: string, machine: Machine, resource: Resource): Promise<string> {
+  // File tools need the home anyway: a path is only taken in the form
+  // the machine's system really has (strict).
+  const rawPath = await machinePath(machine, given, true);
+  if (posix.isAbsolute(rawPath)) return normalizeOn(machine, rawPath, true);
   if (rawPath === '~' || rawPath.startsWith('~/')) {
-    return expandPath(machine, rawPath);
+    return expandPath(machine, rawPath, true);
   }
   if (resource.workspace) {
-    const workspaceAbs = await expandPath(machine, resource.workspace);
-    return posix.normalize(posix.join(workspaceAbs, rawPath));
+    const workspaceAbs = await expandPath(machine, resource.workspace, true);
+    return normalizeOn(machine, `${workspaceAbs}/${rawPath}`, true);
   }
-  return expandPath(machine, rawPath);
+  return expandPath(machine, rawPath, true);
 }
 
 const statOrNull = (files: MachineFiles, path: string): Promise<FileStat | null> => files.stat(path).catch(() => null);
@@ -124,6 +129,12 @@ async function assertRemoteWriteAllowed(remotePath: string, machine: Machine): P
   const remoteHome = await machine.home();
   const policy = checkRemoteWriteAllowed(remotePath, remoteHome);
   if (!policy.ok) throw new Error(policy.reason);
+  // On Unix a link is followed where the file is replaced (replaceFile).
+  // On Windows a link or junction may sit anywhere on the way.
+  if (isWindowsHome(remoteHome)) {
+    const real = checkRemoteWriteAllowed(await remoteRealpath(machine, remotePath), remoteHome);
+    if (!real.ok) throw new Error(real.reason);
+  }
 }
 
 export async function remoteWrite(args: {
@@ -239,16 +250,26 @@ export async function remoteSearch(args: {
   // is operator-configured. The path is already resolved to an
   // absolute when args.path is set. (Juni-Audit 2026-06.)
   const remoteHome = await args.machine.home();
-  for (const p of [remotePath, await remoteRealpath(args.machine, remotePath)]) {
+  // rg searches where the path really leads: hits are then checked where
+  // they are, not under a link's name (as remoteList does).
+  const realRoot = await remoteRealpath(args.machine, remotePath);
+  for (const p of [remotePath, realRoot]) {
     const policy = checkRemoteReadAllowed(p, remoteHome);
     if (!policy.ok) throw new Error(policy.reason);
   }
   // The start was allowed; a hit below it may still not be (a search
   // from /etc reaching /etc/shadow, from ~ reaching ~/.aws). Drop those
   // hits, as the local search does.
-  const allowed = (path: string): boolean => checkRemoteReadAllowed(path.startsWith('/') ? path : `${remotePath.replace(/\/+$/, '')}/${path}`, remoteHome).ok;
+  // rg on Windows names hits `C:\\x\\y`: in the form of the other paths.
+  const windows = isWindowsHome(remoteHome);
+  const own = (path: string): string => (windows ? toSftpPath(path) : path);
+  const allowed = (path: string): boolean => checkRemoteReadAllowed(path.startsWith('/') ? path : `${realRoot.replace(/\/+$/, '')}/${path}`, remoteHome).ok;
   const { pattern, include, caseInsensitive, context, filesOnly } = args;
-  const result = await args.machine.search({ path: remotePath, pattern, limit, include, caseInsensitive, context, filesOnly }, { timeoutMs: 30_000 });
+  const result = await args.machine.search({ path: realRoot, pattern, limit, include, caseInsensitive, context, filesOnly }, { timeoutMs: 30_000 });
+  // On Windows rg is started by a script that says so (machines/platform.ts).
+  if (windows && result.code === NOT_THERE) {
+    throw new Error(`file_search on '${args.machine.name}': ripgrep (rg) is not installed there. Install it with 'winget install BurntSushi.ripgrep.MSVC'.`);
+  }
   if (result.code !== 0 && result.stdout === '') {
     // rg returns 1 when no matches — empty hits, not an error.
     if (result.code === 1) {
@@ -268,12 +289,13 @@ export async function remoteSearch(args: {
     throw new Error(`file_search on '${args.machine.name}': rg exited ${result.code}: ${result.stderr.slice(0, 300)}`);
   }
   if (args.filesOnly) {
-    const all = result.stdout.split('\n').filter((l) => l.trim() !== '' && allowed(l.trim()));
+    // A name may end in spaces or \r (Unix): only Windows' line end goes.
+    const all = result.stdout.split('\n').map((l) => own(windows ? l.replace(/\r$/, '') : l)).filter((l) => l.trim() !== '' && allowed(l));
     const files = all.slice(0, limit);
     return { count: files.length, truncated: result.truncated || all.length > limit, hits: [], files };
   }
   const parsed = parseRgJson(result.stdout, limit);
-  const budgeted = applyTextBudget(parsed.hits.filter((h) => allowed(h.path)));
+  const budgeted = applyTextBudget(parsed.hits.map((h) => ({ ...h, path: own(h.path) })).filter((h) => allowed(h.path)));
   return {
     count: budgeted.hits.length,
     truncated: result.truncated || parsed.hitLimitReached || budgeted.truncated,
@@ -328,19 +350,27 @@ export async function remoteList(args: {
   const limit = Math.min(args.limit ?? 200, REMOTE_LIST_HARD_CAP);
 
   const collected: ListEntry[] = [];
+  // Below an open folder may lie a closed one (C:/ProgramData/ssh under
+  // C:/ProgramData, /etc/ssh under /etc): it and what is in it are left out.
+  const allowed = (path: string): boolean => checkRemoteReadAllowed(path, remoteHome).ok;
   await args.machine.files(async (files) => {
     const realRoot = await files.realpath(fullPath);
+    // Windows' realpath (machines/ssh-files.ts) also answers for a path
+    // that is not there: a folder that is not there is no empty one.
+    await files.stat(realRoot).catch((err: unknown) => {
+      throw isNoSuchFile(err) ? new Error(`file_list: no such folder: ${args.machine.name}:${fullPath}`) : err;
+    });
     // A symlink to a blocked folder is listed as that folder.
     const realPolicy = checkRemoteReadAllowed(realRoot, remoteHome);
     if (!realPolicy.ok) throw new Error(realPolicy.reason);
     if (recursive && args.respectGitignore !== false) {
       const found = await remoteRgFiles(args.machine, realRoot);
       if (found !== null) {
-        await collectFromRemoteFileList(files, realRoot, found, collected, matchGlob);
+        await collectFromRemoteFileList(files, realRoot, found, collected, matchGlob, allowed);
         return;
       }
     }
-    await walk(files, realRoot, realRoot, recursive, collected, matchGlob);
+    await walk(files, realRoot, realRoot, recursive, collected, matchGlob, allowed);
   });
 
   collected.sort((a, b) => {
@@ -378,6 +408,7 @@ async function walk(
   recursive: boolean,
   out: ListEntry[],
   glob: CompiledGlob | null,
+  allowed: (path: string) => boolean,
 ): Promise<void> {
   const dirents = await files.readdir(current).catch(() => []);
   for (const d of dirents) {
@@ -385,6 +416,7 @@ async function walk(
       if (!glob || !glob.re.test(d.name)) continue;
     }
     const full = posix.join(current, d.name);
+    if (!allowed(full)) continue;
     // Mode bits: a directory is S_IFDIR (0o040000).
     const isDir = (d.mode & 0o170000) === 0o040000;
     const isFile = (d.mode & 0o170000) === 0o100000;
@@ -397,7 +429,7 @@ async function walk(
       const target = glob.hasSlash ? rel : d.name;
       if (!glob.re.test(target)) {
         if (type === 'dir' && recursive) {
-          await walk(files, root, full, recursive, out, glob);
+          await walk(files, root, full, recursive, out, glob, allowed);
         }
         continue;
       }
@@ -413,7 +445,7 @@ async function walk(
     });
     if (out.length >= REMOTE_LIST_HARD_CAP) return;
     if (type === 'dir' && recursive) {
-      await walk(files, root, full, recursive, out, glob);
+      await walk(files, root, full, recursive, out, glob, allowed);
     }
   }
 }
@@ -424,10 +456,11 @@ async function remoteRgFiles(machine: Machine, root: string): Promise<string[] |
   const result = await machine.search({ path: root }, { timeoutMs: 30_000 });
   if (result.code === 127 || result.stderr.includes('command not found')) return null;
   if (result.code !== 0 && result.code !== 1 && result.stdout === '') return null;
+  const windows = isWindowsHome(await machine.home());
   return result.stdout
-    .split('\n')
+    .split(windows ? /\r?\n/ : '\n')
     .filter((l) => l !== '')
-    .map((p) => posix.relative(root, p));
+    .map((p) => posix.relative(root, windows ? toSftpPath(p) : p));
 }
 
 async function collectFromRemoteFileList(
@@ -436,6 +469,7 @@ async function collectFromRemoteFileList(
   found: string[],
   out: ListEntry[],
   glob: CompiledGlob | null,
+  allowed: (path: string) => boolean,
 ): Promise<void> {
   const dirs = new Set<string>();
   for (const rel of found) {
@@ -455,6 +489,7 @@ async function collectFromRemoteFileList(
       if (!glob.re.test(target)) continue;
     }
     const full = posix.join(root, c.rel);
+    if (!allowed(full)) continue;
     const st = await statOrNull(files, full);
     if (!st) continue;
     out.push({

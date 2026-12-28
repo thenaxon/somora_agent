@@ -63,6 +63,38 @@ The protected credential stores (`~/.ssh`, `~/.gnupg`, …) and
 with `~` meaning the remote home. `/etc` and `/usr` stay writable there
 ([Files](files.md#paths-that-are-closed)).
 
+## A Windows machine
+
+A Windows PC with the OpenSSH server of Windows is set up like any
+other resource. somora sees that it is Windows on the first connection,
+from the home folder its file server reports, and asks which shell runs
+commands there: Windows PowerShell, PowerShell 7, or cmd. The answer
+holds until the connection closes.
+
+| | On Windows |
+|---|---|
+| Paths | `C:/Users/karl/x`, `C:\Users\karl\x` and paths relative to the home or `workspace` all work; `/x` is on the drive of the home. Results show paths as `/C:/Users/karl/x`. Symbolic links are followed. A path through a junction (a folder link such as `C:\Documents and Settings`) is refused, because its file server does not say where it leads: use the folder it points to. Network paths (`\\server\share`) are not reached. |
+| `exec` | runs in the shell set there. Write PowerShell, not sh: `&&` and `\|\|` do not exist in Windows PowerShell 5.1. Output comes as UTF-8. When a command fails, the result says which shell it ran in. |
+| `exec` in cmd with `cwd` | `%CD%` in the command still names the folder cmd started in: cmd replaces variables before the folder changes. |
+| `exec` with `background: true` | not available. Start a long job there yourself, e.g. with `Start-Process`. |
+| `file_search` | needs ripgrep: `winget install BurntSushi.ripgrep.MSVC`. |
+| `tmux` | not available; there is no tmux on Windows. |
+| Terminal in the web client | opens the shell set there, in `workspace` when the resource has one (with Git Bash as that shell: always in the home folder). |
+| `resource_test` | reports user, host name and Windows version, plus a `system` line with the shell. |
+
+The protected stores are closed in every spelling Windows accepts:
+upper or lower case, a dot or space at the end of a name, a stream name
+like `::$DATA`, and short names like `SSH~1` (a path with a short name
+is refused; write the full names). On Windows the closed places are
+`.ssh`, `.gnupg`, `.aws\credentials` and `.kube\config` in the home,
+`C:\ProgramData\ssh` (the SSH server's keys and
+`administrators_authorized_keys`) and `C:\Windows\System32\config`.
+
+Which shell runs commands is set on the Windows machine, in the
+registry value `HKLM:\SOFTWARE\OpenSSH\DefaultShell`. Without it,
+commands run in cmd. somora handles cmd, Windows PowerShell,
+PowerShell 7 and Git Bash.
+
 ## A Mac paired through the app
 
 A Mac that runs the somora app can be a resource without SSH. The app

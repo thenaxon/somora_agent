@@ -4,6 +4,9 @@
 import { getFreshConfig } from '../config/loader.ts';
 import type { ClientInfo } from '../clients/hub.ts';
 import type { Resource } from '../config/types.ts';
+import { expandPath, platformOf } from './index.ts';
+import { psText, toNativePath, windowsFolder } from './platform.ts';
+import type { Machine } from './types.ts';
 
 const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
@@ -20,6 +23,31 @@ export function shellCommand(workspace?: string): string {
     'exec "${SHELL:-/bin/sh}" -l',
   ].join('\n');
   return `exec sh -c ${quote(script)}`;
+}
+
+/** What opens the person's shell on `machine`. Windows has no sh: its
+ *  own shell starts in the workspace, or with `null` the shell its SSH
+ *  server is set to, at home (always so for Git Bash there). */
+export async function terminalCommand(machine: Machine, workspace?: string): Promise<string | null> {
+  const platform = await platformOf(machine);
+  if (platform.os !== 'windows') return shellCommand(workspace);
+  // Git Bash or Cygwin: with a PTY the SSH server of Windows ran nothing
+  // but one plain command there (`cd x; bash -l` ended at once): its login
+  // shell, at home.
+  if (platform.shell === 'sh') return null;
+  if (!workspace || workspace === '~') return null;
+  return windowsShellIn(platform.exe ?? 'powershell.exe', toNativePath(await expandPath(machine, workspace)));
+}
+
+/** That shell, left open in `folder` (stays at home when it is not there).
+ *  PowerShell gets its line encoded, so no quoting of the shell the SSH
+ *  server runs it in can touch the path. */
+export function windowsShellIn(exe: 'powershell.exe' | 'pwsh.exe' | 'cmd.exe', folder: string): string {
+  // In quotes, not with carets: a command with a PTY reaches cmd another
+  // way, and carets came out shifted (`^"x` as `"^x`).
+  if (exe === 'cmd.exe') return `cmd.exe /k cd /d "${windowsFolder(folder)}"`;
+  const line = `Set-Location -LiteralPath ${psText(folder)} -ErrorAction SilentlyContinue`;
+  return `${exe} -NoLogo -NoExit -EncodedCommand ${Buffer.from(line, 'utf16le').toString('base64')}`;
 }
 
 /** A resource the person can open a terminal on. */

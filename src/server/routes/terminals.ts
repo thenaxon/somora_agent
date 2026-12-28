@@ -11,7 +11,7 @@ import { attachRemoteTmux, listRemoteTmuxSessions, remoteFullViewSize, remoteRes
 import { GrowingWindow, parseViewSize, releaseWindow, resizeCommand, VIEW_SIZE_FORMAT, type SessionIdentity, type ViewSize } from '../../tmux/window-size.ts';
 import { clientHub } from '../../clients/hub.ts';
 import { personMachine } from '../../machines/index.ts';
-import { shellCommand, terminalTargets } from '../../machines/person-shell.ts';
+import { terminalCommand, terminalTargets } from '../../machines/person-shell.ts';
 import { getFreshConfig } from '../../config/loader.ts';
 import { logger } from '../logger.ts';
 import { config } from '../server-state.ts';
@@ -158,7 +158,7 @@ export function registerTerminalRoutes(app: Hono, routeDeps: TerminalRoutesDeps)
       }
       const raw = ws.raw as PtyWsBag | undefined;
       if (raw?.__closed) return;
-      const term = await machine.openTerminal(shellCommand(resource.workspace), 'shell', {
+      const term = await machine.openTerminal(await terminalCommand(machine, resource.workspace), 'shell', {
         onData: (d) => {
           try {
             ws.send(new Uint8Array(d));

@@ -6,7 +6,7 @@
 // with their own resource visibility; this is the person's view, who
 // owns the configuration.
 
-import { personMachine } from '../machines/index.ts';
+import { personMachine, platformOf } from '../machines/index.ts';
 import { parseViewSize, resizeCommand, VIEW_SIZE_FORMAT, type SessionIdentity, type ViewSize } from './window-size.ts';
 import type { MachineTerminal, TerminalHandlers } from '../machines/types.ts';
 import { logger } from '../server/logger.ts';
@@ -38,6 +38,7 @@ export interface RemoteRun {
 const machineRun: RemoteRun = async (target, command, timeoutMs) => {
   const machine = await personMachine(target);
   if (!machine) throw new Error(`'${target}' is not a configured resource`);
+  if ((await platformOf(machine)).os === 'windows') return { ok: false, stdout: '', stderr: `'${target}' is Windows: there is no tmux there` };
   const r = await machine.run(REMOTE_PATH_PREFIX + command, { timeoutMs });
   // A cut-off listing is not evidence that the sessions past the cut ended.
   if (r.truncated) return { ok: false, stdout: '', stderr: 'output too long, cut off' };

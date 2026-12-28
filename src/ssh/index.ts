@@ -4,6 +4,8 @@
 export {
   getConnection,
   getResourceHome,
+  getResourcePlatform,
+  knownResourcePlatform,
   poolSnapshot,
   shutdownSshPool,
 } from './pool.ts';

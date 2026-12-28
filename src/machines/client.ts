@@ -330,7 +330,8 @@ export function clientMachine(name: string, resource: ClientResource, caller: Ca
       const timeoutMs = opts.timeoutMs ?? 60_000;
       return running(request('search', { ...query, timeoutMs, maxOutput: opts.maxOutputBytes ?? DEFAULT_MAX_OUTPUT }), timeoutMs);
     },
-    openTerminal: (command, what, handlers) => openTerminal(to, name, caller, request('run', { command, terminal: { cols: 80, rows: 24 } }), what, handlers),
+    // The app runs commands in sh; without one, its person's login shell.
+    openTerminal: (command, what, handlers) => openTerminal(to, name, caller, request('run', { command: command ?? 'exec "${SHELL:-/bin/sh}" -l', terminal: { cols: 80, rows: 24 } }), what, handlers),
     files: (fn) => fn(files),
     jobs,
     markSession: (session) => `tmux set-option -t '=${session.replace(/'/g, `'\\''`)}:' @somora '${caller.agent.replace(/'/g, `'\\''`)}'`,

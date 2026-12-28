@@ -3,6 +3,7 @@
 import { posix } from 'node:path';
 import type { Client, SFTPWrapper, Stats } from 'ssh2';
 import { logger } from '../server/logger.ts';
+import { normalizeRemote, toSftpPath, withoutAliases } from './platform.ts';
 import { isNoSuchFile, type DirEntry, type FileStat, type MachineFiles, type WriteContext } from './types.ts';
 
 /** Per-call unique remote tmp filename — same reasoning as local.ts'
@@ -194,12 +195,89 @@ const done = (run: (cb: (err?: Error | null) => void) => void) => new Promise<vo
 
 const toStat = (s: { size: number; mtime: number; mode: number }): FileStat => ({ size: s.size, mtime: s.mtime, mode: s.mode });
 
-function filesOver(sftp: SFTPWrapper): MachineFiles {
+const S_IFMT = 0o170000;
+const S_IFLNK = 0o120000;
+const S_IFDIR = 0o040000;
+
+/** A folder on Windows that is a junction: its SFTP server shows it as a
+ *  folder, and only readlink tells it apart: "Bad message" where a plain
+ *  folder gives "Failure" (OpenSSH for Windows, Windows 11 26H2). Any other
+ *  answer tells nothing, and is taken as a junction: where it leads is
+ *  not known. */
+function isJunction(sftp: SFTPWrapper, path: string): Promise<boolean> {
+  return new Promise((res) => sftp.readlink(path, (err) => res(!err || !/^failure$/i.test(err.message.trim()))));
+}
+
+/**
+ * Where a Windows symlink at `link` (in folder `dir`) leads, from what its
+ * SFTP server's readlink says. It puts a `/` before each absolute target
+ * (Windows 11 26H2): `C:\\x` comes as `/C:/x`, `\\x` (the root of the link's
+ * drive) as `//x`, a share `\\\\server\\x` as `///server/x`; a relative
+ * one comes as it is.
+ */
+export function linkTarget(link: string, dir: string, said: string): string {
+  const t = toSftpPath(said);
+  if (/^\/[A-Za-z]:(\/|$)/.test(t)) return t;
+  if (t.startsWith('///')) throw new Error(`'${link}' leads to a network path; somora reaches only the drives of the machine itself`);
+  if (t.startsWith('/')) return `${link.slice(0, 3)}/${t.replace(/^\/+/, '')}`;
+  return `${dir}/${t}`;
+}
+
+/**
+ * realpath on Windows, which its SFTP server does not do: it answers the
+ * path as given. Each part is looked at; a symlink is followed, a
+ * junction is refused (where it leads cannot be told). A part that is not there ends it, with the rest
+ * as given, as remoteRealpath does for a file to create.
+ */
+async function windowsRealpath(sftp: SFTPWrapper, path: string): Promise<string> {
+  const lstat = (p: string) => new Promise<Stats | null>((res, rej) => sftp.lstat(p, (err, s) => (err ? (isNoSuchFile(err) ? res(null) : rej(err)) : res(s))));
+  const readlink = (p: string) => new Promise<string>((res, rej) => sftp.readlink(p, (err, t) => (err ? rej(err) : res(t))));
+  if (!/^\/[A-Za-z]:(\/|$)/.test(path)) throw new Error(`'${path}' has no drive; on Windows a path starts with one, as /C:/`);
+  let todo = normalizeRemote(path).split('/').filter(Boolean);
+  let done = `/${todo.shift() ?? ''}`;
+  for (let hops = 0; todo.length > 0; ) {
+    const part = todo.shift()!;
+    const next = posix.join(done, part);
+    const st = await lstat(next);
+    if (!st) return posix.join(next, ...todo);
+    if ((st.mode & S_IFMT) === S_IFLNK) {
+      if (++hops > 40) throw new Error(`too many links in '${path}'`);
+      const at = linkTarget(next, done, await readlink(next));
+      todo = [...normalizeRemote(at).split('/').filter(Boolean), ...todo];
+      done = `/${todo.shift() ?? ''}`;
+      continue;
+    }
+    // Where a junction leads its SFTP server does not say; a name proves
+    // nothing (a data drive may have any folder of that name).
+    if ((st.mode & S_IFMT) === S_IFDIR && (await isJunction(sftp, next))) {
+      const known = withoutAliases(next);
+      throw new Error(`'${next}' is a junction, which somora cannot follow on Windows; use the folder it points to${known === next ? '' : ` (on Windows usually '${known}')`}`);
+    }
+    done = next;
+  }
+  return done;
+}
+
+function filesOver(sftp: SFTPWrapper, windows: boolean): MachineFiles {
   return {
     stat: (path) => new Promise((res, rej) => sftp.stat(path, (err, s) => (err ? rej(err) : res(toStat(s))))),
-    realpath: (path) => new Promise((res, rej) => sftp.realpath(path, (err, p) => (err ? rej(err) : res(p)))),
+    realpath: (path) =>
+      windows ? windowsRealpath(sftp, path) : new Promise((res, rej) => sftp.realpath(path, (err, p) => (err ? rej(err) : res(p)))),
     readdir: (path) =>
-      new Promise<DirEntry[]>((res, rej) => sftp.readdir(path, (err, list) => (err ? rej(err) : res(list.map((d) => ({ name: d.filename, ...toStat(d.attrs) })))))),
+      new Promise<DirEntry[]>((res, rej) => sftp.readdir(path, (err, list) => (err ? rej(err) : res(list.map((d) => ({ name: d.filename, ...toStat(d.attrs) })))))).then(
+        // On Windows a junction is listed as a link, not as the folder it
+        // leads to (some lead back to themselves).
+        (entries) =>
+          windows
+            ? Promise.all(
+                entries.map(async (e) =>
+                  (e.mode & S_IFMT) === S_IFDIR && (await isJunction(sftp, posix.join(path, e.name)))
+                    ? { ...e, mode: (e.mode & ~S_IFMT) | S_IFLNK }
+                    : e,
+                ),
+              )
+            : entries,
+      ),
     read: (path) => new Promise((res, rej) => sftp.readFile(path, (err, data) => (err ? rej(err) : res(data)))),
     create: (path, content) => done((cb) => sftp.writeFile(path, content, { flag: 'wx' }, cb)),
     append: (path, content) => done((cb) => sftp.appendFile(path, content, cb)),
@@ -219,12 +297,12 @@ function filesOver(sftp: SFTPWrapper): MachineFiles {
 }
 
 /** One SFTP channel for what `fn` does. */
-export async function withSshFiles<T>(client: Client, fn: (files: MachineFiles) => Promise<T>): Promise<T> {
+export async function withSshFiles<T>(client: Client, fn: (files: MachineFiles) => Promise<T>, windows = false): Promise<T> {
   const sftp = await new Promise<SFTPWrapper>((resolve, reject) => {
     client.sftp((err, s) => (err ? reject(err) : resolve(s)));
   });
   try {
-    return await fn(filesOver(sftp));
+    return await fn(filesOver(sftp, windows));
   } finally {
     sftp.end();
   }

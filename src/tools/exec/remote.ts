@@ -8,6 +8,7 @@
 //    and asked about: src/machines/ssh-jobs.ts.
 
 import { agentMachine, expandPath } from '../../machines/index.ts';
+import { platformNote } from '../../machines/platform.ts';
 import type { JobStatus } from '../../machines/types.ts';
 import { logger } from '../../server/logger.ts';
 import {
@@ -38,7 +39,7 @@ export interface RemoteSyncOptions {
  * helper unchanged. Resource is resolved fresh each call so newly-
  * added entries appear without a server restart (Bug-4 hot-reload).
  */
-export async function remoteExecSync(opts: RemoteSyncOptions): Promise<LocalSyncResult> {
+export async function remoteExecSync(opts: RemoteSyncOptions): Promise<LocalSyncResult & { note?: string }> {
   const target = await agentMachine(opts.agent, opts.target, opts.session);
   if (!target) {
     throw new Error(
@@ -64,12 +65,18 @@ export async function remoteExecSync(opts: RemoteSyncOptions): Promise<LocalSync
     truncated: result.truncated,
     command_head: opts.command.slice(0, 80),
   });
+  // A failed command on Windows is often sh written for PowerShell.
+  // Only a hint, from what is known: a lost connection must not be asked
+  // again before the result comes back.
+  const known = target.machine.knownPlatform?.();
+  const note = result.code !== 0 && known ? platformNote(known) : null;
   return {
     exit_code: result.code,
     stdout: result.stdout,
     stderr: result.stderr,
     truncated: result.truncated,
     ms: result.ms,
+    ...(note ? { note } : {}),
   };
 }
 
