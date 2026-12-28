@@ -65,6 +65,18 @@ public class AppPieces
             File.WriteAllText(path, bad);
             Assert.Null(new Preferences(path).Server);
         }
+
+        // As Notepad or PowerShell 5.1 save it, with the byte order mark.
+        File.WriteAllText(path, """{"server":"https://somora.example"}""", new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        Assert.Equal(0xEF, File.ReadAllBytes(path)[0]);
+        Assert.Equal("https://somora.example", new Preferences(path).Server!.OriginalString);
+        // One that cannot be read is kept before the next save writes over it.
+        File.WriteAllText(path, """{"server":"https://somora.example",""");
+        var broken = new Preferences(path);
+        Assert.Null(broken.Server);
+        broken.Desktop = frame;
+        Assert.Equal("""{"server":"https://somora.example",""", File.ReadAllText($"{path}.unreadable"));
+        Assert.Equal(frame, new Preferences(path).Desktop);
     }
 
     [Fact]

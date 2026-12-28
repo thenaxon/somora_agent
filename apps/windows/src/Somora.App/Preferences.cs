@@ -23,8 +23,15 @@ internal sealed class Preferences(string path)
         get
         {
             if (held is not null) return held;
-            try { held = JsonSerializer.Deserialize<Content>(File.ReadAllBytes(path), Json.Options); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
+            try { held = JsonSerializer.Deserialize<Content>(WithoutMark(File.ReadAllBytes(path)), Json.Options); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            catch (JsonException e)
+            {
+                // The next save would write over what the person had: it is kept beside it.
+                var kept = $"{path}.unreadable";
+                try { File.Copy(path, kept, overwrite: true); } catch (Exception copy) when (copy is IOException or UnauthorizedAccessException) { kept = "nowhere"; }
+                Log.Write($"preferences could not be read ({e.Message}); the file is kept as {kept}");
+            }
             return held ??= new Content();
         }
         set
@@ -41,6 +48,11 @@ internal sealed class Preferences(string path)
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"preferences were not saved: {e.Message}"); }
         }
     }
+
+    /// <summary>A file saved by Notepad or PowerShell 5.1 may start with the UTF-8 byte order
+    /// mark, which the JSON reader does not take.</summary>
+    internal static ReadOnlySpan<byte> WithoutMark(byte[] bytes) =>
+        bytes.AsSpan().StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]) ? bytes.AsSpan(3) : bytes;
 
     public Uri? Server
     {

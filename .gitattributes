@@ -1,0 +1,3 @@
+# The Windows feed is signed over its exact bytes: never convert its line endings.
+apps/windows/appcast.xml -text
+apps/windows/appcast.xml.signature -text
