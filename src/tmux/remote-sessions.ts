@@ -12,7 +12,7 @@ import type { MachineTerminal, TerminalHandlers } from '../machines/types.ts';
 import { logger } from '../server/logger.ts';
 import { listTmuxOrigins, type TmuxOrigin } from './origin-store.ts';
 import { parseTmuxList, TMUX_LIST_FORMAT, type TmuxSessionInfo } from './list.ts';
-import { isMissingSocket, isNoTmuxServer, SOCKET_GONE, TMUX_RUNS } from './no-server.ts';
+import { isMissingSocket, isNoTmuxServer, parseTmuxServers, socketGoneText, TMUX_SERVERS } from './no-server.ts';
 
 /** In front of every tmux command on a resource: a non-interactive SSH
  *  shell on a Mac has no Homebrew in its PATH (/usr/bin:/bin:… only),
@@ -141,10 +141,14 @@ async function askTarget(target: string, origins: TmuxOrigin[], run: RemoteRun, 
   const newest = () => (cache.get(target)?.seq ?? 0) < asked.seq;
   try {
     const r = await within(run(target, `${REMOTE_TMUX} list-sessions -F ${shQuote(TMUX_LIST_FORMAT)}`, LIST_TIMEOUT_MS), LIST_TIMEOUT_MS);
-    // A socket file gone while tmux runs on: its sessions are not gone.
-    const socketGone = !r.ok && isMissingSocket(r.stderr) && (await within(run(target, TMUX_RUNS, LIST_TIMEOUT_MS), LIST_TIMEOUT_MS).then((x) => x.ok, () => false));
-    if (socketGone) {
-      result = { error: SOCKET_GONE };
+    // No socket file: its sessions are gone only when no tmux server runs
+    // there at all. A server running on, or a check that did not answer,
+    // keeps them (a cleaner of /tmp may have removed the file).
+    const servers = !r.ok && isMissingSocket(r.stderr)
+      ? await within(run(target, TMUX_SERVERS, LIST_TIMEOUT_MS), LIST_TIMEOUT_MS).then((x) => parseTmuxServers(x.stdout), () => null)
+      : [];
+    if (servers === null || servers.length > 0) {
+      result = { error: socketGoneText(servers) };
     } else if (!r.ok && !isNoTmuxServer(r.stderr)) {
       result = { error: r.stderr.trim().split('\n').pop() || 'tmux failed' };
     } else {

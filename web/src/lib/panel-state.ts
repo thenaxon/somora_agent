@@ -109,9 +109,11 @@ const HANDOFF_FRESH_MS = 60_000;
 
 /** The card waiting in the storage, taken once: a window that opens
  *  later does not open it again, nor one older than a minute. */
-export function takeHandedCard(now = Date.now(), store: Pick<Storage, 'getItem' | 'removeItem'> = localStorage): { project: string; id: string } | null {
+export function takeHandedCard(now = Date.now(), given?: Pick<Storage, 'getItem' | 'removeItem'>): { project: string; id: string } | null {
   let card: ReturnType<typeof parseCard> = null;
   try {
+    // Reading localStorage itself throws where storage is off.
+    const store = given ?? localStorage;
     card = parseCard(store.getItem(CARD_HANDOFF_KEY));
     store.removeItem(CARD_HANDOFF_KEY);
   } catch {

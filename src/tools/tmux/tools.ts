@@ -47,7 +47,7 @@ import { agentStateOf, observePane, type AgentStateField, type Runner } from '..
 import { programOfCommand, removeTapCommand } from '../../tmux/program-status.ts';
 import { newConversation, promptAgent, startAgent, waitSettled, type DriveResult } from '../../tmux/drive.ts';
 import { explainAgentState, resolveAgent } from '../../tmux/detection/manifests.ts';
-import { isMissingSocket, isNoTmuxServer, SOCKET_GONE, TMUX_RUNS } from '../../tmux/no-server.ts';
+import { isMissingSocket, isNoTmuxServer, parseTmuxServers, socketGoneText, TMUX_SERVERS } from '../../tmux/no-server.ts';
 
 // One or more tmux key tokens separated by whitespace. Each token is
 // `[A-Za-z0-9_-]+` — covers tmux's full key-name vocabulary (Escape,
@@ -955,6 +955,12 @@ async function handle(input: z.infer<typeof TmuxInput>, ctx: { agent: string; se
     // kill
     const name = requireName(input, 'kill');
     const r = target === 'local' ? await tmuxLocalKill(name) : await tmuxRemoteKill(ctx, target, name);
+    // No socket file while a tmux server runs, or no answer to that check:
+    // the session may still be there, so nothing of it is forgotten.
+    if (!r.ok && isMissingSocket(r.stderr)) {
+      const servers = await run(TMUX_SERVERS).then((x) => parseTmuxServers(x.stdout), () => null);
+      if (servers === null || servers.length > 0) return { action: 'kill', ok: false, target, name, was_running: false, error: socketGoneText(servers) };
+    }
     // The agent's status records go with the session (program-status.ts).
     await run(removeTapCommand(name)).catch(() => undefined);
     {
@@ -967,9 +973,6 @@ async function handle(input: z.infer<typeof TmuxInput>, ctx: { agent: string; se
     // kill-session on a name that is gone: was_running false, not an error.
     if (!r.ok) {
       const wasMissing = r.stderr.includes("can't find session") || r.stderr.includes('session not found') || isNoTmuxServer(r.stderr);
-      // Its socket file gone while tmux runs on: the session may still be there.
-      const socketGone = isMissingSocket(r.stderr) && (await run(TMUX_RUNS).then((x) => x.ok, () => false));
-      if (socketGone) return { action: 'kill', ok: false, target, name, was_running: false, error: SOCKET_GONE };
       if (wasMissing) return { action: 'kill', ok: true, target, name, was_running: false };
     }
     return { action: 'kill', ok: r.ok, target, name, was_running: r.ok };

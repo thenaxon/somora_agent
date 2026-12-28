@@ -64,7 +64,7 @@ test('after a restart (socket file gone) a resource has no sessions, no warning,
   let calls = 0;
   const run: RemoteRun = async (_target, command) => {
     // No tmux runs there: the check says so.
-    if (command.startsWith('pgrep')) return { ok: false, stdout: '', stderr: '' };
+    if (command.includes('tmux-servers')) return { ok: true, stdout: 'tmux-servers:\n', stderr: '' };
     calls += 1;
     return { ok: false, stdout: '', stderr: 'error connecting to /private/tmp/tmux-501/default (No such file or directory)\n' };
   };
@@ -81,16 +81,32 @@ test('a socket file a cleaner removed while tmux runs on: a warning with the way
   recordTmuxOrigin({ name: 'q', target: 'cleaned', agent: 'ada' });
   let calls = 0;
   const run: RemoteRun = async (_target, command) => {
-    if (command.startsWith('pgrep')) return { ok: true, stdout: '', stderr: '' };
+    if (command.includes('tmux-servers')) return { ok: true, stdout: 'tmux-servers:4242\n', stderr: '' };
     calls += 1;
     return { ok: false, stdout: '', stderr: 'error connecting to /private/tmp/tmux-501/default (No such file or directory)\n' };
   };
   const r = await listRemoteTmuxSessions({ run });
   assert.equal(r.unreachable.length, 1);
-  assert.match(r.unreachable[0]!.error, /tmux runs, but its socket file is gone .*pkill -USR1/);
+  assert.match(r.unreachable[0]!.error, /a tmux server runs \(pid 4242\).*kill -USR1 4242/);
   await listRemoteTmuxSessions({ run, fresh: true });
   assert.equal(calls, 2, 'asked again: its session is not counted as gone');
   removeTmuxOrigin('q', 'cleaned');
+});
+
+test('a socket file missing and the server check not answering: its sessions are not counted gone', async () => {
+  clearRemoteListCache();
+  recordTmuxOrigin({ name: 'u', target: 'flaky', agent: 'ada' });
+  let calls = 0;
+  const run: RemoteRun = async (_target, command) => {
+    if (command.includes('tmux-servers')) throw new Error('connect ETIMEDOUT');
+    calls += 1;
+    return { ok: false, stdout: '', stderr: 'error connecting to /tmp/tmux-501/default (No such file or directory)\n' };
+  };
+  const r = await listRemoteTmuxSessions({ run });
+  assert.match(r.unreachable[0]?.error ?? '', /could not be checked/);
+  await listRemoteTmuxSessions({ run, fresh: true });
+  assert.equal(calls, 2, 'asked again');
+  removeTmuxOrigin('u', 'flaky');
 });
 
 test('a socket that cannot be opened for another reason stays a warning', async () => {

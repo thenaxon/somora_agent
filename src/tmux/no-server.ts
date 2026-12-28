@@ -10,7 +10,8 @@
 //
 // A missing socket file can also mean that a cleaner of /tmp removed it
 // while the server runs on (macOS clears files not used for three days).
-// Its sessions are still there, so the callers ask `TMUX_RUNS` first.
+// Its sessions are still there, so the callers ask `TMUX_SERVERS` first
+// and count the sessions gone only when no tmux server runs at all.
 
 const MISSING_SOCKET = /error connecting to .*\(No such file or directory\)/i;
 
@@ -22,8 +23,21 @@ export function isMissingSocket(text: string): boolean {
   return MISSING_SOCKET.test(text);
 }
 
-/** Exits 0 when a tmux of this user runs. The server is "tmux: server" on
- *  Linux and "tmux" on macOS, so no exact match. */
-export const TMUX_RUNS = 'pgrep -u "$(id -u)" tmux >/dev/null';
+/** The tmux servers of this user, by pid, after `tmux-servers:`. Servers
+ *  only, not clients or other programs: "tmux: server" on Linux, a "tmux"
+ *  whose parent is 1 on macOS (both measured 2026-12-28). */
+export const TMUX_SERVERS = `p=$(pgrep -u "$(id -u)" -x 'tmux: server' || pgrep -u "$(id -u)" -P 1 -x tmux); echo "tmux-servers:$(echo $p)"`;
 
-export const SOCKET_GONE = 'tmux runs, but its socket file is gone (a cleaner of /tmp may have removed it). `pkill -USR1 -u "$(id -u)" tmux` makes it again';
+/** The pids, [] for none, null when the check did not answer. */
+export function parseTmuxServers(stdout: string): number[] | null {
+  const m = /^tmux-servers:([\d ]*)$/m.exec(stdout);
+  if (!m) return null;
+  return m[1]!.trim() ? m[1]!.trim().split(/\s+/).map(Number) : [];
+}
+
+/** Why the sessions are not counted gone, for the person or the agent. */
+export function socketGoneText(servers: number[] | null): string {
+  if (servers === null) return 'the tmux socket file is missing, and whether tmux still runs could not be checked';
+  const pids = servers.join(', ');
+  return `the tmux socket file is missing, but a tmux server runs (pid ${pids}): either it uses another socket, or a cleaner of /tmp removed this one, and then \`kill -USR1 ${servers[0]}\` makes it again`;
+}

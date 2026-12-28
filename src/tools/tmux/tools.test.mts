@@ -32,3 +32,41 @@ test('a created session has a fixed size that attaching clients do not change', 
   assert.equal(AGENT_PANE_SIZE, '-x 160 -y 45');
   assert.equal(fixWindowSize('codex-1'), "tmux set-option -w -t '=codex-1:' window-size manual && tmux resize-window -t '=codex-1:' -x 160 -y 45");
 });
+
+test('kill with the socket file gone while the tmux server runs on: not done, the session not forgotten, the way out named', async (t) => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, rmSync, unlinkSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { listTmuxOrigins } = await import('../../tmux/origin-store.ts');
+  const dir = mkdtempSync(join(tmpdir(), 'tmux-gone-'));
+  const saved = { TMUX_TMPDIR: process.env.TMUX_TMPDIR, TMUX: process.env.TMUX };
+  process.env.TMUX_TMPDIR = dir;
+  delete process.env.TMUX;
+  const env = { ...process.env };
+  try {
+    execFileSync('tmux', ['new-session', '-d', '-s', 'kept', 'sleep 120'], { env });
+  } catch {
+    t.skip('no tmux here');
+    return;
+  }
+  const pid = Number(execFileSync('tmux', ['display-message', '-p', '-t', 'kept', '#{pid}'], { env, encoding: 'utf8' }).trim());
+  try {
+    recordTmuxOrigin({ name: 'kept', agent: 'ada', session: 's1' });
+    unlinkSync(join(dir, `tmux-${process.getuid!()}`, 'default'));
+    const r = (await tmux.handler(tmux.inputSchema.parse({ action: 'kill', name: 'kept' }) as never, { agent: 'ada', session: 's1' } as never)) as { ok: boolean; was_running: boolean; error?: string };
+    assert.equal(r.ok, false);
+    assert.match(r.error ?? '', new RegExp(`pid [0-9, ]*${pid}.*kill -USR1`));
+    assert.ok(listTmuxOrigins('local').some((o) => o.name === 'kept'), 'its origin stays');
+    // The way out works: the socket comes back and the session is there.
+    process.kill(pid, 'SIGUSR1');
+    await new Promise((res) => setTimeout(res, 300));
+    assert.match(execFileSync('tmux', ['list-sessions'], { env, encoding: 'utf8' }), /^kept:/m);
+  } finally {
+    try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ }
+    process.env.TMUX_TMPDIR = saved.TMUX_TMPDIR;
+    if (saved.TMUX !== undefined) process.env.TMUX = saved.TMUX;
+    if (saved.TMUX_TMPDIR === undefined) delete process.env.TMUX_TMPDIR;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -7,7 +7,7 @@ import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
 import { listTmuxOrigins, type TmuxOrigin } from './origin-store.ts';
 import { logger } from '../server/logger.ts';
-import { isMissingSocket, isNoTmuxServer, SOCKET_GONE, TMUX_RUNS } from './no-server.ts';
+import { isMissingSocket, isNoTmuxServer, parseTmuxServers, socketGoneText, TMUX_SERVERS } from './no-server.ts';
 
 const execP = promisify(exec);
 
@@ -79,12 +79,11 @@ export function parseTmuxList(raw: string, origins: Map<string, TmuxOrigin>): Tm
  */
 let socketGoneSaid = false;
 
-async function tmuxRuns(): Promise<boolean> {
+async function tmuxServers(): Promise<number[] | null> {
   try {
-    await execP(TMUX_RUNS, { timeout: 3_000 });
-    return true;
+    return parseTmuxServers((await execP(TMUX_SERVERS, { timeout: 3_000 })).stdout);
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -106,6 +105,7 @@ export async function listTmuxSessions(): Promise<TmuxSessionInfo[]> {
       timeout: 5_000,
     });
     raw = stdout;
+    socketGoneSaid = false;
   } catch (err) {
     const stderr = (err as Error & { stderr?: string }).stderr ?? '';
     const message = (err as Error).message ?? '';
@@ -114,9 +114,10 @@ export async function listTmuxSessions(): Promise<TmuxSessionInfo[]> {
     // running").
     // No server (also with its socket file gone after a restart) is no sessions.
     if (isNoTmuxServer(stderr) || isNoTmuxServer(message)) {
-      if (isMissingSocket(stderr || message) && (await tmuxRuns())) {
-        // Said once, not at every poll.
-        if (!socketGoneSaid) logger.warn({ msg: 'tmux.socket_gone', hint: SOCKET_GONE });
+      const servers = isMissingSocket(stderr || message) ? await tmuxServers() : [];
+      if (servers === null || servers.length > 0) {
+        // Said once per time it happens, not at every poll.
+        if (!socketGoneSaid) logger.warn({ msg: 'tmux.socket_gone', hint: socketGoneText(servers) });
         socketGoneSaid = true;
       } else socketGoneSaid = false;
       return [];
