@@ -1,0 +1,139 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Windows only. Elsewhere this project is an empty library, so that
+         `dotnet build` and `dotnet test` of the solution keep working there.
+         With -p:CheckApp=true its code is compiled there too, without the
+         markup; that does not make an app. -->
+    <IsAppBuilt>false</IsAppBuilt>
+    <IsAppBuilt Condition="$([MSBuild]::IsOSPlatform('Windows'))">true</IsAppBuilt>
+    <CheckApp Condition="'$(IsAppBuilt)' == 'true'">false</CheckApp>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!-- The app's version, here and nowhere else. The server is told, the update feed asked
+         with it, and the scripts name their files after it. -->
+    <Version>0.1.0</Version>
+    <!-- Where the app looks for new versions. -->
+    <UpdateFeed>https://somora.ai/api/windows/appcast.xml</UpdateFeed>
+    <!-- Ed25519, base64: the key every update must be signed with (scripts/appcast.ps1).
+         None yet; with one, the app takes nothing unsigned any more. -->
+    <UpdatePublicKey></UpdatePublicKey>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(IsAppBuilt)' != 'true' and '$(CheckApp)' != 'true'">
+    <TargetFramework>net10.0</TargetFramework>
+    <EnableDefaultItems>false</EnableDefaultItems>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(IsAppBuilt)' == 'true' or '$(CheckApp)' == 'true'">
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>Somora.App</RootNamespace>
+    <AssemblyName>Somora</AssemblyName>
+    <!-- LibraryImport generates pointer code for the one system call. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <UseWinUI>true</UseWinUI>
+    <!-- Program.cs has it: a second start hands over before there is an app. -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <!-- A plain folder: no package, and the Windows App SDK beside the app. -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <!-- Without Visual Studio only these tools make the .pri file the controls need. -->
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <!-- The compiler stays strict; what the packaging tools remark is not ours. -->
+    <MSBuildTreatWarningsAsErrors>false</MSBuildTreatWarningsAsErrors>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets/somora.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(CheckApp)' == 'true'">
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <!-- These need programs that only run on Windows. -->
+    <WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
+    <EnableMsixTooling>false</EnableMsixTooling>
+    <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(IsAppBuilt)' == 'true'">
+    <Compile Remove="WithoutMarkup.cs" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(IsAppBuilt)' == 'true' or '$(CheckApp)' == 'true'">
+    <!-- Brings the WebView2 SDK along, in the version its control was made for. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+    <!-- Parts of it for AI and widgets, some 60 MB that the app does not use. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.AI" Version="2.7.2" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.ML" Version="2.7.2" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.Windows.AI.MachineLearning" Version="2.5.103" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Search" Version="2.7.2" ExcludeAssets="all" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Widgets" Version="2.7.2" ExcludeAssets="all" />
+    <PackageReference Include="NetSparkleUpdater.SparkleUpdater" Version="3.1.0" />
+    <ProjectReference Include="../Somora.Core/Somora.Core.csproj" />
+    <AssemblyMetadata Include="UpdateFeed" Value="$(UpdateFeed)" />
+    <AssemblyMetadata Include="UpdatePublicKey" Value="$(UpdatePublicKey)" />
+    <None Include="Licenses/*" CopyToOutputDirectory="PreserveNewest" Link="%(Filename)" Visible="false" />
+  </ItemGroup>
+
+  <!-- A program of its own: this puts it beside the app. Not in a release with .NET in it:
+       there scripts/build.ps1 publishes both into one folder, because .NET lets such an app
+       refer only to programs that bring .NET along too. -->
+  <ItemGroup Condition="('$(IsAppBuilt)' == 'true' or '$(CheckApp)' == 'true') and '$(SelfContained)' != 'true'">
+    <ProjectReference Include="../Somora.Terminal/Somora.Terminal.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(IsAppBuilt)' == 'true' or '$(CheckApp)' == 'true'">
+    <Content Update="Assets/*.ico;Assets/*.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- ripgrep for agents' searches, as scripts/fetch-rg.sh does it for the Mac app: a
+       fixed version, checked against its checksum, kept in Tools/. -->
+  <PropertyGroup Condition="'$(IsAppBuilt)' == 'true'">
+    <RipgrepVersion>16.0.0</RipgrepVersion>
+    <RipgrepName>ripgrep-$(RipgrepVersion)-x86_64-pc-windows-msvc</RipgrepName>
+    <RipgrepSha256>f418ae83e63046a94a7b5f3a44bf3a169f66e689164856ecee02547131c73931</RipgrepSha256>
+    <RipgrepFolder>$(MSBuildProjectDirectory)/../../Tools/</RipgrepFolder>
+  </PropertyGroup>
+
+  <Target Name="FetchRipgrep" BeforeTargets="PrepareForBuild" Condition="'$(IsAppBuilt)' == 'true' and !Exists('$(RipgrepFolder)$(RipgrepName)/rg.exe')">
+    <DownloadFile SourceUrl="https://github.com/BurntSushi/ripgrep/releases/download/$(RipgrepVersion)/$(RipgrepName).zip" DestinationFolder="$(RipgrepFolder)" />
+    <VerifyFileHash File="$(RipgrepFolder)$(RipgrepName).zip" Algorithm="SHA256" Hash="$(RipgrepSha256)" />
+    <!-- The folder of this name is in the archive. -->
+    <Unzip SourceFiles="$(RipgrepFolder)$(RipgrepName).zip" DestinationFolder="$(RipgrepFolder)" />
+    <Delete Files="$(RipgrepFolder)$(RipgrepName).zip" />
+  </Target>
+
+  <ItemGroup Condition="'$(IsAppBuilt)' == 'true'">
+    <None Include="$(RipgrepFolder)$(RipgrepName)/rg.exe" Link="rg.exe" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="$(RipgrepFolder)$(RipgrepName)/LICENSE-MIT" Link="ripgrep-LICENSE" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
+  <!-- Cua Driver, which sees and uses windows for agents, as scripts/fetch-cua.sh does it for
+       the Mac app. A newer one: version and checksum here (the release's checksums.txt), and
+       src/Somora.Core/Device/CuaDriver.cs read against it. This archive and not the
+       "-binary" one, because only this has the licences; the program is the same. -->
+  <PropertyGroup Condition="'$(IsAppBuilt)' == 'true'">
+    <CuaVersion>0.79.3</CuaVersion>
+    <CuaSha256>fc981e59473ee4027bd2bf5b723fa6d5d4933940cc7b55d49640081076b04706</CuaSha256>
+    <CuaName>cua-driver-rs-$(CuaVersion)-windows-x86_64</CuaName>
+    <CuaFolder>$(MSBuildProjectDirectory)/../../Tools/</CuaFolder>
+  </PropertyGroup>
+
+  <Target Name="FetchCua" BeforeTargets="PrepareForBuild" Condition="'$(IsAppBuilt)' == 'true' and !Exists('$(CuaFolder)$(CuaName)/cua-driver.exe')">
+    <DownloadFile SourceUrl="https://github.com/trycua/cua/releases/download/cua-driver-rs-v$(CuaVersion)/$(CuaName).zip" DestinationFolder="$(CuaFolder)" />
+    <VerifyFileHash File="$(CuaFolder)$(CuaName).zip" Algorithm="SHA256" Hash="$(CuaSha256)" />
+    <!-- The folder of this name is in the archive. -->
+    <Unzip SourceFiles="$(CuaFolder)$(CuaName).zip" DestinationFolder="$(CuaFolder)" />
+    <Delete Files="$(CuaFolder)$(CuaName).zip" />
+  </Target>
+
+  <ItemGroup Condition="'$(IsAppBuilt)' == 'true'">
+    <None Include="$(CuaFolder)$(CuaName)/cua-driver.exe" Link="cua-driver.exe" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="$(CuaFolder)$(CuaName)/LICENSE" Link="cua-LICENSE" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="$(CuaFolder)$(CuaName)/THIRD_PARTY_NOTICES.md" Link="cua-THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
+</Project>
