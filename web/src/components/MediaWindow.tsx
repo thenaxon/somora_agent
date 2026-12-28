@@ -76,17 +76,23 @@ export function specSummary(specs: Record<string, string | number | undefined>):
     .join(' · ');
 }
 
+/** The string fields of a brought object; anything else is dropped. */
+function stringsOf(v: unknown): Record<string, string> {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+  return Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string'));
+}
+
 export function MediaWindow() {
   // What it showed in the window it came from (panel-state.ts).
   const [start] = useState(() => takePanelState('media'));
   const [status, setStatus] = useState<ImagesStatus | null>(null);
-  const [model, setModel] = useState<string | null>(null);
+  const [model, setModel] = useState<string | null>(() => pick(start, 'model', '') || null);
   const [caps, setCaps] = useState<ImageCapabilities | null>(null);
 
   const [prompt, setPrompt] = useState<string>(() => pick(start, 'prompt', ''));
-  const [specs, setSpecs] = useState<Partial<Record<ImageSpecField, string>>>({});
-  const [count, setCount] = useState(1);
-  const [seed, setSeed] = useState('');
+  const [specs, setSpecs] = useState<Partial<Record<ImageSpecField, string>>>(() => stringsOf(start.specs) as Partial<Record<ImageSpecField, string>>);
+  const [count, setCount] = useState<number>(() => Math.max(1, Math.min(10, Math.floor(pick(start, 'count', 1)))));
+  const [seed, setSeed] = useState<string>(() => pick(start, 'seed', '').replace(/[^0-9]/g, ''));
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -103,13 +109,16 @@ export function MediaWindow() {
    *  same "switch that does nothing" the tool list already avoids. */
   const [mode, setMode] = useState<'image' | 'video'>(() => pick<'image' | 'video'>(start, 'mode', 'image', ['image', 'video']));
   const [video, setVideo] = useState<VideoStatusResponse | null>(null);
-  const [videoModel, setVideoModel] = useState('');
-  const [seconds, setSeconds] = useState('');
-  const [videoSpecs, setVideoSpecs] = useState<{ aspect_ratio?: string; size?: string }>({});
+  const [videoModel, setVideoModel] = useState<string>(() => pick(start, 'videoModel', ''));
+  const [seconds, setSeconds] = useState<string>(() => pick(start, 'seconds', ''));
+  const [videoSpecs, setVideoSpecs] = useState<{ aspect_ratio?: string; size?: string }>(() => {
+    const v = stringsOf(start.videoSpecs);
+    return { ...(v.aspect_ratio ? { aspect_ratio: v.aspect_ratio } : {}), ...(v.size ? { size: v.size } : {}) };
+  });
   /** Files picked for the video form, by media type. Cleared when the
    *  model changes, because another model takes other inputs. */
   const [videoFiles, setVideoFiles] = useState<Record<string, File[]>>({});
-  const [videoParams, setVideoParams] = useState<Record<string, string>>({});
+  const [videoParams, setVideoParams] = useState<Record<string, string>>(() => stringsOf(start.videoParams));
   /** Bumped to empty the file pickers themselves (they are uncontrolled). */
   const [pickerReset, setPickerReset] = useState(0);
   const [reloadTick, setReloadTick] = useState(0);
@@ -117,13 +126,19 @@ export function MediaWindow() {
 
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // What it shows, for a move to the other window. Picked files cannot go along.
+  // What it shows and how it is set, for a move to the other window.
+  // Picked files cannot go along, so the window stays while there are any.
+  const filesPicked = Object.values(videoFiles).some((f) => f.length > 0);
   useEffect(() => {
     notePanelState('media', {
-      state: { mode, kindFilter, query, prompt },
-      ...(busy ? { blocked: 'Something is being made right now. Move the window when it is done.' } : {}),
+      state: { mode, kindFilter, query, prompt, model: model ?? '', specs, count, seed, videoModel, seconds, videoSpecs, videoParams },
+      ...(busy
+        ? { blocked: 'Something is being made right now. Move the window when it is done.' }
+        : filesPicked
+          ? { blocked: 'Files picked for the video cannot move to another window. Remove them first, or pick them again there.' }
+          : {}),
     });
-  }, [mode, kindFilter, query, prompt, busy]);
+  }, [mode, kindFilter, query, prompt, model, specs, count, seed, videoModel, seconds, videoSpecs, videoParams, busy, filesPicked]);
 
   const models: ImageModelOption[] = useMemo(() => status?.models ?? [], [status]);
 
@@ -132,7 +147,8 @@ export function MediaWindow() {
       .imagesStatus()
       .then((s) => {
         setStatus(s);
-        setModel((m) => m ?? s.models?.[0]?.name ?? null);
+        // One brought from the other window that is gone meanwhile falls back too.
+        setModel((m) => (m && s.models?.some((x) => x.name === m) ? m : (s.models?.[0]?.name ?? null)));
       })
       .catch((err) => setError((err as Error).message));
   }, []);
@@ -246,6 +262,16 @@ export function MediaWindow() {
   }, [model]);
 
   const maxN = caps?.maxN ?? 10;
+  // Settings brought from the other window that this model or this
+  // server no longer offers fall back, as a model switch does.
+  useEffect(() => {
+    if (count > maxN) setCount(maxN);
+  }, [maxN]);
+  useEffect(() => {
+    if (!video || !videoModel || (video.models ?? []).some((m) => m.name === videoModel)) return;
+    setVideoModel('');
+    setVideoParams({});
+  }, [video]);
 
   /** Does the selected model take this parameter? A provider that
    *  publishes its parameter list is authoritative — offering a field

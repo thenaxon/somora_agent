@@ -9,7 +9,7 @@
 // nothing. Thin-client rule, as in the Team window.
 
 import { OPEN_CARD_EVENT, requestOpenCard, takeOpenCardRequest, type OpenCardRequest } from '../lib/open-card';
-import { cardHandedOver, notePanelState, pick, takePanelState } from '../lib/panel-state';
+import { cardHandedOver, notePanelState, pick, takeHandedCard, takePanelState } from '../lib/panel-state';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Archive, ArchiveRestore, ArrowDown, ArrowUp, Check, FolderPlus, MessageSquare, Plus, RefreshCw, Save, Trash2, Undo2 } from 'lucide-react';
 import { ProjectBoard } from './ProjectBoard';
@@ -196,9 +196,14 @@ export function ProjectsWindow({
   }, []);
   useEffect(() => {
     if (!hearsHandedCards) return;
+    // One handed over while this page was still loading waits in the storage.
+    const waiting = takeHandedCard();
+    if (waiting) requestOpenCard(waiting.project, waiting.id);
     const hear = (e: StorageEvent) => {
       const card = cardHandedOver(e);
-      if (card) requestOpenCard(card.project, card.id);
+      if (!card) return;
+      takeHandedCard();
+      requestOpenCard(card.project, card.id);
     };
     window.addEventListener('storage', hear);
     return () => window.removeEventListener('storage', hear);
@@ -244,13 +249,15 @@ export function ProjectsWindow({
     if (p) setDraft(draftFrom(p));
     else setSelected(null);
   }, [projects]);
-  // What it shows, for a move to the other window; unsaved changes stay.
+  // What it shows, for a move to the other window; unsaved changes, of
+  // the project or of a card on its board, stay.
+  const [boardUnsaved, setBoardUnsaved] = useState(false);
   useEffect(() => {
     notePanelState('projects', {
       state: { selected: selected === 'new' ? '' : (selected ?? ''), tab, search, entityFilter, showArchived },
-      ...(dirty ? { blocked: 'This project has unsaved changes. Save or discard them first.' } : {}),
+      ...(dirty ? { blocked: 'This project has unsaved changes. Save or discard them first.' } : boardUnsaved ? { blocked: 'A card has unsaved changes or a note not sent. Save, send or discard them first.' } : {}),
     });
-  }, [selected, tab, search, entityFilter, showArchived, dirty]);
+  }, [selected, tab, search, entityFilter, showArchived, dirty, boardUnsaved]);
 
   const select = (slug: string | null): boolean => {
     // The project shown already: nothing to switch, its draft stays.
@@ -464,7 +471,7 @@ export function ProjectsWindow({
               </div>
 
               {tab === 'board' && current && (
-                <ProjectBoard key={current.slug} project={current} agents={agents} models={models} tools={tools} onOpenChat={onOpenChat} onOpenTmux={onOpenTmux} focus={focusCard?.project === current.slug ? focusCard : null} />
+                <ProjectBoard key={current.slug} project={current} agents={agents} models={models} tools={tools} onOpenChat={onOpenChat} onOpenTmux={onOpenTmux} focus={focusCard?.project === current.slug ? focusCard : null} onUnsaved={setBoardUnsaved} />
               )}
 
               {tab === 'overview' && <div style={{ padding: 12, overflowY: 'auto', flex: 1, minHeight: 0 }} data-testid="projects-form">

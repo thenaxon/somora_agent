@@ -247,6 +247,7 @@ export function ProjectBoard({
   onOpenChat,
   onOpenTmux,
   focus,
+  onUnsaved,
 }: {
   project: ProjectInfo;
   agents: AgentInfo[];
@@ -257,6 +258,9 @@ export function ProjectBoard({
   onOpenTmux?: (name: string, target?: string) => void;
   /** Open this card (an inbox notice's "Open card"). */
   focus?: { id: string; seq: number } | null;
+  /** Whether something typed here is not saved yet: a card's changes, a
+   *  note, a new card's title. The window does not move then. */
+  onUnsaved?: (unsaved: boolean) => void;
 }) {
   const activity = useActivity();
   const [cards, setCards] = useState<CardInfo[] | null>(null);
@@ -269,6 +273,12 @@ export function ProjectBoard({
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState<CardColumn | null>(null);
   const [newTitle, setNewTitle] = useState('');
+  const [cardUnsaved, setCardUnsaved] = useState(false);
+  const unsaved = cardUnsaved || (adding !== null && newTitle.trim() !== '');
+  useEffect(() => {
+    onUnsaved?.(unsaved);
+  }, [unsaved]);
+  useEffect(() => () => onUnsaved?.(false), []);
   const [dragId, setDragId] = useState<string | null>(null);
   const [dropAt, setDropAt] = useState<{ column: CardColumn; beforeId: string | null } | null>(null);
 
@@ -443,6 +453,7 @@ export function ProjectBoard({
           onChanged={() => void load()}
           onOpenChat={onOpenChat}
           onOpenTmux={onOpenTmux}
+          onUnsaved={setCardUnsaved}
         />
       )}
     </div>
@@ -535,7 +546,9 @@ function CardPanel({
   onChanged,
   onOpenChat,
   onOpenTmux,
+  onUnsaved,
 }: {
+  onUnsaved: (unsaved: boolean) => void;
   id: string;
   project: ProjectInfo;
   agents: AgentInfo[];
@@ -594,6 +607,11 @@ function CardPanel({
   const fallbackMode = project.cardDefaults?.mode;
   const patch = card && draft ? cardPatch(card, draft, fallbackMode) : {};
   const dirty = Object.keys(patch).length > 0;
+  const unsaved = dirty || notes.trim() !== '' || note.trim() !== '';
+  useEffect(() => {
+    onUnsaved(unsaved);
+  }, [unsaved]);
+  useEffect(() => () => onUnsaved(false), []);
 
   /** Run an action. Only Save replaces the draft; a note, a move or a
    *  send-back keeps what the person is still typing. */

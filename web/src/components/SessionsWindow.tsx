@@ -40,13 +40,7 @@ export function SessionsWindow({ onOpenChat }: Props) {
   const [kindFilter, setKindFilter] = useState<Set<string>>(() => new Set(pickList(start, 'kinds')));
   const [sortKey, setSortKey] = useState<SortKey>(() => pick<SortKey>(start, 'sortKey', 'lastActivity', ['lastActivity', 'messageCount', 'byteSize', 'agent']));
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>(() => pick<'asc' | 'desc'>(start, 'sortDir', 'desc', ['asc', 'desc']));
-  // What it shows, for a move to the other window.
-  useEffect(() => {
-    notePanelState('sessions', {
-      state: { tab, search, agents: [...agentFilter], engines: [...engineFilter], dreams: [...dreamFilter], kinds: [...kindFilter], sortKey, sortDir },
-    });
-  }, [tab, search, agentFilter, engineFilter, dreamFilter, kindFilter, sortKey, sortDir]);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(pickList(start, 'selected')));
   const [autoRefresh, setAutoRefresh] = useState(true);
   // Project lookup — single GET /projects (including archived) at mount,
   // then session rows resolve their slug → name + color from this map.
@@ -213,7 +207,15 @@ export function SessionsWindow({ onOpenChat }: Props) {
   const automated = filtered.filter((r) => isAutomated(r) && !r.isArchived);
   const toPutAway = automated.filter(canBePutAway);
   /** What the button selected, not the person. */
-  const selectedForUser = useRef<Set<string>>(new Set());
+  const selectedForUser = useRef<Set<string>>(new Set(pickList(start, 'pickedForYou')));
+  // What it shows, for a move to the other window.
+  useEffect(() => {
+    notePanelState('sessions', {
+      // The ticked rows too, and which of them the button picked: those
+      // are looked at again before they are put away.
+      state: { tab, search, agents: [...agentFilter], engines: [...engineFilter], dreams: [...dreamFilter], kinds: [...kindFilter], sortKey, sortDir, selected: [...selected], pickedForYou: [...selectedForUser.current] },
+    });
+  }, [tab, search, agentFilter, engineFilter, dreamFilter, kindFilter, sortKey, sortDir, selected]);
   /** Asks again first: one may have gone back to work since the last look. */
   const selectAutomated = async () => {
     const fresh = await fetchSessions();

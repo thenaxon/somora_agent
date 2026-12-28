@@ -4,7 +4,7 @@
 // freezes the socket without an error), so whatever a client shows from
 // such events — a session's work queue, its "running" — is asked again.
 // Fires at most once per `minGapMs`, since one return brings several of
-// these events at once.
+// these events at once; the network coming back always fires.
 
 interface Targets {
   doc: Pick<Document, 'addEventListener' | 'removeEventListener' | 'visibilityState'>;
@@ -25,12 +25,18 @@ export function onPageResume(cb: () => void, minGapMs = 2000, t: Targets = { doc
   };
   t.doc.addEventListener('visibilitychange', onVisible);
   t.win.addEventListener('pageshow', fire);
-  t.win.addEventListener('online', fire);
+  // The network back: always ask, even right after a return. The ask at
+  // that return may have failed while still offline.
+  const onOnline = () => {
+    last = t.now();
+    cb();
+  };
+  t.win.addEventListener('online', onOnline);
   t.win.addEventListener('focus', fire);
   return () => {
     t.doc.removeEventListener('visibilitychange', onVisible);
     t.win.removeEventListener('pageshow', fire);
-    t.win.removeEventListener('online', fire);
+    t.win.removeEventListener('online', onOnline);
     t.win.removeEventListener('focus', fire);
   };
 }

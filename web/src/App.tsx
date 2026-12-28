@@ -65,12 +65,28 @@ function useGlobalMarkdownLinkOpener(): void {
 
 // An address that asks for one window shows only that (lib/mac-app.ts).
 const single = parseSingleView(window.location.search);
+// A desktop window this version does not have (a Mac app newer than the
+// server, or a window remembered from a newer one): said, not a desktop
+// without the app's bridge.
+const unknownPanel = !single && new URLSearchParams(window.location.search).get('view') === 'panel';
 
 export default function App() {
   useGlobalMarkdownLinkOpener();
   return (
     <ChatProvider>
-      <BrowserProvider>{single ? <SingleWindow view={single} /> : <Desktop />}</BrowserProvider>
+      <BrowserProvider>
+        {unknownPanel ? (
+          <div className="desktop single" data-testid="single-window">
+            <div className="single-body">
+              <div className="single-note">This window is not in this version of somora.</div>
+            </div>
+          </div>
+        ) : single ? (
+          <SingleWindow view={single} />
+        ) : (
+          <Desktop />
+        )}
+      </BrowserProvider>
     </ChatProvider>
   );
 }

@@ -62,7 +62,9 @@ test('after a restart (socket file gone) a resource has no sessions, no warning,
   clearRemoteListCache();
   recordTmuxOrigin({ name: 'r', target: 'rebooted', agent: 'ada' });
   let calls = 0;
-  const run: RemoteRun = async () => {
+  const run: RemoteRun = async (_target, command) => {
+    // No tmux runs there: the check says so.
+    if (command.startsWith('pgrep')) return { ok: false, stdout: '', stderr: '' };
     calls += 1;
     return { ok: false, stdout: '', stderr: 'error connecting to /private/tmp/tmux-501/default (No such file or directory)\n' };
   };
@@ -72,6 +74,23 @@ test('after a restart (socket file gone) a resource has no sessions, no warning,
   await listRemoteTmuxSessions({ run, fresh: true });
   assert.equal(calls, 1);
   removeTmuxOrigin('r', 'rebooted');
+});
+
+test('a socket file a cleaner removed while tmux runs on: a warning with the way out, the sessions are not gone', async () => {
+  clearRemoteListCache();
+  recordTmuxOrigin({ name: 'q', target: 'cleaned', agent: 'ada' });
+  let calls = 0;
+  const run: RemoteRun = async (_target, command) => {
+    if (command.startsWith('pgrep')) return { ok: true, stdout: '', stderr: '' };
+    calls += 1;
+    return { ok: false, stdout: '', stderr: 'error connecting to /private/tmp/tmux-501/default (No such file or directory)\n' };
+  };
+  const r = await listRemoteTmuxSessions({ run });
+  assert.equal(r.unreachable.length, 1);
+  assert.match(r.unreachable[0]!.error, /tmux runs, but its socket file is gone .*pkill -USR1/);
+  await listRemoteTmuxSessions({ run, fresh: true });
+  assert.equal(calls, 2, 'asked again: its session is not counted as gone');
+  removeTmuxOrigin('q', 'cleaned');
 });
 
 test('a socket that cannot be opened for another reason stays a warning', async () => {

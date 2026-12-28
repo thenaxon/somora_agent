@@ -7,7 +7,7 @@ import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
 import { listTmuxOrigins, type TmuxOrigin } from './origin-store.ts';
 import { logger } from '../server/logger.ts';
-import { isNoTmuxServer } from './no-server.ts';
+import { isMissingSocket, isNoTmuxServer, SOCKET_GONE, TMUX_RUNS } from './no-server.ts';
 
 const execP = promisify(exec);
 
@@ -77,6 +77,17 @@ export function parseTmuxList(raw: string, origins: Map<string, TmuxOrigin>): Tm
  * with "no server running" or, without a socket file, "error connecting
  * to … (No such file or directory)" — not an error condition for us).
  */
+let socketGoneSaid = false;
+
+async function tmuxRuns(): Promise<boolean> {
+  try {
+    await execP(TMUX_RUNS, { timeout: 3_000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function listTmuxSessions(): Promise<TmuxSessionInfo[]> {
   // Format string fields are tab-separated to survive session names
   // with spaces in them. Order: name, windows, activeCmd, activeTitle,
@@ -102,7 +113,14 @@ export async function listTmuxSessions(): Promise<TmuxSessionInfo[]> {
     // sometimes folds it into err.message ("Command failed: … no server
     // running").
     // No server (also with its socket file gone after a restart) is no sessions.
-    if (isNoTmuxServer(stderr) || isNoTmuxServer(message)) return [];
+    if (isNoTmuxServer(stderr) || isNoTmuxServer(message)) {
+      if (isMissingSocket(stderr || message) && (await tmuxRuns())) {
+        // Said once, not at every poll.
+        if (!socketGoneSaid) logger.warn({ msg: 'tmux.socket_gone', hint: SOCKET_GONE });
+        socketGoneSaid = true;
+      } else socketGoneSaid = false;
+      return [];
+    }
     logger.warn({ msg: 'tmux.list_failed', err: message, stderr: stderr.slice(0, 200) });
     return [];
   }

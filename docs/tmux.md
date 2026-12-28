@@ -594,7 +594,7 @@ wait at a dialog.
 | `wait_idle` | `content`, `became_idle`, `ms`, `agent`, `hint`, `attention` |
 | `list` | `count`, `sessions`: each with `name`, `created_at` (epoch milliseconds), `windows`, `agent` (`name`, `state`, `working_for_s`, `last_task_s`) and `attention` |
 | `explain` | `agent`, `explain` |
-| `kill` | `was_running`: `false` when the session was already gone. |
+| `kill` | `was_running`: `false` when the session was already gone. When tmux still runs but its socket file is gone (a cleaner of `/tmp` removed it), `ok` is `false` and `error` says how to make the file again. |
 
 ## Routes and files
 

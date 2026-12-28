@@ -88,12 +88,34 @@ export function handCardOver(project: string, id: string): void {
   }
 }
 
-export function cardHandedOver(e: Pick<StorageEvent, 'key' | 'newValue'>): { project: string; id: string } | null {
-  if (e.key !== CARD_HANDOFF_KEY || !e.newValue) return null;
+function parseCard(raw: string | null): { project: string; id: string; at: number } | null {
+  if (!raw) return null;
   try {
-    const v = JSON.parse(e.newValue) as { project?: unknown; id?: unknown };
-    return typeof v.project === 'string' && typeof v.id === 'string' ? { project: v.project, id: v.id } : null;
+    const v = JSON.parse(raw) as { project?: unknown; id?: unknown; at?: unknown };
+    return typeof v.project === 'string' && typeof v.id === 'string' ? { project: v.project, id: v.id, at: typeof v.at === 'number' ? v.at : 0 } : null;
   } catch {
     return null;
   }
+}
+
+export function cardHandedOver(e: Pick<StorageEvent, 'key' | 'newValue'>): { project: string; id: string } | null {
+  if (e.key !== CARD_HANDOFF_KEY) return null;
+  const card = parseCard(e.newValue);
+  return card ? { project: card.project, id: card.id } : null;
+}
+
+/** How long a card handed over waits for a window that is still loading. */
+const HANDOFF_FRESH_MS = 60_000;
+
+/** The card waiting in the storage, taken once: a window that opens
+ *  later does not open it again, nor one older than a minute. */
+export function takeHandedCard(now = Date.now(), store: Pick<Storage, 'getItem' | 'removeItem'> = localStorage): { project: string; id: string } | null {
+  let card: ReturnType<typeof parseCard> = null;
+  try {
+    card = parseCard(store.getItem(CARD_HANDOFF_KEY));
+    store.removeItem(CARD_HANDOFF_KEY);
+  } catch {
+    return null;
+  }
+  return card && now - card.at <= HANDOFF_FRESH_MS ? { project: card.project, id: card.id } : null;
 }

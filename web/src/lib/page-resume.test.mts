@@ -34,3 +34,15 @@ test('after stop nothing fires', () => {
   s.win.dispatchEvent(new Event('focus'));
   assert.equal(s.calls(), 0);
 });
+
+test('the network coming back asks again even right after a return (that ask may have failed offline)', () => {
+  const s = setup();
+  s.tick(60_000);
+  s.doc.visibilityState = 'visible';
+  s.doc.dispatchEvent(new Event('visibilitychange'));
+  s.tick(500);
+  s.win.dispatchEvent(new Event('online'));
+  assert.equal(s.calls(), 2);
+  s.win.dispatchEvent(new Event('focus'));
+  assert.equal(s.calls(), 2, 'a focus right after it is the same return');
+});

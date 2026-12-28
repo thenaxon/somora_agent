@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bringPanelState, cardHandedOver, CARD_HANDOFF_KEY, notePanelState, packPanelState, panelOfKind, panelReport, pick, pickList, takePanelState } from './panel-state';
+import { takeHandedCard, bringPanelState, cardHandedOver, CARD_HANDOFF_KEY, notePanelState, packPanelState, panelOfKind, panelReport, pick, pickList, takePanelState } from './panel-state';
 
 test('what a window showed goes along once, and only as an object', () => {
   notePanelState('projects', { state: { selected: 'home', tab: 'board' } });
@@ -38,4 +38,15 @@ test('a card handed over through the storage is heard, nothing else is', () => {
   assert.equal(cardHandedOver({ key: CARD_HANDOFF_KEY, newValue: null }), null, 'removed');
   assert.equal(cardHandedOver({ key: CARD_HANDOFF_KEY, newValue: '{"project":1}' }), null);
   assert.equal(cardHandedOver({ key: CARD_HANDOFF_KEY, newValue: 'nope' }), null);
+});
+
+test('a card handed over before the window listened is taken once, and only while fresh', () => {
+  const m = new Map<string, string>();
+  const store = { getItem: (k: string) => m.get(k) ?? null, removeItem: (k: string) => void m.delete(k) };
+  m.set(CARD_HANDOFF_KEY, JSON.stringify({ project: 'home', id: 'HC-2', at: 1_000 }));
+  assert.deepEqual(takeHandedCard(30_000, store), { project: 'home', id: 'HC-2' });
+  assert.equal(takeHandedCard(30_000, store), null, 'not again');
+  m.set(CARD_HANDOFF_KEY, JSON.stringify({ project: 'home', id: 'HC-3', at: 1_000 }));
+  assert.equal(takeHandedCard(1_000 + 61_000, store), null, 'too old');
+  assert.equal(m.size, 0, 'an old one is cleared too');
 });
