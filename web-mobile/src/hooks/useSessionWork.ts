@@ -1,12 +1,15 @@
 // The open session's work queue, read from
 // GET /agents/:agent/sessions/:session/work. Thin client: fetch on mount,
-// refetch on every queue-moving SSE event the chat stream relays, and
+// refetch on every queue-moving SSE event the chat stream relays, when
+// the app comes back from a locked screen or the background (the end of a
+// turn may have been lost while iOS froze the socket), and
 // every 3 s while the sheet is open so the wait times keep counting.
 // The shape is the one the desktop client types (web/src/lib/api.ts).
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SessionWorkResponse } from '../../../web/src/lib/api';
 import type { TurnQueueEvent } from './useChatStream';
+import { onPageResume } from '../../../web/src/lib/page-resume';
 
 export type { SessionWorkResponse, WorkItemDto } from '../../../web/src/lib/api';
 
@@ -60,6 +63,10 @@ export function useSessionWork(
   }, [agent, session, refresh]);
 
   useEffect(() => subscribeTurnEvents(() => refresh()), [subscribeTurnEvents, refresh]);
+
+  // Back from a locked phone or a closed app: the header must not keep
+  // "running" for a turn that ended meanwhile.
+  useEffect(() => onPageResume(refresh), [refresh]);
 
   useEffect(() => {
     if (!live) return;

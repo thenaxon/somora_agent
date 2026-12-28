@@ -2,7 +2,8 @@
 //
 // Thin client: this hook only fetches and refetches. It refreshes on
 // mount, on every queue-moving SSE event the ChatProvider relays
-// (turn_queued / turn_dequeued / turn_started / turn end) and, while
+// (turn_queued / turn_dequeued / turn_started / turn end), when the page
+// comes back (sleep, background, network: events may have been lost) and, while
 // the popover is open (`live`), every 3 s so the wait times keep
 // counting. No queue logic lives here — the badge and the popover
 // draw what the server sends.
@@ -10,6 +11,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type SessionWorkResponse } from '../lib/api';
 import { useChatContext } from '../components/ChatProvider';
+import { onPageResume } from '../lib/page-resume';
 
 const LIVE_POLL_MS = 3000;
 
@@ -61,6 +63,9 @@ export function useSessionWork(agent: string, session: string, live: boolean): S
   }, [refresh]);
 
   useEffect(() => subscribeTurnEvents(agent, session, () => refresh()), [subscribeTurnEvents, agent, session, refresh]);
+
+  // The end of a turn that came while the page slept is not missed.
+  useEffect(() => onPageResume(refresh), [refresh]);
 
   useEffect(() => {
     if (!live) return;
