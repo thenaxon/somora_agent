@@ -41,6 +41,9 @@ import { fitExecOutput } from './fit-output.ts';
 import { recordExecTimeout, repeatTimeoutNotice } from './timeout-repeats.ts';
 import { saveToolOutput } from '../tool-output.ts';
 import { pinnedWorkdir } from '../../server/session-workdir.ts';
+import { effectiveWorkspace } from '../../server/workspace.ts';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 /**
  * When a stream was shortened for the result (or capped at capture),
@@ -296,7 +299,7 @@ export const exec: ToolDefinition<z.infer<typeof ExecInput>, ExecResult> = {
       cwd: {
         type: 'string',
         description:
-          'Working directory. Absolute, "~/..." or relative-to-target-home; must exist. Default: the folder of the project pinned to this session (when it has a workdir), else the server process cwd.',
+          'Working directory. Absolute, "~/..." or relative-to-target-home; must exist. Default on this machine: the folder of the project pinned to this session (when it has a workdir), else your workspace, the root of relative paths in the file tools too.',
       },
       env: { type: 'object', additionalProperties: { type: 'string' }, description: EXEC_FIELD.env },
       background: { type: 'boolean', default: false, description: EXEC_FIELD.background },
@@ -439,11 +442,12 @@ export const exec: ToolDefinition<z.infer<typeof ExecInput>, ExecResult> = {
         const then = wake ? 'somora wakes you here when it ends, with the end of its output: end your turn instead of waiting or polling. ' : '';
         if (input.target === 'local') {
           const bgSkillScope = await skillEnvScopeForCommand(input.command, ctx.config);
+          const bgCwd = input.cwd ?? (await defaultLocalCwd(ctx));
           const result = await localExecBackground({
             agent: ctx.agent,
             ...origin,
             command: input.command,
-            ...(input.cwd ? { cwd: input.cwd } : {}),
+            ...(bgCwd ? { cwd: bgCwd } : {}),
             env: { ...callerIdentityEnv(ctx), ...(input.env ?? {}) },
             ...(input.description ? { description: input.description } : {}),
             releaseSlot: slot.release,
@@ -515,9 +519,7 @@ export const exec: ToolDefinition<z.infer<typeof ExecInput>, ExecResult> = {
           vars: Object.keys(skillScope.injectEnv),
         });
       }
-      // Default cwd: the folder of the project pinned to this session,
-      // when it has one (docs/projects.md `workdir`); else the server's.
-      const localCwd = input.cwd ?? (await pinnedWorkdir(ctx.agent, ctx.session)) ?? undefined;
+      const localCwd = input.cwd ?? (await defaultLocalCwd(ctx));
       const r = await localExecSync({
         command: input.command,
         ...(localCwd ? { cwd: localCwd } : {}),
@@ -1016,4 +1018,19 @@ export const processTool: ToolDefinition<z.infer<typeof ProcessInput>, ProcessRe
 
 export function execTools(): ToolDefinition[] {
   return [exec, processTool] as ToolDefinition[];
+}
+
+/** Where a local command runs without `cwd`: the folder of the project
+ *  pinned to this session (docs/projects.md `workdir`), else the agent's
+ *  workspace, the same root the file tools give relative paths
+ *  (docs/builder.md). The server's own folder only when neither is there. */
+export async function defaultLocalCwd(ctx: Pick<ToolContext, "agent" | "session" | "config">): Promise<string | undefined> {
+  const pinned = await pinnedWorkdir(ctx.agent, ctx.session);
+  if (pinned) return pinned;
+  const persona = await loadPersona(ctx.agent);
+  if (!persona) return undefined;
+  // Absolute as the file tools make it (file/policy.ts): exec would take a
+  // relative one from the home folder.
+  const workspace = resolve(effectiveWorkspace(persona, ctx.config));
+  return existsSync(workspace) ? workspace : undefined;
 }

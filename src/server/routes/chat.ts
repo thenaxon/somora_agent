@@ -692,14 +692,44 @@ export function registerChatRoutes(app: Hono, routeDeps: ChatRoutesDeps): void {
   // abort). Falls back to the raw ref when resolution fails so turns
   // registered under non-canonical ids (spawn-async bypass sessions)
   // stay abortable.
+  //
+  // agent, session and turnId come from the query, or from a JSON body as
+  // /chat/send takes them: a body was ignored before 2026-12-28, so a stop
+  // meant for one session ended the first agent's main turn.
   app.post('/chat/abort', async (c) => {
-    const agent = c.req.query('agent') ?? (await defaultAgentFallback());
+    let body: Record<string, unknown> = {};
+    if ((c.req.header('content-type') ?? '').includes('application/json')) {
+      const text = await c.req.text();
+      if (text.trim()) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          return c.json({ error: 'body is not JSON' }, 400);
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return c.json({ error: 'body must be a JSON object' }, 400);
+        body = parsed as Record<string, unknown>;
+      }
+    }
+    // A field that is given must name something: a wrong one must not stop
+    // the default turn instead.
+    const bad: string[] = [];
+    const field = (name: string): string | undefined => {
+      const value = c.req.query(name) ?? body[name];
+      if (value === undefined || value === null) return undefined;
+      if (typeof value === 'string' && value.length > 0) return value;
+      bad.push(name);
+      return undefined;
+    };
+    const given = { agent: field('agent'), session: field('session'), turnId: field('turnId') };
+    if (bad.length) return c.json({ error: `${bad.join(', ')} must be a non-empty string` }, 400);
+    const agent = given.agent ?? (await defaultAgentFallback());
     if (!agent) {
       return c.json({ error: 'no agents configured' }, 400);
     }
-    const sessionRef = c.req.query('session') ?? 'main';
+    const sessionRef = given.session ?? 'main';
     const session = (await resolveSessionId(agent, sessionRef)) ?? sessionRef;
-    const turnId = c.req.query('turnId') || undefined;
+    const turnId = given.turnId;
     const result = triggerChatAbort(agent, session, turnId);
     if (!result.aborted) {
       logger.info({

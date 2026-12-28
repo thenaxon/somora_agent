@@ -767,17 +767,22 @@ Agent and session go in the query string.
 curl -H "Authorization: Bearer $KEY" -X POST "$BASE/chat/abort?agent=<your-agent>&session=main"
 ```
 
-| Query | Default | Meaning |
+| Query or body field | Default | Meaning |
 |---|---|---|
 | `agent` | first agent | Agent name. |
 | `session` | `main` | Session reference. |
 | `turnId` | none | Stop only this turn, the `turnId` from `POST /chat/send`. Another turn running on the session is left alone. |
 
+The fields go in the query or in a JSON body, as for `POST /chat/send`;
+the query wins where both name one. Name the agent: without it the first
+agent's turn stops.
+
 Returns `{agent, session, aborted: true, ms_running}`, or
 `{agent, session, aborted: false}` when nothing was running (or, with
 `turnId`, when that turn is not the one running). Safe to call twice.
 An unknown agent or session also gets `aborted: false`, not `404`.
-`400` when no agent is configured.
+`400` when no agent is configured, when the body is not a JSON object,
+or when a field is given but empty or not a string.
 
 - Only the running turn is stopped. Queued turns keep their place.
 - A command the turn runs through `exec` is killed with it. Its result
