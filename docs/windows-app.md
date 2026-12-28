@@ -40,7 +40,10 @@ WebView2 runtime, which Windows 11 has. It brings its own .NET.
    menu.
 
 The app is not signed with a certificate yet, so Windows warns about the
-download: choose **More info**, then **Run anyway**.
+download: choose **More info**, then **Run anyway**. With Smart App
+Control turned on (Windows Security > App & browser control), Windows
+blocks unsigned apps without that choice, so the app does not run there
+yet.
 
 **Open at Login** in the tray's menu starts the app when you sign in; the
 installer offers the same.
