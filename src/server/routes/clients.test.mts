@@ -329,6 +329,18 @@ test('two machines at once, nothing lands on the wrong one', async () => {
   assert.equal((await a.run('echo still')).stdout, 'still\n');
 });
 
+test('a Windows PC says hello with its home as Windows writes it', async () => {
+  const r = await call('POST', '/clients', { name: 'pc', machine: 'm-pc', model: 'PC', os: 'Windows 10.0.26300' });
+  const pc = connect(`${r.body.id}:${r.body.secret}`, 'C:\\Users\\ada', { os: 'Windows 10.0.26300' });
+  assert.equal(await pc.ready, 'pc');
+  const all = (await resourceList.handler({}, { agent: 'ada' } as never)) as { resources: Array<{ name: string; system?: string; note?: string }> };
+  const listed = all.resources.find((x) => x.name === 'pc')!;
+  assert.equal(listed.system, 'Windows 10.0.26300');
+  assert.match(listed.note!, /Windows PowerShell 5\.1/);
+  assert.equal((await call('DELETE', `/clients/${r.body.id}`)).status, 200);
+  await pc.closed;
+});
+
 test('agents see what it is, and that it is the same machine as an SSH one', async () => {
   // The key whose fingerprint config.yaml holds for build-box.
   const hostKeys = [Buffer.from('a host key').toString('base64')];
@@ -436,7 +448,7 @@ test('its windows: refused until the person allows them, then listed and looked 
   await assert.rejects(computer({ op: 'look', target: 'laptop', window: 'w7' }), /^Error: Window w7 is closed\. Call op "windows" for the windows there now\.$/);
   await assert.rejects(computer({ op: 'look', target: 'laptop', window: 'w99' }), /only the person may use it/);
   await assert.rejects(computer({ op: 'look', target: 'laptop' }), /look needs window/);
-  await assert.rejects(computer({ op: 'windows', target: 'build-box' }), /reached over SSH; the computer tool works only on a Mac paired through the somora app/);
+  await assert.rejects(computer({ op: 'windows', target: 'build-box' }), /reached over SSH; the computer tool works only on a Mac or Windows PC paired through the somora app/);
   mac.set('files and commands', true, true);
   await assert.rejects(computer({ op: 'windows', target: 'laptop' }), /^Error: Agent access to 'laptop' is paused on that Mac\. Nothing was done\.$/);
   mac.set('files and commands', false, undefined);

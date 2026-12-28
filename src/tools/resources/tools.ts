@@ -10,7 +10,7 @@ import { clientInfos } from '../../clients/relay.ts';
 import type { ClientResource } from '../../config/types.ts';
 import { clientMachine, type Caller } from '../../machines/client.ts';
 import { machineOf, platformOf } from '../../machines/index.ts';
-import { platformNote, probeCommand } from '../../machines/platform.ts';
+import { platformNote, probeCommand, WINDOWS_APP } from '../../machines/platform.ts';
 import type { ToolDefinition } from '../types.ts';
 import { resolveVisibleResourceFresh, visibleResourcesForAgentFresh } from './visibility.ts';
 
@@ -34,6 +34,10 @@ interface ListedResource {
   allows?: string | null;
   /** Only for client: agents may also see and use its windows (tool `computer`). */
   screen?: boolean;
+  /** Only for client: its system, as the app said ("macOS 27.2", "Windows 10.0.26300"). */
+  system?: string;
+  /** Only for a Windows PC: what is different there. */
+  note?: string;
   /** Other names in this list for the same machine. */
   same_machine_as?: string[];
   description: string | null;
@@ -58,7 +62,7 @@ export const resourceList: ToolDefinition<z.infer<typeof ListInput>> = {
     '`name` to use as the `target` parameter in file_* / exec tools. Type "ssh": reached over SSH. ' +
     'Type "client": a person\'s own machine, paired through the somora app; it can be away ' +
     '(`connected`, `last_seen`), and its person sets what agents may do there (`allows`: nothing, ' +
-    'files, or files and commands; `screen: true` when the computer tool may also use its windows). `same_machine_as` names other entries for the same machine. ' +
+    'files, or files and commands; `screen: true` when the computer tool may also use its windows; `system` is macOS or Windows, and `note` says what differs on Windows). `same_machine_as` names other entries for the same machine. ' +
     'Resources are configured in the global config.yaml under `resources:`; per-agent visibility ' +
     'filters in agent.yaml `resources.deny` hide individual entries. Use `resource_test` to verify ' +
     'reachability before running commands.',
@@ -101,10 +105,19 @@ function sameMachine(name: string, paired: ClientInfo[]): string[] {
   return [...new Set(groups.flatMap((c) => [c.name!, ...c.sameMachineAs]))].filter((n) => n !== name);
 }
 
-function clientState(id: string, paired: ClientInfo[] | null): Pick<ListedResource, 'connected' | 'last_seen' | 'paused' | 'allows' | 'screen'> {
+function clientState(id: string, paired: ClientInfo[] | null): Pick<ListedResource, 'connected' | 'last_seen' | 'paused' | 'allows' | 'screen' | 'system' | 'note'> {
   if (!paired) return { connected: null };
   const c = paired.find((x) => x.id === id);
-  return { connected: c?.connected ?? false, last_seen: c?.lastSeen ?? null, allows: c?.allows ?? null, ...(c?.screen ? { screen: true } : {}), ...(c?.paused ? { paused: true } : {}) };
+  const windows = c?.os?.startsWith('Windows') ?? false;
+  return {
+    connected: c?.connected ?? false,
+    last_seen: c?.lastSeen ?? null,
+    allows: c?.allows ?? null,
+    ...(c?.screen ? { screen: true } : {}),
+    ...(c?.paused ? { paused: true } : {}),
+    ...(c?.os ? { system: c.os } : {}),
+    ...(windows ? { note: platformNote(WINDOWS_APP)! } : {}),
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -214,8 +227,8 @@ export const resourceTest: ToolDefinition<z.infer<typeof TestInput>> = {
 async function testClient(name: string, resource: ClientResource, caller: Caller, start: number): Promise<TestOutput> {
   try {
     const there = await clientMachine(name, resource, caller).info();
-    const { allows, paused } = clientState(resource.id, await clientInfos());
-    return { ok: true, resource: name, allows: allows ?? null, ...(paused ? { paused } : {}), whoami: there.user, hostnameRemote: there.host, uname: there.os, uptime: there.uptime, ms: Date.now() - start };
+    const { allows, paused, note } = clientState(resource.id, await clientInfos());
+    return { ok: true, resource: name, allows: allows ?? null, ...(paused ? { paused } : {}), ...(note ? { system: note } : {}), whoami: there.user, hostnameRemote: there.host, uname: there.os, uptime: there.uptime, ms: Date.now() - start };
   } catch (err) {
     return { ok: false, resource: name, ms: Date.now() - start, error: (err as Error).message };
   }

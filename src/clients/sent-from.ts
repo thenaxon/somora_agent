@@ -13,5 +13,5 @@ export async function sentFrom(id: unknown, agent: string, hub: ClientHub | null
   const it = (await hub.list()).find((c) => c.id === id);
   if (!it?.name || !(await resolveVisibleResourceFresh(agent, it.name))) return undefined;
   const state = !it.connected ? 'not connected right now' : it.paused ? 'connected, but the person paused access' : `connected, allows ${it.allows}`;
-  return `Sent from the person's Mac, resource "${it.name}" (${state}).`;
+  return `Sent from the person's ${it.os?.startsWith('Windows') ? 'PC' : 'Mac'}, resource "${it.name}" (${state}).`;
 }

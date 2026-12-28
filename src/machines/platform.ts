@@ -16,6 +16,18 @@ export interface Platform {
   shell: Shell;
   /** On Windows: the program of that shell, to start it with a folder. */
   exe?: 'powershell.exe' | 'pwsh.exe' | 'cmd.exe';
+  /** Paired through the somora app, which runs the commands (and those
+   *  in the background) itself. */
+  app?: true;
+}
+
+/** A Windows PC paired through the somora app: its commands run in
+ *  Windows PowerShell 5.1, which the app starts. */
+export const WINDOWS_APP: Platform = { os: 'windows', shell: 'powershell', exe: 'powershell.exe', app: true };
+
+/** `C:\Users\x` or `C:/Users/x`, as Windows' own programs give a home. */
+export function isNativeWindowsPath(path: string): boolean {
+  return /^[A-Za-z]:([\\/]|$)/.test(path);
 }
 
 export const UNIX: Platform = { os: 'unix', shell: 'sh' };
@@ -218,5 +230,6 @@ export function probeCommand(platform: Platform): string {
 export function platformNote(platform: Platform): string | null {
   if (platform.os !== 'windows') return null;
   const shell = platform.exe === 'pwsh.exe' ? 'PowerShell 7' : platform.shell === 'powershell' ? 'Windows PowerShell 5.1' : platform.shell === 'cmd' ? 'cmd.exe' : 'Git Bash (sh)';
+  if (platform.app) return `Windows, paired through the somora app; exec runs in ${shell}. Paths: C:/Users/... or relative to the home folder. No tmux.`;
   return `Windows; exec runs in ${shell}. Paths: C:/Users/... or relative to the home folder. No tmux, no exec in the background.`;
 }

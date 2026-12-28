@@ -31,9 +31,9 @@ const DIRECTIONS = ['up', 'down', 'left', 'right'] as const;
 
 const FIELD = {
   op: 'windows | look | open | act | release',
-  target: 'The Mac: name of a resource of type client (resource_list). Required, there is no default machine.',
+  target: 'The Mac or Windows PC: name of a resource of type client (resource_list). Required, there is no default machine.',
   app: 'windows: only windows of apps whose name contains this text. open: the program, by name ("TextEdit") or bundle id; with file or url, the program to open it in.',
-  file: 'open: a file on that Mac, opened in its program.',
+  file: 'open: a file on that machine, opened in its program.',
   url: 'open: a web address (http or https), opened in the default browser.',
   window: 'look, act: the window, as op "windows" names it (e.g. "w4127").',
   find: 'look: only elements whose text contains this (case-insensitive; "a|b" for either), with what they sit in.',
@@ -47,7 +47,7 @@ const FIELD = {
   to_y: 'drag: instead of to, the point where it ends.',
   text: 'type: the text to type where the element is, as keys would (what is selected there is replaced; use set to replace the whole value).',
   value: 'set: the new content of a text field or slider (replaces it). select: the entry of a dropdown to choose, as it is shown.',
-  keys: 'press: a key or shortcut, e.g. "return", "escape", "tab", "cmd+s", "cmd+shift+z".',
+  keys: 'press: a key or shortcut, e.g. "return", "escape", "tab", "cmd+s", "cmd+shift+z". On Windows "cmd" is Ctrl and "win" the Windows key.',
   direction: 'scroll: up | down | left | right.',
   amount: 'scroll: how far, in steps (default 3).',
   menu: 'menu: the path in the menu bar of the window\'s program, e.g. "File > Save".',
@@ -197,11 +197,11 @@ export function lookText(l: ScreenLook, picturePath: string | null): string {
 /** Why a hand was refused, for the agent. */
 const WHY: Record<string, string> = {
   'needs-front': 'it cannot be done with the window in the background. Repeat it with front: true',
-  'person-busy': 'the person is using the Mac right now',
+  'person-busy': 'the person is using the machine right now',
   'no-focus': 'the field took no focus. Click it first, or use set',
   'no-menu-item': 'no such menu item, or it is disabled. Look at the menu bar elements for the names',
   stale: 'the element is from an earlier look. Look again',
-  locked: 'the Mac is locked',
+  locked: 'the machine is locked',
   'not-here': 'that is not done this way here. Click and type instead',
   failed: 'the hand failed on the way',
   refused: 'the program refused it without saying why',
@@ -323,7 +323,7 @@ const textResult = (text: string): MultimodalToolResult => ({ _somoraMultimodal:
 async function run(input: ComputerInputT, ctx: ToolContext): Promise<MultimodalToolResult> {
   const resource = await resolveVisibleResourceFresh(ctx.agent, input.target);
   if (!resource) throw new Error(`No resource '${input.target}' for this agent. resource_list shows the ones there are.`);
-  if (resource.type !== 'client') throw new Error(`'${input.target}' is reached over SSH; the computer tool works only on a Mac paired through the somora app.`);
+  if (resource.type !== 'client') throw new Error(`'${input.target}' is reached over SSH; the computer tool works only on a Mac or Windows PC paired through the somora app.`);
   const screen = clientScreen(input.target, resource, { agent: ctx.agent, ...(ctx.session ? { session: ctx.session } : {}) });
 
   if (input.op === 'windows') {
@@ -410,8 +410,8 @@ export const computerTool: ToolDefinition<ComputerInputT, MultimodalToolResult> 
   name: 'computer',
   toolset: 'computer',
   description:
-    'See and use the windows of a Mac paired through the somora app (resource of type client), while the person keeps working there. ' +
-    'The person decides on that Mac whether agents may use its screen; a refusal says why, do not retry it. ' +
+    'See and use the windows of a Mac or Windows PC paired through the somora app (resource of type client), while the person keeps working there. ' +
+    'The person decides on that machine whether agents may use its screen; a refusal says why, do not retry it. ' +
     '\n\n' +
     'op:"windows" {target} lists the open windows with their id (e.g. w4127). ' +
     'op:"look" {target, window} returns the elements of that window, one per line with an address like [3.12] (look 3, element 12), and a picture of the window. ' +

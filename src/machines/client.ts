@@ -8,6 +8,7 @@ import { clientInfos, openerFor } from '../clients/relay.ts';
 import type { Opener, Operation } from '../clients/link.ts';
 import { CHANNEL, LinkError, type Request } from '../clients/protocol.ts';
 import { visibleResourcesForAgentFresh } from '../tools/resources/visibility.ts';
+import { isNativeWindowsPath, toNativePath, toSftpPath, UNIX, WINDOWS_APP, type Platform } from './platform.ts';
 import type { DirEntry, FileStat, JobFiles, JobStatus, Machine, MachineFiles, MachineJobs, MachineTerminal, RunResult, TerminalHandlers } from './types.ts';
 
 /** Who asks, shown and noted down on the machine. */
@@ -38,10 +39,32 @@ export function clock(iso: string, now = new Date()): string {
   return d.toDateString() === now.toDateString() ? time : `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${time}`;
 }
 
+/** How the texts name a paired machine and its system. */
+interface Kind {
+  /** "Mac" or "PC". */
+  machine: string;
+  /** "macOS" or "Windows". */
+  system: string;
+}
+
+const MAC: Kind = { machine: 'Mac', system: 'macOS' };
+const PC: Kind = { machine: 'PC', system: 'Windows' };
+
+/** Mac or PC, by what the app said its system is; a Mac when unknown. */
+async function kindOf(name: string): Promise<Kind> {
+  try {
+    const os = (await clientInfos()).find((c) => c.name === name)?.os ?? '';
+    return os.startsWith('Windows') ? PC : MAC;
+  } catch {
+    return MAC;
+  }
+}
+
 /** The refusal in words. `during`: what was going on when it ended. */
 async function explain(err: LinkError, name: string, caller: Caller, request: Request): Promise<Error> {
+  const kind = await kindOf(name);
   if (request.op === 'screen') {
-    const screen = explainScreen(err, name, request);
+    const screen = explainScreen(err, name, request, kind);
     if (screen) return screen;
   }
   const command = request.op === 'run' || request.op === 'job-start';
@@ -55,11 +78,11 @@ async function explain(err: LinkError, name: string, caller: Caller, request: Re
     case 'no-server':
       return say(`'${name}' could not be reached: no connection to the somora server (${err.message}). ${nothing}`);
     case 'paused':
-      return say(`Agent access to '${name}' is paused on that Mac. ${nothing}`);
+      return say(`Agent access to '${name}' is paused on that ${kind.machine}. ${nothing}`);
     case 'files-only':
-      return say(`'${name}' allows files only, not commands. The person can change this in the somora app on that Mac.`);
+      return say(`'${name}' allows files only, not commands. The person can change this in the somora app on that ${kind.machine}.`);
     case 'nothing-allowed':
-      return say(`'${name}' does not let agents do anything right now. The person can change this in the somora app on that Mac.`);
+      return say(`'${name}' does not let agents do anything right now. The person can change this in the somora app on that ${kind.machine}.`);
     case 'stopped':
       return say(`The person paused or narrowed agent access to '${name}' while the ${command ? 'command ran' : 'operation ran'}, and it was stopped. It may have run partly.`);
     case 'lost':
@@ -91,27 +114,27 @@ async function explain(err: LinkError, name: string, caller: Caller, request: Re
 }
 
 /** Refusals only the screen has; null for the ones every operation shares. */
-function explainScreen(err: LinkError, name: string, request: Request): Error | null {
+function explainScreen(err: LinkError, name: string, request: Request, kind: Kind = MAC): Error | null {
   const say = (text: string) => new Error(text);
   const hand = request.action === 'act' || request.action === 'open';
   if (hand) {
-    const text = explainHand(err, name);
+    const text = explainHand(err, name, kind);
     if (text) return say(text);
   }
   switch (err.code) {
     case 'no-screen':
     case 'files-only':
-      return say(`'${name}' does not allow using its screen. The person can change this in the somora app on that Mac.`);
+      return say(`'${name}' does not allow using its screen. The person can change this in the somora app on that ${kind.machine}.`);
     case 'no-rights':
-      return say(`macOS has not given somora the right '${err.message}' on '${name}'. Only the person can grant it, in System Settings. Nothing was done.`);
+      return say(`${kind.system} has not given somora the right '${err.message}' on '${name}'. Only the person can grant it, in ${kind === PC ? 'Windows Settings' : 'System Settings'}. Nothing was done.`);
     case 'macos-asks':
-      return say(`macOS is asking the person something on '${name}' and gives no picture until it is answered. Only the person can answer it there. Nothing was done.`);
+      return say(`${kind.system} is asking the person something on '${name}' and gives no picture until it is answered. Only the person can answer it there. Nothing was done.`);
     case 'locked':
       return say(`'${name}' is locked; nothing was sent.`);
     case 'no-window':
       return say(`${err.message} Call op "windows" for the windows there now.`);
     case 'protected':
-      return say(`macOS or somora is showing that window on '${name}', and only the person may use it. Nothing was done.`);
+      return say(`${kind.system} or somora is showing that window on '${name}', and only the person may use it. Nothing was done.`);
     case 'unknown-operation':
       return say(`The somora app on '${name}' is too old to use its screen; it needs version ${hand ? SCREEN_HANDS_APP_VERSION : SCREEN_APP_VERSION}.`);
     case 'stopped':
@@ -126,7 +149,7 @@ function explainScreen(err: LinkError, name: string, request: Request): Error | 
 }
 
 /** Refusals of a hand (`open`, `act`), in words. Null: as for a look. */
-function explainHand(err: LinkError, name: string): string | null {
+function explainHand(err: LinkError, name: string, kind: Kind = MAC): string | null {
   switch (err.code) {
     case 'busy':
       return `'${name}' is being used by ${err.message}; nothing was sent. Try again when that turn is over.`;
@@ -157,9 +180,9 @@ function explainHand(err: LinkError, name: string): string | null {
     case 'ENOENT':
       return `${err.message} on '${name}'. Nothing was opened.`;
     case 'protected':
-      return `That is somora's own window or one macOS shows for the person on '${name}'; only the person may use it. Nothing was sent.`;
+      return `That is somora's own window or one ${kind.system} shows for the person on '${name}'; only the person may use it. Nothing was sent.`;
     case 'stopped':
-      return `The person stopped agents on '${name}' while it ran. It may have arrived partly; look before you repeat it, and do not go on with this Mac unless the person asks.`;
+      return `The person stopped agents on '${name}' while it ran. It may have arrived partly; look before you repeat it, and do not go on with this ${kind.machine} unless the person asks.`;
     case 'lost':
       return `The connection to '${name}' was lost while it ran; whether it arrived is unknown. Look before you repeat it.`;
     case 'no-answer':
@@ -287,23 +310,34 @@ export function clientMachine(name: string, resource: ClientResource, caller: Ca
     };
   };
 
-  const files: MachineFiles = {
-    stat: (path) => one<FileStat>('stat', { path }),
-    realpath: (path) => one<string>('realpath', { path }),
-    readdir: (path) => one<DirEntry[]>('list', { path }),
-    read: async (path) => (await ask(to, name, caller, request('read', { path }))).output,
-    create: (path, content) => one('write', { path, mode: 'create' }, Buffer.from(content)),
-    append: (path, content) => one('write', { path, mode: 'append' }, Buffer.from(content)),
-    replace: (path, content, mode) => one('write', { path, mode: 'replace', ...(mode === undefined ? {} : { permissions: mode & 0o7777 }) }, Buffer.from(content)),
-    mkdir: (path) => one('mkdir', { path }),
-  };
-
   // A person's home does not move: asked for once per call of a tool.
   let info: Promise<MachineInfo> | undefined;
-  const getInfo = () => (info ??= one<MachineInfo>('info', {}));
+  let known: Platform | null = null;
+  const getInfo = () =>
+    (info ??= one<MachineInfo>('info', {}).then((i) => {
+      known = isNativeWindowsPath(i.home) ? WINDOWS_APP : UNIX;
+      return i;
+    }));
+  const onWindows = async () => (await getInfo(), known === WINDOWS_APP);
+  // Inside somora a Windows path is written as its SFTP server takes it
+  // (/C:/x), so that the rules for paths are those of an SSH resource;
+  // the app takes and gives C:\x.
+  const there = async (path: string) => ((await onWindows()) ? toNativePath(path) : path);
+  const here = async (path: string) => ((await onWindows()) ? toSftpPath(path) : path);
+
+  const files: MachineFiles = {
+    stat: async (path) => one<FileStat>('stat', { path: await there(path) }),
+    realpath: async (path) => here(await one<string>('realpath', { path: await there(path) })),
+    readdir: async (path) => one<DirEntry[]>('list', { path: await there(path) }),
+    read: async (path) => (await ask(to, name, caller, request('read', { path: await there(path) }))).output,
+    create: async (path, content) => one('write', { path: await there(path), mode: 'create' }, Buffer.from(content)),
+    append: async (path, content) => one('write', { path: await there(path), mode: 'append' }, Buffer.from(content)),
+    replace: async (path, content, mode) => one('write', { path: await there(path), mode: 'replace', ...(mode === undefined ? {} : { permissions: mode & 0o7777 }) }, Buffer.from(content)),
+    mkdir: async (path) => one('mkdir', { path: await there(path) }),
+  };
 
   const jobs: MachineJobs = {
-    start: (job, command, cwd) => one<{ pid: number } & JobFiles>('job-start', { job, command, ...(cwd ? { cwd } : {}) }),
+    start: async (job, command, cwd) => one<{ pid: number } & JobFiles>('job-start', { job, command, ...(cwd ? { cwd: await there(cwd) } : {}) }),
     status: async (job) => {
       const r = await one<Partial<JobStatus> & { alive: boolean }>('job-status', { job }).catch(unknownJob<Partial<JobStatus> & { alive: boolean }>({ alive: false }));
       return { alive: r.alive, exit_code: r.exit_code ?? null, ...(r.endedAgoMs === undefined ? {} : { endedAgoMs: r.endedAgoMs }) };
@@ -318,20 +352,24 @@ export function clientMachine(name: string, resource: ClientResource, caller: Ca
   return {
     name,
     info: getInfo,
-    home: async () => (await getInfo()).home,
-    run: (command, opts = {}) => {
+    home: async () => here((await getInfo()).home),
+    platform: async () => (await getInfo(), known ?? UNIX),
+    knownPlatform: () => known,
+    run: async (command, opts = {}) => {
       const timeoutMs = opts.timeoutMs ?? 60_000;
       return running(
-        request('run', { command, timeoutMs, maxOutput: opts.maxOutputBytes ?? DEFAULT_MAX_OUTPUT, ...(opts.cwd ? { cwd: opts.cwd } : {}), ...(opts.pty ? { terminal: { cols: 80, rows: 24 } } : {}) }),
+        request('run', { command, timeoutMs, maxOutput: opts.maxOutputBytes ?? DEFAULT_MAX_OUTPUT, ...(opts.cwd ? { cwd: await there(opts.cwd) } : {}), ...(opts.pty ? { terminal: { cols: 80, rows: 24 } } : {}) }),
         timeoutMs,
       );
     },
-    search: (query, opts = {}) => {
+    search: async (query, opts = {}) => {
       const timeoutMs = opts.timeoutMs ?? 60_000;
-      return running(request('search', { ...query, timeoutMs, maxOutput: opts.maxOutputBytes ?? DEFAULT_MAX_OUTPUT }), timeoutMs);
+      return running(request('search', { ...query, path: await there(query.path), timeoutMs, maxOutput: opts.maxOutputBytes ?? DEFAULT_MAX_OUTPUT }), timeoutMs);
     },
-    // The app runs commands in sh; without one, its person's login shell.
-    openTerminal: (command, what, handlers) => openTerminal(to, name, caller, request('run', { command: command ?? 'exec "${SHELL:-/bin/sh}" -l', terminal: { cols: 80, rows: 24 } }), what, handlers),
+    // The app runs commands in sh on a Mac, in Windows PowerShell on a PC;
+    // without one, the person's own shell there.
+    openTerminal: async (command, what, handlers) =>
+      openTerminal(to, name, caller, request('run', { command: command ?? ((await onWindows()) ? 'powershell.exe -NoLogo' : 'exec "${SHELL:-/bin/sh}" -l'), terminal: { cols: 80, rows: 24 } }), what, handlers),
     files: (fn) => fn(files),
     jobs,
     markSession: (session) => `tmux set-option -t '=${session.replace(/'/g, `'\\''`)}:' @somora '${caller.agent.replace(/'/g, `'\\''`)}'`,

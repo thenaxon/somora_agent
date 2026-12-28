@@ -1,6 +1,7 @@
 // The paired machines connected to this server right now. Lives in the
 // server process only; tool processes ask it through relay.ts.
 
+import { isNativeWindowsPath } from '../machines/platform.ts';
 import type { WebSocket } from 'ws';
 import { getFreshConfig } from '../config/loader.ts';
 import { logger } from '../server/logger.ts';
@@ -54,7 +55,7 @@ function helloOf(m: unknown): Hello | null {
   if (h.protocol !== PROTOCOL) return h as Hello;
   const texts = [h.app, h.home, h.user, h.host, h.os].every((x) => typeof x === 'string');
   const screen = h.screen === undefined || typeof h.screen === 'boolean';
-  return texts && screen && h.home!.startsWith('/') && ALLOWS.includes(h.allows!) && typeof h.paused === 'boolean' && isStringList(h.programs) && isStringList(h.hostKeys) ? (h as Hello) : null;
+  return texts && screen && (h.home!.startsWith('/') || isNativeWindowsPath(h.home!)) && ALLOWS.includes(h.allows!) && typeof h.paused === 'boolean' && isStringList(h.programs) && isStringList(h.hostKeys) ? (h as Hello) : null;
 }
 
 /** An operation answered here, without the machine. */
