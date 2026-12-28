@@ -13,7 +13,10 @@ test('an address names one window, or the desktop', () => {
   const views: SingleView[] = [
     { view: 'chat', agent: 'ada', session: '20260923-130655_plan' },
     { view: 'file', path: '/home/ada/a & b/Übersicht #1.md' },
+    { view: 'panel', panel: 'projects' },
   ];
+  assert.equal(parseSingleView('?view=panel'), null);
+  assert.equal(parseSingleView('?view=panel&panel=wiki'), null, 'only the windows that can go alone');
   for (const v of views) assert.deepEqual(parseSingleView(singleViewSearch(v)), v);
 });
 

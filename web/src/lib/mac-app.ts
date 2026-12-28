@@ -10,17 +10,20 @@
 // session); it never sends a command to run.
 
 import { sameSession } from './session-match';
+import { isPanelName, type PanelName } from './panel-state';
 
 /** `windows`: chats and files in windows of their own.
  *  `terminal`: terminals open in the Mac's terminal app.
  *  `terminal-target`: a shell too can be one on a resource. An app
- *  without it would open the server's. */
-export type MacFeature = 'windows' | 'terminal' | 'terminal-target';
+ *  without it would open the server's.
+ *  `panels`: Sessions, Media and Projects in windows of their own too. */
+export type MacFeature = 'windows' | 'terminal' | 'terminal-target' | 'panels';
 
 /** What a window of its own shows. The address has the same fields. */
 export type SingleView =
   | { view: 'chat'; agent: string; session: string }
-  | { view: 'file'; path: string };
+  | { view: 'file'; path: string }
+  | { view: 'panel'; panel: PanelName };
 
 export type MacMessage =
   /** The desktop page listens now; the app answers with `windows`. */
@@ -38,8 +41,11 @@ export type MacMessage =
 /** What the app tells the desktop page, as `detail` of a `somora:mac` event.
  *  `draft`: what was typed but not sent (chat-handover.ts). */
 export type MacEvent =
-  /** The chats in windows of their own, after every change. */
-  | { type: 'windows'; chats: Array<{ agent: string; session: string }> }
+  /** The chats and desktop windows in windows of their own, after every
+   *  change. `panels` is missing from an app before 0.15. */
+  | { type: 'windows'; chats: Array<{ agent: string; session: string }>; panels?: string[] }
+  /** A desktop window back from a window of its own, with what it showed. */
+  | { type: 'openPanel'; panel: string; draft?: string }
   | { type: 'openChat'; agent: string; session: string; draft?: string }
   | { type: 'openCard'; project: string; id: string }
   | { type: 'openBrowser'; id: string; title: string };
@@ -51,8 +57,10 @@ interface MacHost {
   /** This Mac's pairing with the server; the app changes it when the
    *  person pairs or removes the Mac. */
   somoraMacClient?: unknown;
-  /** For the app: the draft of this window's chat, when it goes back to the desktop. */
-  somoraMacDraft?: () => { draft: string | null; uploading: boolean };
+  /** For the app: the draft of this window's chat, or what a desktop
+   *  window shows, when it goes back to the desktop. `blocked`: why it
+   *  cannot go now, said to the person. */
+  somoraMacDraft?: () => { draft: string | null; uploading: boolean; blocked?: string };
   webkit?: { messageHandlers?: { somora?: { postMessage: (m: MacMessage) => Promise<unknown> } } };
 }
 
@@ -87,7 +95,7 @@ export function broughtDraft(): unknown {
 }
 
 /** Lets the app ask for the draft of this window's chat; returns the way to stop. */
-export function answerDraft(read: () => { draft: string | null; uploading: boolean }): () => void {
+export function answerDraft(read: () => { draft: string | null; uploading: boolean; blocked?: string }): () => void {
   const host = window as unknown as MacHost;
   host.somoraMacDraft = read;
   return () => {
@@ -117,6 +125,10 @@ export function parseSingleView(search: string): SingleView | null {
   if (q.get('view') === 'file') {
     const path = q.get('path');
     return path ? { view: 'file', path } : null;
+  }
+  if (q.get('view') === 'panel') {
+    const panel = q.get('panel');
+    return isPanelName(panel) ? { view: 'panel', panel } : null;
   }
   return null;
 }

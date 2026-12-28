@@ -17,6 +17,7 @@ import { DreamPhaseIcon } from './DreamPhaseIcon';
 import { useChatContext } from './ChatProvider';
 import { useActivity } from './ActivityProvider';
 import { inkVars } from '../lib/colors';
+import { notePanelState, pick, pickList, takePanelState } from '../lib/panel-state';
 
 type TabKey = 'active' | 'archived' | 'all';
 type SortKey = 'lastActivity' | 'messageCount' | 'byteSize' | 'agent';
@@ -26,17 +27,25 @@ interface Props {
 }
 
 export function SessionsWindow({ onOpenChat }: Props) {
+  // What it showed in the window it came from (panel-state.ts).
+  const [start] = useState(() => takePanelState('sessions'));
   const [rows, setRows] = useState<GlobalSessionRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<TabKey>('active');
-  const [search, setSearch] = useState('');
-  const [agentFilter, setAgentFilter] = useState<Set<string>>(new Set());
-  const [engineFilter, setEngineFilter] = useState<Set<string>>(new Set());
-  const [dreamFilter, setDreamFilter] = useState<Set<string>>(new Set());
-  const [kindFilter, setKindFilter] = useState<Set<string>>(new Set());
-  const [sortKey, setSortKey] = useState<SortKey>('lastActivity');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [tab, setTab] = useState<TabKey>(() => pick<TabKey>(start, 'tab', 'active', ['active', 'archived', 'all']));
+  const [search, setSearch] = useState<string>(() => pick(start, 'search', ''));
+  const [agentFilter, setAgentFilter] = useState<Set<string>>(() => new Set(pickList(start, 'agents')));
+  const [engineFilter, setEngineFilter] = useState<Set<string>>(() => new Set(pickList(start, 'engines')));
+  const [dreamFilter, setDreamFilter] = useState<Set<string>>(() => new Set(pickList(start, 'dreams')));
+  const [kindFilter, setKindFilter] = useState<Set<string>>(() => new Set(pickList(start, 'kinds')));
+  const [sortKey, setSortKey] = useState<SortKey>(() => pick<SortKey>(start, 'sortKey', 'lastActivity', ['lastActivity', 'messageCount', 'byteSize', 'agent']));
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>(() => pick<'asc' | 'desc'>(start, 'sortDir', 'desc', ['asc', 'desc']));
+  // What it shows, for a move to the other window.
+  useEffect(() => {
+    notePanelState('sessions', {
+      state: { tab, search, agents: [...agentFilter], engines: [...engineFilter], dreams: [...dreamFilter], kinds: [...kindFilter], sortKey, sortDir },
+    });
+  }, [tab, search, agentFilter, engineFilter, dreamFilter, kindFilter, sortKey, sortDir]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [autoRefresh, setAutoRefresh] = useState(true);
   // Project lookup — single GET /projects (including archived) at mount,

@@ -29,13 +29,19 @@ import Testing
 @Suite struct Views {
     @Test func addressThereAndBack() {
         let server = URL(string: "http://127.0.0.1:18737")!
-        for view in [SingleView.chat(agent: "ada", session: "20260923-130655_plan"), .file(path: "/home/ada/a+b & c/Übersicht #1?.md")] {
+        for view in [SingleView.chat(agent: "ada", session: "20260923-130655_plan"), .file(path: "/home/ada/a+b & c/Übersicht #1?.md"), .panel(name: "media")] {
             let url = view.url(on: server)
             #expect(url.path() == "/web/")
             #expect(!url.absoluteString.contains("+"))
             #expect(SingleView(url: url) == view)
         }
         #expect(SingleView(url: URL(string: "http://h/web/")!) == nil)
+        // A desktop window by its name; nothing else gets through as one.
+        #expect(SingleView(message: ["view": "panel", "panel": "projects"]) == .panel(name: "projects"))
+        for bad in ["", "Media", "../x", "a b", "media?x=1", String(repeating: "a", count: 41)] {
+            #expect(SingleView(message: ["view": "panel", "panel": bad]) == nil)
+        }
+        #expect(SingleView.panel(name: "media").isSame(as: .panel(name: "media")) && !SingleView.panel(name: "media").isSame(as: .panel(name: "sessions")))
         #expect(SingleView(url: URL(string: "http://h/web/?view=chat&agent=ada")!) == .chat(agent: "ada", session: "main"))
     }
 

@@ -49,6 +49,7 @@ final class WindowCoordinator: WebWindowOwner {
         switch view {
         case .chat(let agent, let session): "\(agent) · \(Session.name(session))"
         case .file(let path): (path as NSString).lastPathComponent
+        case .panel(let name): name.prefix(1).uppercased() + name.dropFirst()
         }
     }
 
@@ -163,7 +164,10 @@ final class WindowCoordinator: WebWindowOwner {
         let chats: [[String: Any]] = others.compactMap {
             if case .chat(let agent, let session) = $0.view { ["agent": agent, "session": session] } else { nil }
         }
-        desktop?.tell(["type": "windows", "chats": chats])
+        let panels: [String] = others.compactMap {
+            if case .panel(let name) = $0.view { name } else { nil }
+        }
+        desktop?.tell(["type": "windows", "chats": chats, "panels": panels])
     }
 
     // MARK: WebWindowOwner
@@ -232,6 +236,18 @@ final class WindowCoordinator: WebWindowOwner {
     }
 
     func webWindowGoesBack(_ window: WebWindow) {
+        if case .panel(let name) = window.view {
+            // What it shows (selection, filters) goes along, as a chat's draft does.
+            Task {
+                let shown = await window.typedDraft()
+                if let blocked = shown.blocked { return await window.tellPerson(blocked) }
+                var event: [String: Any] = ["type": "openPanel", "panel": name]
+                if let state = shown.draft { event["draft"] = state }
+                window.close()
+                tellDesktop(event)
+            }
+            return
+        }
         guard case .chat(let agent, let session) = window.view else { return }
         Task {
             let typed = await window.typedDraft()

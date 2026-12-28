@@ -8,7 +8,8 @@
 // (PATCH /projects/:slug), and the server checks them all or writes
 // nothing. Thin-client rule, as in the Team window.
 
-import { OPEN_CARD_EVENT, takeOpenCardRequest, type OpenCardRequest } from '../lib/open-card';
+import { OPEN_CARD_EVENT, requestOpenCard, takeOpenCardRequest, type OpenCardRequest } from '../lib/open-card';
+import { cardHandedOver, notePanelState, pick, takePanelState } from '../lib/panel-state';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Archive, ArchiveRestore, ArrowDown, ArrowUp, Check, FolderPlus, MessageSquare, Plus, RefreshCw, Save, Trash2, Undo2 } from 'lucide-react';
 import { ProjectBoard } from './ProjectBoard';
@@ -153,28 +154,33 @@ export function pointerKind(ref: string): 'local' | 'url' | 'resource' | '?' {
 export function ProjectsWindow({
   onOpenChat,
   onOpenTmux,
+  hearsHandedCards = false,
 }: {
   onOpenChat?: (agent: string, sessionId: string) => void;
   /** Open a tmux session in its terminal window (a card's "Open tmux"). */
   onOpenTmux?: (name: string, target?: string) => void;
+  /** In a window of its own: "Open card" on the desktop reaches it here. */
+  hearsHandedCards?: boolean;
 }) {
+  // What it showed in the window it came from (panel-state.ts).
+  const [start] = useState(() => takePanelState('projects'));
   const [projects, setProjects] = useState<ProjectInfo[] | null>(null);
   const [entities, setEntities] = useState<ProjectEntityInfo[]>([]);
   const [agents, setAgents] = useState<AgentInfo[]>([]);
   const [models, setModels] = useState<ModelOption[]>([]);
   const [tools, setTools] = useState<string[]>([]);
   const [sessions, setSessions] = useState<GlobalSessionRow[]>([]);
-  const [selected, setSelected] = useState<string | null>(null); // a slug, or 'new'
+  const [selected, setSelected] = useState<string | null>(() => pick(start, 'selected', '') || null); // a slug, or 'new'
   const [draft, setDraft] = useState<ProjectDraft | null>(null);
-  const [search, setSearch] = useState('');
-  const [entityFilter, setEntityFilter] = useState('');
-  const [showArchived, setShowArchived] = useState(false);
+  const [search, setSearch] = useState<string>(() => pick(start, 'search', ''));
+  const [entityFilter, setEntityFilter] = useState<string>(() => pick(start, 'entityFilter', ''));
+  const [showArchived, setShowArchived] = useState<boolean>(() => pick(start, 'showArchived', false));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [newSlug, setNewSlug] = useState('');
   const [slugEdited, setSlugEdited] = useState(false);
-  const [tab, setTab] = useState<'overview' | 'board'>('overview');
+  const [tab, setTab] = useState<'overview' | 'board'>(() => pick(start, 'tab', 'overview', ['overview', 'board'] as const));
   /** "Open card" from an inbox notice: taken here, carried out once the projects are loaded. */
   const [openRequest, setOpenRequest] = useState<OpenCardRequest | null>(null);
   /** The card the board of that project opens. */
@@ -188,6 +194,15 @@ export function ProjectsWindow({
     window.addEventListener(OPEN_CARD_EVENT, take);
     return () => window.removeEventListener(OPEN_CARD_EVENT, take);
   }, []);
+  useEffect(() => {
+    if (!hearsHandedCards) return;
+    const hear = (e: StorageEvent) => {
+      const card = cardHandedOver(e);
+      if (card) requestOpenCard(card.project, card.id);
+    };
+    window.addEventListener('storage', hear);
+    return () => window.removeEventListener('storage', hear);
+  }, [hearsHandedCards]);
   /** Cards of the selected project, counted to tell whether its prefix is still free to change. */
   const [cardCount, setCardCount] = useState<number | null>(null);
 
@@ -221,6 +236,21 @@ export function ProjectsWindow({
   }, [current?.slug, tab]);
   const ops = useMemo(() => (current && draft ? projectDiffOps(current, draft) : []), [current, draft]);
   const dirty = selected === 'new' ? Boolean(draft?.name.trim()) : ops.length > 0;
+
+  // A project brought from the other window gets its form once the list is there.
+  useEffect(() => {
+    if (!projects || draft || !selected || selected === 'new') return;
+    const p = projects.find((x) => x.slug === selected);
+    if (p) setDraft(draftFrom(p));
+    else setSelected(null);
+  }, [projects]);
+  // What it shows, for a move to the other window; unsaved changes stay.
+  useEffect(() => {
+    notePanelState('projects', {
+      state: { selected: selected === 'new' ? '' : (selected ?? ''), tab, search, entityFilter, showArchived },
+      ...(dirty ? { blocked: 'This project has unsaved changes. Save or discard them first.' } : {}),
+    });
+  }, [selected, tab, search, entityFilter, showArchived, dirty]);
 
   const select = (slug: string | null): boolean => {
     // The project shown already: nothing to switch, its draft stays.

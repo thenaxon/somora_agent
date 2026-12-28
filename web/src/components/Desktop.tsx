@@ -5,7 +5,8 @@
 // taskbar (bottom). Window manager state is owned here so dock
 // clicks + taskbar focus + per-window drag/resize all coordinate.
 
-import { OPEN_CARD_EVENT, requestOpenCard } from '../lib/open-card';
+import { OPEN_CARD_EVENT, requestOpenCard, takeOpenCardRequest, type OpenCardRequest } from '../lib/open-card';
+import { bringPanelState, handCardOver, isPanelName, packPanelState, PANEL_TITLE, panelOfKind, panelReport, type PanelName } from '../lib/panel-state';
 import { bringDraft, packDraft, readDraft } from '../lib/chat-handover';
 import { isInOwnWindow, macHas, onMac, tellMac, type MacEvent, type SingleView } from '../lib/mac-app';
 import { sessionSlug } from '../lib/session-label';
@@ -84,12 +85,14 @@ export function Desktop() {
   const streamingKeys = useStreamingKeys();
   const wikiEnabled = useWikiEnabled();
   const projectsEnabled = useProjectsEnabled();
-  // "Open card" (an inbox notice): the Projects window comes up and shows it.
+  // "Open card" (an inbox notice): the Projects window comes up and shows
+  // it, also when it is in a window of its own in the Mac app.
+  const openCardRef = useRef<(card: OpenCardRequest) => void>(() => undefined);
   useEffect(() => {
-    const onOpenCard = () => wm.openProjects();
+    const onOpenCard = (e: Event) => openCardRef.current((e as CustomEvent<OpenCardRequest>).detail);
     window.addEventListener(OPEN_CARD_EVENT, onOpenCard);
     return () => window.removeEventListener(OPEN_CARD_EVENT, onOpenCard);
-  }, [wm.openProjects]);
+  }, []);
   const media = useMediaEnabled();
   const voice = useVoiceEnabled();
   const browserState = useBrowsers();
@@ -128,6 +131,20 @@ export function Desktop() {
   // In the Mac app a chat can be in a window of its own. It is open once:
   // asking for it on the desktop brings that window forward.
   const [ownWindows, setOwnWindows] = useState<Array<{ agent: string; session: string }>>([]);
+  // Sessions, Media and Projects in windows of their own, the same way.
+  const [ownPanels, setOwnPanels] = useState<PanelName[]>([]);
+  const openPanelHere: Record<PanelName, () => void> = { sessions: wm.openSessionsList, media: wm.openImages, projects: wm.openProjects };
+  function openPanel(panel: PanelName) {
+    if (ownPanels.includes(panel)) void tellMac({ type: 'openWindow', view: { view: 'panel', panel }, title: PANEL_TITLE[panel] });
+    else openPanelHere[panel]();
+  }
+  openCardRef.current = (card) => {
+    if (!ownPanels.includes('projects')) return wm.openProjects();
+    // That window is another page: it hears the card through the shared storage.
+    takeOpenCardRequest();
+    handCardOver(card.project, card.id);
+    openPanel('projects');
+  };
   function openChat(args: OpenChatArgs) {
     if (isInOwnWindow(ownWindows, args.agentName, args.sessionId)) {
       void tellMac({ type: 'openChat', agent: args.agentName, session: args.sessionId });
@@ -144,6 +161,18 @@ export function Desktop() {
     return true;
   }
   function detach(win: WindowState) {
+    const panel = panelOfKind(win.kind);
+    if (panel) {
+      const report = panelReport(panel);
+      if (report?.blocked) {
+        window.alert(report.blocked);
+        return;
+      }
+      void tellMac({ type: 'openWindow', view: { view: 'panel', panel }, title: win.title, width: win.w, height: win.h, ...(report ? { draft: packPanelState(report.state) } : {}) }).then((done) => {
+        if (done) wm.close(win.id);
+      });
+      return;
+    }
     const view: SingleView | null =
       win.kind === 'chat' && win.agentName
         ? { view: 'chat', agent: win.agentName, session: win.sessionId ?? 'main' }
@@ -161,6 +190,7 @@ export function Desktop() {
     });
   }
   const onDetach = macHas('windows') ? detach : undefined;
+  const onPanelDetach = macHas('panels') ? detach : undefined;
 
   // Terminals open in the Mac's terminal app. With Option held, or when
   // that fails, in a window here.
@@ -190,6 +220,12 @@ export function Desktop() {
   const onMacEvent = (e: MacEvent) => {
     if (e.type === 'windows') {
       setOwnWindows(e.chats);
+      const panels = (e.panels ?? []).filter(isPanelName);
+      setOwnPanels(panels);
+      for (const w of wm.windows) {
+        const panel = panelOfKind(w.kind);
+        if (panel && panels.includes(panel)) wm.close(w.id);
+      }
       // A chat that just got its window, or a layout restored with both.
       for (const w of wm.windows) {
         if (w.kind === 'chat' && w.agentName && isInOwnWindow(e.chats, w.agentName, w.sessionId ?? 'main')) wm.close(w.id);
@@ -197,6 +233,10 @@ export function Desktop() {
     } else if (e.type === 'openChat') {
       bringDraft(e.agent, e.session, e.draft);
       setAskedChats((prev) => [...prev, { agent: e.agent, session: e.session }]);
+    } else if (e.type === 'openPanel' && isPanelName(e.panel)) {
+      // Back from its own window, with what it showed there.
+      bringPanelState(e.panel, e.draft);
+      openPanelHere[e.panel]();
     }
     if (e.type === 'openCard') requestOpenCard(e.project, e.id);
     else if (e.type === 'openBrowser') wm.openBrowser(e.id, e.title);
@@ -284,7 +324,7 @@ export function Desktop() {
       if (w.kind === 'team') return ['team'];
       if (w.kind === 'projects') return ['projects'];
       return [];
-    }),
+    }).concat(ownPanels.map((p) => (p === 'media' ? 'images' : p))),
   );
 
   const lucidPending = dreamStates?.lucid.pendingFindings ?? 0;
@@ -305,13 +345,13 @@ export function Desktop() {
     // Non-singleton: every click spawns another independent terminal
     // window, so it never shows an active state.
     { id: 'app:terminal', label: 'terminal', glyph: <Square size={14} strokeWidth={1.5} />, tileGlyph: <Square size={26} strokeWidth={1.5} />, active: false, open: () => openShellTerm(), menu: (x, y) => setTerminalMenu({ x, y }), hint: 'Open terminal · right-click: on another machine' },
-    { id: 'app:sessions', label: 'sessions', glyph: <MessagesSquare size={14} />, tileGlyph: <MessagesSquare size={26} />, active: activeApps.has('sessions'), open: () => wm.openSessionsList() },
+    { id: 'app:sessions', label: 'sessions', glyph: <MessagesSquare size={14} />, tileGlyph: <MessagesSquare size={26} />, active: activeApps.has('sessions'), open: () => openPanel('sessions') },
     { id: 'app:sentinel', label: 'sentinel', glyph: <Bell size={14} />, tileGlyph: <Bell size={26} />, active: activeApps.has('sentinel'), open: () => wm.openSentinelList() },
     { id: 'app:tools', label: 'abilities', glyph: <Wrench size={14} />, tileGlyph: <Wrench size={26} />, active: activeApps.has('tools'), open: () => wm.openTools() },
     { id: 'app:team', label: 'team', glyph: <Users size={14} />, tileGlyph: <Users size={26} />, active: activeApps.has('team'), open: () => wm.openTeam() },
     // Projects (docs/projects.md) — only when projects.enabled.
     ...(projectsEnabled
-      ? [{ id: 'app:projects', label: 'projects', glyph: <FolderKanban size={14} />, tileGlyph: <FolderKanban size={26} />, active: activeApps.has('projects'), open: () => wm.openProjects() }]
+      ? [{ id: 'app:projects', label: 'projects', glyph: <FolderKanban size={14} />, tileGlyph: <FolderKanban size={26} />, active: activeApps.has('projects'), open: () => openPanel('projects') }]
       : []),
     { id: 'app:logs', label: 'log', glyph: <ScrollText size={14} />, tileGlyph: <ScrollText size={26} />, active: activeApps.has('logs'), open: () => wm.openLogs() },
     // Realtime voice — only when a provider is configured AND at least
@@ -334,7 +374,7 @@ export function Desktop() {
       : []),
     // Only when imageGen/videoGen is configured — probe-driven, like wiki.
     ...(media.any
-      ? [{ id: 'app:images', label: 'media', glyph: <ImagePlus size={14} />, tileGlyph: <ImagePlus size={26} />, active: activeApps.has('images'), open: () => wm.openImages() }]
+      ? [{ id: 'app:images', label: 'media', glyph: <ImagePlus size={14} />, tileGlyph: <ImagePlus size={26} />, active: activeApps.has('images'), open: () => openPanel('media') }]
       : []),
     // Lucid is platform-wide wiki cleanup, so its pending-review badge
     // lives on the wiki and not on any single agent (2026-07-29
@@ -636,6 +676,7 @@ export function Desktop() {
                 onToggleMaximize={wm.toggleMaximize}
                 onMove={wm.move}
                 onResize={wm.resize}
+                {...(onPanelDetach ? { onDetach: onPanelDetach } : {})}
               >
                 <SessionsWindow
                   onOpenChat={({ agent, sessionId, agentLabel }) => {
@@ -702,6 +743,7 @@ export function Desktop() {
                 onToggleMaximize={wm.toggleMaximize}
                 onMove={wm.move}
                 onResize={wm.resize}
+                {...(onPanelDetach ? { onDetach: onPanelDetach } : {})}
               >
                 <MediaWindow />
               </Window>
@@ -736,6 +778,7 @@ export function Desktop() {
                 onToggleMaximize={wm.toggleMaximize}
                 onMove={wm.move}
                 onResize={wm.resize}
+                {...(onPanelDetach ? { onDetach: onPanelDetach } : {})}
               >
                 <ProjectsWindow
                   onOpenChat={(agent, sessionId) => {
@@ -805,7 +848,7 @@ export function Desktop() {
             setStartOpen(false);
           }}
           onOpenSessionsTool={() => {
-            wm.openSessionsList();
+            openPanel('sessions');
             setStartOpen(false);
           }}
           onOpenConfig={(a) => {

@@ -17,6 +17,7 @@ import {
   Trash2, Wand2, ZoomIn,
 } from 'lucide-react';
 import { useFileViewOpener } from './FileViewContext';
+import { notePanelState, pick, takePanelState } from '../lib/panel-state';
 import { copyTextOrSelect, type CopyOutcome } from '../lib/copy-to-clipboard';
 import {
   api,
@@ -76,11 +77,13 @@ export function specSummary(specs: Record<string, string | number | undefined>):
 }
 
 export function MediaWindow() {
+  // What it showed in the window it came from (panel-state.ts).
+  const [start] = useState(() => takePanelState('media'));
   const [status, setStatus] = useState<ImagesStatus | null>(null);
   const [model, setModel] = useState<string | null>(null);
   const [caps, setCaps] = useState<ImageCapabilities | null>(null);
 
-  const [prompt, setPrompt] = useState('');
+  const [prompt, setPrompt] = useState<string>(() => pick(start, 'prompt', ''));
   const [specs, setSpecs] = useState<Partial<Record<ImageSpecField, string>>>({});
   const [count, setCount] = useState(1);
   const [seed, setSeed] = useState('');
@@ -91,14 +94,14 @@ export function MediaWindow() {
   const [images, setImages] = useState<MediaRecordDto[]>([]);
   const [total, setTotal] = useState(0);
   const [totalBytes, setTotalBytes] = useState(0);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState<string>(() => pick(start, 'query', ''));
   const openFileView = useFileViewOpener();
   /** Which medium the gallery shows, and which one the form makes. */
-  const [kindFilter, setKindFilter] = useState<'all' | 'image' | 'video'>('all');
+  const [kindFilter, setKindFilter] = useState<'all' | 'image' | 'video'>(() => pick<'all' | 'image' | 'video'>(start, 'kindFilter', 'all', ['all', 'image', 'video']));
   /** Starts on whatever is actually configured. Landing on an empty
    *  image form because images happen to be listed first would be the
    *  same "switch that does nothing" the tool list already avoids. */
-  const [mode, setMode] = useState<'image' | 'video'>('image');
+  const [mode, setMode] = useState<'image' | 'video'>(() => pick<'image' | 'video'>(start, 'mode', 'image', ['image', 'video']));
   const [video, setVideo] = useState<VideoStatusResponse | null>(null);
   const [videoModel, setVideoModel] = useState('');
   const [seconds, setSeconds] = useState('');
@@ -113,6 +116,14 @@ export function MediaWindow() {
   const [selected, setSelected] = useState<MediaRecordDto | null>(null);
 
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // What it shows, for a move to the other window. Picked files cannot go along.
+  useEffect(() => {
+    notePanelState('media', {
+      state: { mode, kindFilter, query, prompt },
+      ...(busy ? { blocked: 'Something is being made right now. Move the window when it is done.' } : {}),
+    });
+  }, [mode, kindFilter, query, prompt, busy]);
 
   const models: ImageModelOption[] = useMemo(() => status?.models ?? [], [status]);
 

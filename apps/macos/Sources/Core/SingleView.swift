@@ -1,10 +1,14 @@
 import Foundation
 
-/// What a window of its own shows. The web client has the same two
+/// What a window of its own shows. The web client has the same
 /// (web/src/lib/mac-app.ts in somora).
 nonisolated enum SingleView: Codable, Hashable, Sendable {
     case chat(agent: String, session: String)
     case file(path: String)
+    /// One of the desktop's windows, by its name ("sessions", "media",
+    /// "projects"). The page decides which it has; a new one needs no
+    /// new app.
+    case panel(name: String)
 
     /// From a page's message.
     init?(message: [String: Any]) {
@@ -16,6 +20,9 @@ nonisolated enum SingleView: Codable, Hashable, Sendable {
         case "file":
             guard let path = message["path"] as? String, !path.isEmpty else { return nil }
             self = .file(path: path)
+        case "panel":
+            guard let name = message["panel"] as? String, name.wholeMatch(of: /[a-z][a-z-]{0,39}/) != nil else { return nil }
+            self = .panel(name: name)
         default: return nil
         }
     }
@@ -36,6 +43,8 @@ nonisolated enum SingleView: Codable, Hashable, Sendable {
             parts.queryItems = [.init(name: "view", value: "chat"), .init(name: "agent", value: agent), .init(name: "session", value: session)]
         case .file(let path):
             parts.queryItems = [.init(name: "view", value: "file"), .init(name: "path", value: path)]
+        case .panel(let name):
+            parts.queryItems = [.init(name: "view", value: "panel"), .init(name: "panel", value: name)]
         }
         // A page reads "+" in a query as a space.
         parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
@@ -47,6 +56,7 @@ nonisolated enum SingleView: Codable, Hashable, Sendable {
         switch (self, other) {
         case (.chat(let a, let s), .chat(let b, let t)): a == b && Session.isSame(s, t)
         case (.file(let a), .file(let b)): a == b
+        case (.panel(let a), .panel(let b)): a == b
         default: false
         }
     }

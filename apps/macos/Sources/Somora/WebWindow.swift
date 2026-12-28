@@ -184,9 +184,11 @@ final class WebWindow: NSWindowController, NSWindowDelegate, NSMenuItemValidatio
     }
 
     /// What is typed here but not sent.
-    func typedDraft() async -> (draft: String?, uploading: Bool) {
+    /// `blocked`: why a desktop window cannot go back now, in the page's words.
+    func typedDraft() async -> (draft: String?, uploading: Bool, blocked: String?) {
         let answer = try? await webView.callAsyncJavaScript("return window.somoraMacDraft?.() ?? null", arguments: [:], in: nil, contentWorld: .page) as? [String: Any]
-        return (answer?["draft"] as? String, answer?["uploading"] as? Bool ?? false)
+        let blocked = (answer?["blocked"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(300)) }
+        return (answer?["draft"] as? String, answer?["uploading"] as? Bool ?? false, blocked)
     }
 
     func tellPerson(_ text: String) async { _ = await ask(text, buttons: ["OK"]) }
@@ -225,7 +227,7 @@ final class WebWindow: NSWindowController, NSWindowDelegate, NSMenuItemValidatio
         let pin = button("pin", "Keep on Top", #selector(toggleKeepOnTop(_:)))
         pinButton = pin
         let row = NSStackView(views: [pin])
-        if case .chat = view { row.addArrangedSubview(button("arrow.down.right.and.arrow.up.left", "Back to Desktop", #selector(backToDesktop(_:)))) }
+        if goesBack { row.addArrangedSubview(button("arrow.down.right.and.arrow.up.left", "Back to Desktop", #selector(backToDesktop(_:)))) }
         row.spacing = 2
         row.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 8)
         row.frame = NSRect(x: 0, y: 0, width: row.arrangedSubviews.count * 28 + 8, height: 28)
@@ -249,7 +251,15 @@ final class WebWindow: NSWindowController, NSWindowDelegate, NSMenuItemValidatio
         coordinator?.webWindowChanged(self)
     }
 
-    /// Closes this window; a chat goes on in the desktop.
+    /// A chat and a desktop window go back; a file has no place there.
+    private var goesBack: Bool {
+        switch view {
+        case .chat, .panel: true
+        default: false
+        }
+    }
+
+    /// Closes this window; a chat or a desktop window goes on in the desktop.
     @objc func backToDesktop(_ sender: Any?) {
         coordinator?.webWindowGoesBack(self)
     }
@@ -262,8 +272,7 @@ final class WebWindow: NSWindowController, NSWindowDelegate, NSMenuItemValidatio
             item.state = keepsOnTop ? .on : .off
             return view != nil
         case #selector(backToDesktop(_:)):
-            if case .chat = view { return true }
-            return false
+            return goesBack
         default: return true
         }
     }

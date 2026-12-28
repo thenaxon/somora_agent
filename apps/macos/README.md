@@ -6,7 +6,8 @@ the web desktop in a Mac window and adds what a browser cannot do:
 - **Chats in windows of their own.** The button in a chat's title bar takes it
   out of the desktop; the one in the Mac window puts it back. A chat is open
   once: clicking the agent brings its window forward. Windows come back after a
-  restart and can stay on top. Files open the same way.
+  restart and can stay on top. Files open the same way, and so do Sessions,
+  Media and Projects, with their selection, filters and search.
 - **Terminals in Terminal.** The terminal icon and tmux sessions, also those on
   SSH resources, open in the Mac's Terminal. The app's helper connects through
   the somora server, so the Mac needs no SSH access. Hold Option to open one in

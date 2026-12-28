@@ -171,13 +171,15 @@ reload. Each device keeps its own.
 
 ### One window alone
 
-A chat or a file can also be opened without the desktop around it, for
-a browser tab or window that holds nothing else:
+A chat, a file, or the Sessions, Media or Projects window can also be
+opened without the desktop around it, for a browser tab or window that
+holds nothing else:
 
 | Address | Shows |
 |---|---|
 | `/web/?view=chat&agent=<your-agent>&session=<session>` | One conversation. `session` is the id or the name; left out, it is `main`. |
 | `/web/?view=file&path=<path>` | One file. |
+| `/web/?view=panel&panel=sessions` | The Sessions window. `panel` is also `media` or `projects`. |
 
 Links in such a window to files and other sessions open a new tab.
 `/session` and `/new` change the conversation in place, and the address

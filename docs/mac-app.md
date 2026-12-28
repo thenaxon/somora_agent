@@ -13,6 +13,11 @@ installations that do not use it.
   chat is open once: clicking the agent brings its window forward.
   Windows come back after a restart and can stay on top. Files open the
   same way.
+- **Sessions, Media and Projects in windows of their own**, from app
+  version 0.15, the same way as chats. Their selection, filters and
+  search go along both ways. Projects with unsaved changes, and Media
+  while something is being made, stay where they are until that is
+  done. "Open card" from the inbox reaches Projects in its own window.
 - **Terminals in Terminal.** The terminal icon and tmux sessions, also
   those on SSH resources, open in the Mac's Terminal. The app connects
   them through the somora server, so the Mac needs no SSH access. Hold

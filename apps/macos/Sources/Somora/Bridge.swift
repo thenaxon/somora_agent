@@ -10,7 +10,7 @@ enum Bridge {
     /// `client`: this Mac's pairing, sent along with what is written here.
     static func script(sharing settings: [String: String]?, draft: String?, client: String?) -> String {
         let packed = draft.flatMap { try? JSONSerialization.data(withJSONObject: $0, options: .fragmentsAllowed) }.map { String(decoding: $0, as: UTF8.self) } ?? "undefined"
-        let features = "window.somoraMac = Object.freeze({ features: Object.freeze(['windows', 'terminal', 'terminal-target']), draft: \(packed) }); window.somoraMacClient = \(client.map { "'\($0)'" } ?? "undefined");"
+        let features = "window.somoraMac = Object.freeze({ features: Object.freeze(['windows', 'terminal', 'terminal-target', 'panels']), draft: \(packed) }); window.somoraMacClient = \(client.map { "'\($0)'" } ?? "undefined");"
         guard let settings, let data = try? JSONSerialization.data(withJSONObject: settings) else { return features }
         return features + """
         (() => {
