@@ -13,7 +13,7 @@ each page is for.
 - **Your models.** A Claude, ChatGPT, Grok or Google AI subscription, a local model
   server or an API key. somora brings no model of its own.
 - **Your clients.** A desktop in the browser, an app for the phone, a
-  terminal client and an app for the Mac. All talk to the same server.
+  terminal client, and optional apps for the Mac and for Windows. All talk to the same server.
 - **Real work.** Agents read and write files, run commands, search the
   web, drive a browser and hand work to each other.
 - **Local first.** Conversations, notes and the wiki are plain files on
@@ -64,13 +64,55 @@ takes about ten minutes. [Setup](setup.md) explains each step.
 | **wiki** | The long-term knowledge base shared by all agents. Lives in a folder, usually inside your Obsidian vault. |
 | **dream phases** | Background work. REM turns conversations into notes. Deep moves lasting notes into the wiki. Lucid reviews the wiki. |
 | **project** | A working set of paths and notes pinned to a session, shown to the agent in every turn. |
-| **resource** | Another machine reached over SSH. File, shell and tmux tools can target it. |
+| **resource** | Another machine reached over SSH, or a Mac or Windows PC paired through the somora app. File, shell and tmux tools can target it. |
 | **external agent** | An agent of another agent system (OpenClaw, Hermes, …) you chat with from somora. It keeps its own model, tools and memory. |
 | **A2A** | The Agent2Agent standard for agents of different systems giving each other tasks. somora agents hand external agents work with it and take work from them. Between somora's own agents, `agent_ask` needs no standard. |
 | **skill** | A Markdown how-to the agent loads when the situation calls for it. |
 | **tool** | Something an agent can call: read a file, run a command, search the web, ask another agent. |
 | **sentinel** | A trigger that starts an agent turn on a schedule, or when a small check script sees that something happened. |
 | **decision model** | A small model that answers typed questions (yes/no, choice, score) about some data. Agents, scripts and Sentinel checks ask it. |
+
+## How it fits together
+
+Every client and every trigger talks to the one server over HTTP, SSE
+and WebSocket. The server queues each turn in its session and runs it
+on the agent's engine, with the same tools on every engine.
+
+```
+   you (terminal · browser · phone)   another agent   a voice call   a timer
+                    │                       │              │            │
+        TUI / Web / Mobile PWA           agent_ask     realtime      sentinel
+                    │                       │              │            │
+                    └──── HTTP + SSE · WebSocket ──────────┴────────────┘
+                                          ▼
+   somora-server
+   │
+   ├─ Turn dispatch — one entry for every turn, whoever started it
+   │    one queue per session, first come first served · Stop reaches every turn
+   │    work ledger: what runs, what waits, what is arriving · wakes when
+   │    late results land · follow-ups to whoever asked · visible in every client
+   │
+   ├─ Engines           claude-cli · codex-cli · grok-cli · agy-cli · openai-compatible
+   │    one tool registry for all five (in-process · MCP child · Codex dynamic tools)
+   │
+   ├─ Tools             memory · dream · wiki · file · exec + tmux · web · agents
+   │                    skills · sentinel · browser · image · video · media · projects
+   │                    + external MCP servers — every tool gateable per agent
+   │
+   ├─ Memory            ~/.somora/agents/<name>/memory/*.md   per agent, private
+   │  Wiki              <obsidian-vault>/<wiki-subfolder>/    shared, long-term
+   │  Vault             the rest of the vault                 read-only context
+   │                    hybrid retrieval (SQLite + sqlite-vec + FTS5), one index per source
+   │
+   ├─ Dream system      REM  session → memory   ·   Deep  memory → wiki   ·   Lucid  wiki review
+   │
+   ├─ Sentinel          ~/.somora/sentinel/triggers.json — time and check-script fires as agent turns
+   │
+   ├─ Optional          realtime voice call · Chromium per agent · image + video generation
+   │
+   └─ Storage           sessions as JSONL · attachments content-addressed · config.yaml
+                        all under ~/.somora/
+```
 
 ## After the first chat
 

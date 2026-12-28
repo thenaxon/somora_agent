@@ -39,7 +39,7 @@ works through these steps. A step that is already in place is skipped.
 | somora | `npm install -g somora`, about 1.6 GB on Linux, 1.4 GB on macOS, with the bundled engines. | No. |
 | Service | Linux: systemd user unit, enabled at boot, lingering on so it survives logout. macOS: LaunchAgent that starts at every login. | Lingering may ask. |
 | Assistant | Starts `somora setup` when a terminal is attached. | No. |
-| Mac app | On a Mac without it, offers to put the [somora Mac app](mac-app.md) into Applications. Elsewhere it names the download. | No. |
+| Mac and Windows apps | On a Mac without it, offers to put the [somora Mac app](mac-app.md) into Applications. Inside WSL it names the [Windows app](windows-app.md), elsewhere both downloads. | No. |
 
 Supported systems:
 
@@ -47,7 +47,7 @@ Supported systems:
 |---|---|
 | Linux, x86_64 or arm64, with glibc 2.34 or newer (Debian 12, Ubuntu 22.04, RHEL 9, Fedora 35 or later) | Yes. Debian 11, Ubuntu 20.04 and RHEL 8 are no longer supported; the last version that runs there is 2026.1007.2. |
 | macOS, Intel or Apple Silicon | Yes. Apple's command line tools must be installed first: `xcode-select --install`. |
-| Windows | Inside WSL2 only. |
+| Windows 10 (version 2004) or 11 | Inside WSL2 only, see [On Windows](#on-windows). |
 | Alpine Linux | No. The native modules need glibc. |
 
 Options go after `bash -s --`, or are set as environment variables:
@@ -73,6 +73,63 @@ defaults, starts the service and tells you to run `somora setup`.
 `https://somora.ai/install.sh` always serves the script of the latest
 release. The same file is attached to every GitHub release as
 `install.sh`.
+
+## On Windows
+
+somora runs on Windows inside WSL2, a Linux that comes with Windows.
+The server runs in it as on any Linux; Windows reaches it at
+`http://localhost:18737`.
+
+1. **Install WSL with Ubuntu.** In PowerShell as administrator:
+
+   ```powershell
+   wsl --install -d Ubuntu-24.04
+   ```
+
+   Restart Windows if it asks. Ubuntu then opens and asks for a user
+   name and a password. That user owns somora; the installer refuses root.
+
+2. **Check that systemd is on**, which the service needs. In Ubuntu,
+   `/etc/wsl.conf` must contain:
+
+   ```ini
+   [boot]
+   systemd=true
+   ```
+
+   Current Ubuntu images have it. If you add it, run `wsl --shutdown`
+   in PowerShell and open Ubuntu again.
+
+3. **Install somora** in Ubuntu with the command under
+   [Install it](#install-it).
+
+4. **Keep WSL running.** Windows stops WSL some seconds after its last
+   window closes, and the server with it. A small process started at
+   sign-in keeps it up. In Ubuntu:
+
+   ```bash
+   sudo apt install dbus-x11
+   ```
+
+   Then in PowerShell, as yourself (no administrator needed):
+
+   ```powershell
+   $a = New-ScheduledTaskAction -Execute wsl.exe -Argument '-d Ubuntu-24.04 --exec dbus-launch true'
+   $t = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+   Register-ScheduledTask -TaskName 'somora WSL' -Action $a -Trigger $t
+   Start-ScheduledTask 'somora WSL'
+   ```
+
+   It runs as your user and only while you are signed in to Windows.
+   `Unregister-ScheduledTask 'somora WSL'` removes it.
+
+Open `http://localhost:18737` in a Windows browser, or sign the optional
+[Windows app](windows-app.md) in to that address with the key from
+`somora key`. Only this PC reaches the server this way.
+
+The agents work in Ubuntu's files; Windows' drives are under `/mnt/c`
+and so on. To let them use Windows itself, its programs and its screen,
+pair the PC through the Windows app.
 
 ## The setup assistant
 

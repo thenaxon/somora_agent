@@ -10,7 +10,7 @@
 #   4. the somora package from npm
 #   5. the background service (systemd user unit, survives logout)
 #   6. `somora setup` — the guided first-run assistant
-#   7. on a Mac, the offer to fetch the somora Mac app
+#   7. on a Mac, the offer to fetch the somora Mac app; elsewhere, where the apps are
 #
 # Options (after `bash -s --`, or as environment variables):
 #   --version <v>    install this somora version     SOMORA_VERSION=<v>
@@ -483,15 +483,22 @@ finish() {
   printf '\n    Docs: https://github.com/thenaxon/somora_agent#readme   Update later: somora update\n\n'
 }
 
-# ─── 7. the Mac app ───────────────────────────────────────────────────
+# ─── 7. the Mac and Windows apps ─────────────────────────────────────
 
 MAC_APP_URL="https://somora.ai/download/mac"
+WINDOWS_APP_URL="https://somora.ai/download/windows"
 
 # On a Mac: offer the app (chats in windows, notifications, the Mac as a
-# machine for agents). Elsewhere: say that Macs can join through it.
+# machine for agents). Inside WSL: name the Windows app. Elsewhere: say
+# that Macs and Windows PCs can join through the apps.
 mac_app() {
   if [ "$OS" != "darwin" ]; then
-    info "Optional: a Mac can join as a machine for your agents through the somora Mac app: $MAC_APP_URL"
+    if grep -qi microsoft /proc/version 2>/dev/null; then
+      info "Optional: the somora Windows app shows your agents in Windows windows and can let them use this PC: $WINDOWS_APP_URL"
+      info "Sign it in to http://localhost:18737 (unless you changed the port) with the key from 'somora key'."
+    else
+      info "Optional: a Mac or a Windows PC can join as a machine for your agents through the somora app: $MAC_APP_URL, $WINDOWS_APP_URL"
+    fi
     return
   fi
   if [ -d /Applications/somora.app ] || [ -d "$HOME/Applications/somora.app" ]; then return; fi

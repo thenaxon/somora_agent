@@ -609,6 +609,29 @@ come first. The [thinking guide](thinking.md) lists the order.
 | REM, Deep, Lucid, compaction | `openai-compatible`, `claude-cli`, `codex-cli`, `grok-cli`, `agy-cli` |
 
 
+## What works on which engine
+
+Every engine gets the same features; the last three rows differ.
+
+| Capability | claude-cli | codex-cli | grok-cli | agy-cli | openai-compatible |
+|---|:-:|:-:|:-:|:-:|:-:|
+| Chat (streaming) | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Memory auto-injection | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Memory tools (read + write) | ✓ via MCP | ✓ dynamic tools | ✓ via MCP | ✓ via MCP | ✓ in-process |
+| Wiki layer (shared) | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Three-phase dreams | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Tool surface | ✓ via MCP | ✓ dynamic tools | ✓ via MCP | ✓ via MCP | ✓ in-process |
+| Skills (markdown how-tos) | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Multimodal attachments (image, PDF) | ✓ native | ✓ image native, PDF rasterized | ✓ image native, PDF rasterized | ✓ read through `file_read`, PDF as page images | ✓ image; PDF native or rasterized per provider |
+| Image + video generation¹ | ✓ via MCP | ✓ dynamic tools | ✓ via MCP | ✓ via MCP | ✓ in-process |
+| Sub-agents, agent-to-agent questions, follow-ups | ✓ | ✓ | ✓ | ✓ | ✓ |
+| SSH-resource exec | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Steering a running turn | ✓ | ✓ | ✓ | queued as the next turn | ✓ |
+| `/compact` uses your focus | ✓ | no | no | ✓ | ✓ |
+| Thinking text | placeholder | summary | short notes | count only | full text |
+
+¹ Off until an `imageGen` / `videoGen` block exists in `config.yaml`.
+
 ## Hosted models through OpenRouter
 
 The same `openai-compatible` engine with three differences: reasoning

@@ -60,6 +60,19 @@ it plan. Read the plan, press **Go**, and watch the task list.
 > `SOUL.md` and no `USER.md`: they are not read, and the Agent window
 > does not offer them.
 
+### Builder or chat agent
+
+| | Chat agent | Builder |
+|---|---|---|
+| **What it is for** | Talking, thinking, remembering, orchestrating: the assistant you ask, the analyst, the coordinator | Building software in a repository: plan, edit, run, test, report |
+| **Its prompt** | Its persona (`AGENTS.md`, `SOUL.md`, `USER.md`), your team, the wiki map, memory recall | Harness rules, an environment block, the repository's own `AGENTS.md`/`CLAUDE.md`; no persona, no memory recall |
+| **Tools** | The whole programme, gated per agent | A short coding set: files, shell, task list, questions, helpers, colleagues, search |
+| **Turns** | A few rounds; on an OpenAI-compatible model the loop stops after 8 rounds or 30 tool calls (the CLI engines run their own loop) | Hours; hundreds of rounds, compaction mid-turn, a task list you watch |
+| **Memory** | Notices facts, dreams them into notes and the wiki | Reads memory, never writes it; does not dream |
+| **Works in** | Its workspace | The pinned project's folder, and folders an order allows besides it |
+| **Window** | Chat | Chat plus a task panel, in the web client and on the phone: mode, plan → Go, tasks, acceptance list, questions, running time |
+| **Made how** | `somora setup agent`, or a folder with an `AGENTS.md` and an `agent.yaml` | `somora setup agent` offers one after your first agent, or a folder whose `agent.yaml` says `kind: builder`; fixed for life |
+
 In the dock a builder's tile is framed grey and shows `builder` under
 the name. The Abilities window shows the builder's own tools as one
 group and everything else under "more".

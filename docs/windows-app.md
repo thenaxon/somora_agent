@@ -2,7 +2,8 @@
 
 The somora app for Windows shows the web desktop of a somora server in a
 Windows window and adds what a browser cannot do. It does the same as the
-[Mac app](mac-app.md). The server runs on another machine.
+[Mac app](mac-app.md). The server runs on another machine, or in WSL on
+the same PC ([Setup](setup.md#on-windows)).
 
 The app is optional. Everything works without it, in the web client, the
 phone app and the terminal client, as before; nothing changes for
@@ -85,7 +86,8 @@ Ctrl+Alt+End stops agents at once, whatever app is in front.
   of files and output are not kept.
 - The level is kept on the PC and the app checks it, not the server.
 - The connection has to be encrypted: HTTPS or Tailscale. Over plain
-  HTTP the app refuses to pair.
+  HTTP the app refuses to pair, unless the server runs on this PC, for
+  example in WSL at `http://localhost:18737`.
 - Paths are written as on Windows (`C:\Users\…` or `C:/Users/…`) or
   relative to your home folder. The places that hold keys stay closed in
   every spelling ([Security](security.md#files)).
