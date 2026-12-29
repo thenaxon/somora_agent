@@ -71,6 +71,7 @@ if ((Distributions) -notcontains $distribution) {
     if ($LASTEXITCODE -ne 0) { Fail "WSL could not install $base. Is virtualization turned on in the PC's firmware?" }
     if ((Distributions) -notcontains $distribution) { Fail "WSL reported no distribution '$distribution' after the install." }
     & wsl.exe -d $distribution -u root --exec touch $mark
+    if ($LASTEXITCODE -ne 0) { Fail "The step in WSL failed (exit $LASTEXITCODE)." }
 }
 & wsl.exe -d $distribution -u root --exec test -f $mark
 if ($LASTEXITCODE -ne 0) { Fail "There is a WSL distribution named '$distribution' that this app did not make. It stays as it is; rename or remove it to install somora here." }
@@ -112,7 +113,9 @@ $conf = $conf -replace "`r", ''
 $current = (& wsl.exe -d $distribution -u root --exec cat /etc/wsl.conf 2>$null) -join "`n"
 if ($current.Trim() -ne $conf.Trim()) {
     AsRoot "cat > /etc/wsl.conf <<'CONF'`n$conf`nCONF"
+    # The new wsl.conf (no Windows drives or programs, the user) holds only after this.
     & wsl.exe --terminate $distribution *> $null
+    if ($LASTEXITCODE -ne 0) { Fail "WSL did not restart '$distribution' with its new settings (exit $LASTEXITCODE)." }
 }
 # systemd needs a moment after a start.
 AsRoot "for i in 1 2 3 4 5 6 7 8 9 10; do loginctl enable-linger $user 2>/dev/null && exit 0; sleep 1; done; loginctl enable-linger $user"
