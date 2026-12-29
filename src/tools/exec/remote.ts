@@ -125,6 +125,28 @@ export function cleanupCommand(outFile: string, platform: Platform | null | unde
   return `rm -- ${shellQuote(base)}.*`;
 }
 
+/** Which system is there. Known after the first answer; a background job can be the
+ *  first thing asked of an app's machine, so ask when it is not known yet. */
+export async function platformOf(
+  machine: { platform?(): Promise<Platform>; knownPlatform?(): Platform | null },
+  waitMs = 1_500,
+): Promise<Platform | null> {
+  const known = machine.knownPlatform?.();
+  if (known) return known;
+  if (!machine.platform) return null;
+  // Only for a hint: the job is already started or stopped, so a machine that
+  // stops answering must not hold that up.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      machine.platform().catch(() => null),
+      new Promise<null>((done) => { timer = setTimeout(() => done(null), waitMs); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function remoteExecBackground(
   opts: RemoteBackgroundOptions,
 ): Promise<RemoteBackgroundResult> {
@@ -182,7 +204,7 @@ export async function remoteExecBackground(
     remote_pid,
     remote_out_file: outFile,
     remote_err_file: errFile,
-    cleanup: cleanupCommand(outFile, target.machine.knownPlatform?.()),
+    cleanup: cleanupCommand(outFile, await platformOf(target.machine)),
   };
 }
 
@@ -255,5 +277,5 @@ export async function killRemoteJob(
   const there = await agentMachine(agent, target, session);
   if (!there) return { delivered: false };
   const r = await there.machine.jobs.kill(jobId, remotePid, signal);
-  return there.machine.knownPlatform?.()?.os === 'windows' ? { ...r, windows: true } : r;
+  return (await platformOf(there.machine))?.os === 'windows' ? { ...r, windows: true } : r;
 }

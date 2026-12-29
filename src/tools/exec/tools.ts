@@ -68,7 +68,9 @@ async function saveShortenedStreams(
   const parts: string[] = [];
   if (files.stdout_file) parts.push(`stdout (${r.stdout.length} chars) → ${files.stdout_file}`);
   if (files.stderr_file) parts.push(`stderr (${r.stderr.length} chars) → ${files.stderr_file}`);
-  const capNote = r.truncated ? ' (capture stopped at 256 KB per stream)' : '';
+  const capNote = r.truncated
+    ? ' (capture stopped at 256 KB per stream: what came after is not kept, so the end shown and saved is where capture stopped, not the end of the output)'
+    : '';
   return {
     files,
     hint:
@@ -565,6 +567,10 @@ export const exec: ToolDefinition<z.infer<typeof ExecInput>, ExecResult> = {
         background: false,
         target: 'local',
         exit_code: r.exit_code,
+        // Where the whole output is, before the long text: a reader that
+        // sees only the start of the result still finds it.
+        ...saved.files,
+        ...(hint ? { hint } : {}),
         stdout: fitted.stdout,
         stderr: fitted.stderr,
         // One flag for every way the text can be incomplete: the 256 KB
@@ -573,8 +579,6 @@ export const exec: ToolDefinition<z.infer<typeof ExecInput>, ExecResult> = {
         ms: r.ms,
         ...(r.timed_out ? { timed_out: true } : {}),
         ...(repeat && repeat.count >= 2 ? { timeouts_in_session: repeat.count } : {}),
-        ...saved.files,
-        ...(hint ? { hint } : {}),
       };
     }
 
@@ -606,12 +610,12 @@ export const exec: ToolDefinition<z.infer<typeof ExecInput>, ExecResult> = {
       background: false,
       target: input.target,
       exit_code: rr.exit_code,
+      ...rsaved.files,
+      ...(rhint ? { hint: rhint } : {}),
       stdout: rfitted.stdout,
       stderr: rfitted.stderr,
       truncated: rr.truncated || rfitted.shortened,
       ms: rr.ms,
-      ...rsaved.files,
-      ...(rhint ? { hint: rhint } : {}),
     };
   },
 };
