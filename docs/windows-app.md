@@ -43,7 +43,8 @@ The app brings its own .NET.
    menu.
 
 The app is not signed with a certificate yet, so Windows warns about the
-download: choose **More info**, then **Run anyway**. With Smart App
+download: choose **More info**, then **Run anyway**, or **Run** if it
+asks in a window named Open File - Security Warning. With Smart App
 Control turned on (Windows Security > App & browser control), Windows
 blocks unsigned apps without that choice, so the app does not run there
 yet.
