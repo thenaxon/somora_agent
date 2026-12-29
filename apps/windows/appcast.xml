@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>somora for Windows</title>
+    <item>
+      <title>somora 0.1.0</title>
+      <pubDate>Tue, 29 Dec 2026 02:05:52 +0000</pubDate>
+      <sparkle:version>0.1.0</sparkle:version>
+      <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>10.0.19041.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/thenaxon/somora_agent/releases/download/win-v0.1.0/somora-windows-0.1.0.zip" sparkle:edSignature="SWAWbt3+dEd3RqQcIwt2ygJ+q8Oiu8ppSlFZSLTGT5OFwOBH78JvY5T25yAAl/pLXc3i0Mh4ebHELUUM+qXQBA==" length="83510709" type="application/octet-stream"/>
+    </item>
+  </channel>
+</rss>
