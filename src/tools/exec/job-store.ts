@@ -199,7 +199,7 @@ export async function markJobKilled(
   if (!meta) return;
   if (meta.state !== 'running') return;
   meta.state = 'killed';
-  meta.error = `killed with ${signal}`;
+  meta.error = signal === 'stopped' ? 'stopped' : `killed with ${signal}`;
   meta.ended_at = Date.now();
   await writeMeta(agent, meta);
   logger.info({ msg: 'exec.job.killed', job_id: jobId, agent, signal });

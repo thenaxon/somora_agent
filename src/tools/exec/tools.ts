@@ -13,7 +13,6 @@
 import { z } from 'zod';
 import { logger } from '../../server/logger.ts';
 import type { ToolContext, ToolDefinition } from '../types.ts';
-import { shellQuote } from '../../machines/ssh-jobs.ts';
 import { resolveVisibleResourceFresh } from '../resources/visibility.ts';
 import { auditPrivilegedExec, evaluateExecPolicy } from './allowlist.ts';
 import { checkBlacklist } from './blacklist.ts';
@@ -495,7 +494,7 @@ export const exec: ToolDefinition<z.infer<typeof ExecInput>, ExecResult> = {
             `process({action:"log", job_id:"${remote.job_id}"}) for tail, ` +
             `process({action:"kill", job_id:"${remote.job_id}"}) to terminate. ` +
             `Note: ${remote.remote_out_file} stays on the remote host even after the job ends — ` +
-            `clean up via exec({command:${JSON.stringify(`rm -- ${shellQuote(remote.remote_out_file.replace(/\.out$/, ''))}.*`)}, target:"${input.target}"}) when done.`,
+            `clean up via exec({command:${JSON.stringify(remote.cleanup)}, target:"${input.target}"}) when done.`,
         };
       } catch (err) {
         // Spawn failed — release the slot so the cap doesn't leak.
@@ -559,7 +558,8 @@ export const exec: ToolDefinition<z.infer<typeof ExecInput>, ExecResult> = {
       const repeatNotice = repeat && repeat.count >= 2 ? repeatTimeoutNotice(repeat.count, repeat.totalMs) : '';
       const fitted = fitExecOutput(r.stdout, r.stderr);
       const saved = await saveShortenedStreams(ctx.agent, r, fitted.shortened);
-      const hint = [repeatNotice, stripHint, fitted.hint, saved.hint].filter(Boolean).join(' ');
+      // Saved whole: where it is comes first, not advice to save it.
+      const hint = [repeatNotice, stripHint, ...(saved.hint ? [saved.hint, fitted.cut] : [fitted.hint])].filter(Boolean).join(' ');
       return {
         ok: r.exit_code === 0,
         background: false,
@@ -600,7 +600,7 @@ export const exec: ToolDefinition<z.infer<typeof ExecInput>, ExecResult> = {
     });
     const rfitted = fitExecOutput(rr.stdout, rr.stderr);
     const rsaved = await saveShortenedStreams(ctx.agent, rr, rfitted.shortened);
-    const rhint = [rr.note, rfitted.hint, rsaved.hint].filter(Boolean).join(' ');
+    const rhint = [rr.note, ...(rsaved.hint ? [rsaved.hint, rfitted.cut] : [rfitted.hint])].filter(Boolean).join(' ');
     return {
       ok: rr.exit_code === 0,
       background: false,
@@ -995,7 +995,8 @@ export const processTool: ToolDefinition<z.infer<typeof ProcessInput>, ProcessRe
     const remoteSig = sig.replace(/^SIG/, '');
     const r = await killRemoteJob(ctx.agent, meta.target, input.job_id, meta.pid, remoteSig, ctx.session);
     if (r.delivered) {
-      await markJobKilled(ctx.agent, input.job_id, sig);
+      // Windows has no signals: the job is stopped, whatever was asked.
+      await markJobKilled(ctx.agent, input.job_id, r.windows ? 'stopped' : sig);
       await readByCaller(ctx, { ...meta, state: 'killed' });
       releaseRemoteSlot(input.job_id);
     } else {

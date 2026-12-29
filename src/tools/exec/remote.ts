@@ -8,7 +8,8 @@
 //    and asked about: src/machines/ssh-jobs.ts.
 
 import { agentMachine, expandPath } from '../../machines/index.ts';
-import { platformNote } from '../../machines/platform.ts';
+import { platformNote, type Platform } from '../../machines/platform.ts';
+import { shellQuote } from '../../machines/ssh-jobs.ts';
 import type { JobStatus } from '../../machines/types.ts';
 import { logger } from '../../server/logger.ts';
 import {
@@ -110,6 +111,18 @@ export interface RemoteBackgroundResult {
   remote_pid: number;
   remote_out_file: string;
   remote_err_file: string;
+  /** The command that deletes the job's files there, in that machine's shell. */
+  cleanup: string;
+}
+
+/** Deletes `<base>.*` beside a job's output file, as that machine's shell
+ *  writes it: PowerShell and cmd have no `rm --`. Unknown is sh. */
+export function cleanupCommand(outFile: string, platform: Platform | null | undefined): string {
+  const base = outFile.replace(/\.out$/, '');
+  if (platform?.os === 'windows') {
+    return platform.shell === 'cmd' ? `del /q "${base}.*"` : `Remove-Item -Path '${base.replace(/'/g, "''")}.*'`;
+  }
+  return `rm -- ${shellQuote(base)}.*`;
 }
 
 export async function remoteExecBackground(
@@ -169,6 +182,7 @@ export async function remoteExecBackground(
     remote_pid,
     remote_out_file: outFile,
     remote_err_file: errFile,
+    cleanup: cleanupCommand(outFile, target.machine.knownPlatform?.()),
   };
 }
 
@@ -237,7 +251,9 @@ export async function killRemoteJob(
   remotePid: number,
   signal: string,
   session?: string,
-): Promise<{ delivered: boolean }> {
+): Promise<{ delivered: boolean; windows?: boolean }> {
   const there = await agentMachine(agent, target, session);
-  return there ? there.machine.jobs.kill(jobId, remotePid, signal) : { delivered: false };
+  if (!there) return { delivered: false };
+  const r = await there.machine.jobs.kill(jobId, remotePid, signal);
+  return there.machine.knownPlatform?.()?.os === 'windows' ? { ...r, windows: true } : r;
 }

@@ -102,13 +102,22 @@ public sealed class WindowsDevice : IDisposable
         Assert.Contains("got-hi", output);
     }
 
+    /// <summary>As DeviceJobs reads it: the command's shell may still hold the file a moment
+    /// after its exit code is there.</summary>
+    private static string Shared(string path)
+    {
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(file);
+        return reader.ReadToEnd();
+    }
+
     [WindowsFact]
     public async Task InTheBackground()
     {
         var jobs = new DeviceJobs(folder["records"], folder["output"]);
         jobs.Start("a", "Write-Output 'grün'; exit 6", null, "ada", null);
         Assert.True(await Wait.Until(() => jobs.StateOf("a").ExitCode == 6, 30));
-        Assert.Contains("grün", File.ReadAllText(Path.Combine(folder["output"], "a.out")));
+        Assert.Contains("grün", Shared(Path.Combine(folder["output"], "a.out")));
         Assert.True(await Wait.Until(() => jobs.Running().Count == 0));
 
         jobs.Start("b", "Start-Process -NoNewWindow ping '-n 60 127.0.0.1'; Start-Sleep 60", null, "ada", null);
@@ -116,7 +125,7 @@ public sealed class WindowsDevice : IDisposable
         Assert.True(await Wait.Until(() => new FileInfo(Path.Combine(folder["output"], "b.out")).Length > 0, 30));
         await jobs.StopForPerson("b");
         Assert.True(await Wait.Until(() => jobs.Running().Count == 0));
-        Assert.Contains("The person at this PC stopped this command.", File.ReadAllText(Path.Combine(folder["output"], "b.err")));
+        Assert.Contains("The person at this PC stopped this command.", Shared(Path.Combine(folder["output"], "b.err")));
         Assert.False(jobs.Signal("b", "TERM"));
     }
 

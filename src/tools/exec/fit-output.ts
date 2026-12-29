@@ -27,6 +27,8 @@ export interface FittedOutput {
   shortened: boolean;
   /** Ready-made hint, only when shortened. */
   hint?: string;
+  /** The first part of the hint alone, for when the whole output is saved. */
+  cut?: string;
 }
 
 function middleOut(text: string, budget: number, stream: string): string {
@@ -73,6 +75,9 @@ function fitOnce(stdout: string, stderr: string, budget: number): FittedOutput {
     stdout: middleOut(stdout, stdoutShare, 'stdout'),
     stderr: middleOut(stderr, stderrBudget, 'stderr'),
     shortened: true,
+    cut:
+      `Output was ${total} chars; this result carries the first and last part of each stream ` +
+      `(about ${budget} chars) with the cut marked in the text. Do not guess what was omitted.`,
     hint:
       `Output was ${total} chars; this result carries the first and last part of each stream ` +
       `(about ${budget} chars) with the cut marked in the text. Do not guess what was omitted: ` +

@@ -173,7 +173,10 @@ test('a changed copy pauses at once', async () => {
 });
 
 test('the daily wake cap pauses until tomorrow', async () => {
+  // Noon UTC: the 7 minutes must not cross the day the cap counts in
+  // (run at 23:55 UTC it counted two days, 2026-12-29).
   const t0 = new Date();
+  t0.setUTCHours(12, 0, 0, 0);
   const { id } = await make('f="$SOMORA_SENTINEL_STATE_DIR/n"; n=$(cat "$f" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$f"; [ $((n % 2)) -eq 0 ] && echo \'{"ready": true}\' || echo \'{"ready": false}\'', { mode: 'watch' }, t0);
   const capped = { ...config, sentinel: { ...config.sentinel, checks: { ...limits, maxWakesPerDay: 2 } } };
   const h = harness();
