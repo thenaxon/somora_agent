@@ -33,7 +33,8 @@ internal static class InstallHere
     }
 
     /// <param name="Ended">The installer's window closed without a server running.</param>
-    public sealed record Waited(Uri? Server, string? Key, bool Ended);
+    /// <param name="Restart">It installed WSL, which needs Windows restarted first (exit 2).</param>
+    public sealed record Waited(Uri? Server, string? Key, bool Ended, bool Restart = false);
 
     /// <summary>Whether the app's WSL distribution is there (WSL lists its distributions
     /// for the user under Lxss).</summary>
@@ -56,6 +57,9 @@ internal static class InstallHere
 
     /// <summary>Waits until somora answers here and its key can be read, until the window is
     /// closed (cancelled), or until the installer has ended some time ago without it.</summary>
+    /// <summary>install-somora.ps1's exit after it installed WSL.</summary>
+    public const int RestartCode = 2;
+
     public static async Task<Waited> WaitForServer(Process installer, CancellationToken cancel)
     {
         DateTime? ended = null;
@@ -69,6 +73,8 @@ internal static class InstallHere
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { }
             // The service may still be starting when the window closes.
             if (installer.HasExited) ended ??= DateTime.UtcNow;
+            // Nothing more comes after WSL was installed: Windows has to restart first.
+            if (ended is not null && installer.ExitCode == RestartCode) return new(null, null, true, Restart: true);
             if (DateTime.UtcNow - ended > TimeSpan.FromSeconds(30)) return new(null, null, true);
             try { await Task.Delay(TimeSpan.FromSeconds(3), cancel); }
             catch (TaskCanceledException) { break; }

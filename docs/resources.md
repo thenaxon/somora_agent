@@ -74,7 +74,7 @@ holds until the connection closes.
 | | On Windows |
 |---|---|
 | Paths | `C:/Users/karl/x`, `C:\Users\karl\x` and paths relative to the home or `workspace` all work; `/x` is on the drive of the home. Results show paths as `C:/Users/karl/x`. Symbolic links are followed. A path through a junction (a folder link such as `C:\Documents and Settings`) is refused, because its file server does not say where it leads: use the folder it points to. Network paths (`\\server\share`) are not reached. |
-| `exec` | runs in the shell set there. Write PowerShell, not sh: `&&` and `\|\|` do not exist in Windows PowerShell 5.1. Output comes as UTF-8. When a command fails, the result says which shell it ran in. |
+| `exec` | runs in the shell set there. Write PowerShell, not sh: `&&` and `\|\|` do not exist in Windows PowerShell 5.1. Output comes as UTF-8. Windows PowerShell 5.1 reads a file without a byte order mark as ANSI, so `file_write` files need `Get-Content -Encoding UTF8` there. When a command fails, the result says which shell it ran in. |
 | `exec` in cmd with `cwd` | `%CD%` in the command still names the folder cmd started in: cmd replaces variables before the folder changes. |
 | `exec` with `background: true` | not available. Start a long job there yourself, e.g. with `Start-Process`. |
 | `file_search` | needs ripgrep: `winget install BurntSushi.ripgrep.MSVC`. |

@@ -8,7 +8,10 @@
 # systemd for the service. A task at sign-in keeps WSL running.
 param([string]$InstallerArguments = '')
 
-$ErrorActionPreference = 'Stop'
+# Not Stop: Windows PowerShell 5.1 turns what a native program writes to stderr into an error
+# that ends the script under Stop, and wsl.exe without WSL does just that (its window closed
+# empty on a PC without WSL). Cmdlets that must stop say so; anything else unforeseen is shown.
+$ErrorActionPreference = 'Continue'
 $env:WSL_UTF8 = '1'
 $OutputEncoding = New-Object System.Text.UTF8Encoding $false
 $distribution = 'somora'
@@ -27,11 +30,14 @@ function Fail([string]$text) {
 }
 # A script for bash, through stdin: no quoting through wsl.exe, no carriage returns.
 # PowerShell ends what it pipes with CR LF; the exit before it keeps bash from that line.
+trap { Fail "Something went wrong: $($_.Exception.Message)" }
 function AsRoot([string]$script) {
     (($script -replace "`r", '') + "`nexit `$?`n") | & wsl.exe -d $distribution -u root -- bash -s
     if ($LASTEXITCODE -ne 0) { Fail "The step in WSL failed (exit $LASTEXITCODE)." }
 }
-function Distributions { (& wsl.exe -l -q 2>$null) | ForEach-Object { $_.Trim() } | Where-Object { $_ } }
+# Without WSL, Windows 11's wsl.exe installs it by itself when it has a console to show that in:
+# every call before WSL is there gets no input, and then only says it is missing.
+function Distributions { ($null | & wsl.exe -l -q 2>$null) | ForEach-Object { $_.Trim() } | Where-Object { $_ } }
 
 Write-Host 'Install somora on this PC' -ForegroundColor Green
 Write-Host "somora runs in WSL, in a Linux of its own named '$distribution'. Windows reaches it at http://localhost:$port."
@@ -39,7 +45,7 @@ Write-Host "somora runs in WSL, in a Linux of its own named '$distribution'. Win
 # 0. A somora already answering here (in another WSL distribution, say) holds the port:
 # WSL's distributions share one network.
 try {
-    Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/auth/status" -TimeoutSec 3 | Out-Null
+    Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/auth/status" -TimeoutSec 3 -ErrorAction Stop | Out-Null
     $taken = $true
 } catch { $taken = $null -ne $_.Exception.Response }
 if ($taken -and (Distributions) -notcontains $distribution) {
@@ -47,10 +53,10 @@ if ($taken -and (Distributions) -notcontains $distribution) {
 }
 
 # 1. WSL itself. Without it Windows needs administrator rights and a restart.
-& wsl.exe --version *> $null
+$null | & wsl.exe --version *> $null
 if ($LASTEXITCODE -ne 0) {
     Say 'WSL is not installed yet. Windows asks for administrator rights to install it.'
-    try { $install = Start-Process wsl.exe -ArgumentList '--install', '--no-distribution' -Verb RunAs -Wait -PassThru }
+    try { $install = Start-Process wsl.exe -ArgumentList '--install', '--no-distribution' -Verb RunAs -Wait -PassThru -ErrorAction Stop }
     catch { Fail 'WSL was not installed: administrator rights were refused.' }
     if ($install.ExitCode -ne 0) { Fail "WSL was not installed (exit $($install.ExitCode))." }
     Say 'WSL is installed. Restart Windows, then choose "Install somora on this PC..." in the app again.'
@@ -122,9 +128,9 @@ try {
         $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
         # Also on a laptop that is unplugged at sign-in.
         $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-        Register-ScheduledTask -TaskName $task -Action $action -Trigger $trigger -Settings $settings -Description 'Keeps WSL running for the somora server.' -Force | Out-Null
+        Register-ScheduledTask -TaskName $task -Action $action -Trigger $trigger -Settings $settings -Description 'Keeps WSL running for the somora server.' -Force -ErrorAction Stop | Out-Null
     }
-    Start-ScheduledTask -TaskName $task
+    Start-ScheduledTask -TaskName $task -ErrorAction Stop
 } catch { Write-Host "The task '$task' could not be set up: $($_.Exception.Message). somora stops some seconds after the last WSL window closes." -ForegroundColor Yellow }
 
 # 5. somora itself: the official installer, then the setup assistant.
@@ -136,7 +142,7 @@ $installed = $LASTEXITCODE -eq 0
 # 6. Is it running?
 $running = $false
 for ($i = 0; $i -lt 20 -and -not $running; $i++) {
-    try { $running = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/auth/status" -TimeoutSec 3).StatusCode -eq 200 }
+    try { $running = (Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/auth/status" -TimeoutSec 3 -ErrorAction Stop).StatusCode -eq 200 }
     catch { Start-Sleep -Seconds 3 }
 }
 if ($running) {

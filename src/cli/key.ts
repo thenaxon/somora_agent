@@ -8,9 +8,9 @@
 //                              again; the running server picks it up itself
 
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir, networkInterfaces } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { parseYaml } from '../config/yaml.ts';
 import { ensureKeyFile, generateKey, keyFilePath, writeKeyFile } from '../server/auth-key.ts';
 
@@ -81,9 +81,16 @@ function hasScreen(): boolean {
   return Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
 }
 
+/** Whether `name` is a program on PATH. A missing one fails only after spawn has
+ *  returned: in WSL there is a screen (WSLg) but often no xdg-open. */
+export function onPath(name: string, path = process.env.PATH ?? ''): boolean {
+  return path.split(delimiter).some((dir) => dir !== '' && existsSync(join(dir, name)));
+}
+
 function openBrowser(url: string): boolean {
   const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
   const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
+  if (cmd === 'xdg-open' && !onPath(cmd)) return false;
   try {
     const child = spawn(cmd, args, { stdio: 'ignore', detached: true });
     child.on('error', () => {});

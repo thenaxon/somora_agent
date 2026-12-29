@@ -230,6 +230,8 @@ export function probeCommand(platform: Platform): string {
 export function platformNote(platform: Platform): string | null {
   if (platform.os !== 'windows') return null;
   const shell = platform.exe === 'pwsh.exe' ? 'PowerShell 7' : platform.shell === 'powershell' ? 'Windows PowerShell 5.1' : platform.shell === 'cmd' ? 'cmd.exe' : 'Git Bash (sh)';
-  if (platform.app) return `Windows, paired through the somora app; exec runs in ${shell}. Paths: C:/Users/... or relative to the home folder. No tmux.`;
-  return `Windows; exec runs in ${shell}. Paths: C:/Users/... or relative to the home folder. No tmux, no exec in the background.`;
+  // 5.1 reads a file without a byte order mark as ANSI; file_write writes UTF-8 without one.
+  const encoding = shell === 'Windows PowerShell 5.1' ? ' Read text files with Get-Content -Encoding UTF8.' : '';
+  if (platform.app) return `Windows, paired through the somora app; exec runs in ${shell}. Paths: C:/Users/... or relative to the home folder. No tmux.${encoding}`;
+  return `Windows; exec runs in ${shell}. Paths: C:/Users/... or relative to the home folder. No tmux, no exec in the background.${encoding}`;
 }

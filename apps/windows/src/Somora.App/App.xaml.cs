@@ -357,6 +357,7 @@ public sealed partial class App : Application
             if (installer is null) return "The installer did not open.";
             var waited = await InstallHere.WaitForServer(installer, closed.Token);
             if (waited is { Server: { } local, Key: { } key }) return await SignIn(local, key);
+            if (waited.Restart) return "WSL is installed. Restart Windows, then choose Install somora on this PC… again.";
             return waited.Ended ? "The installer ended before somora ran. Choose Install somora on this PC… again to finish; what is done is kept." : null;
         });
         window.Closed += (_, _) =>
